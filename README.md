@@ -101,6 +101,8 @@ This is a scaffold. The screens and endpoints exist, but most of the AI pieces a
 ```
 pantry-pilot-4989/
 ├── README.md                  ← you are here
+├── package.json               root scripts: `npm run dev:all` runs the API and web app together
+├── scripts/dev-api.mjs        starts uvicorn with api/.venv's Python (Windows, macOS, Linux)
 ├── docs/resources.md          all the links: models, datasets, APIs, rate limits
 ├── .gitignore                 keeps .env, venvs, node_modules, receipts and weights out of git
 ├── .editorconfig              2-space indent (4 for Python), LF line endings
@@ -165,11 +167,12 @@ cd pantry-pilot-4989
 ```
 Open the folder in VS Code and accept the prompt to install the recommended extensions: Tailwind IntelliSense, Prettier, Oxc, Python and Ruff.
 
-### 3. Set up the web app
+### 3. Install the JavaScript packages
+From the **repo root**:
 ```bash
-cd web
 npm install
 ```
+This installs the root helper scripts and then runs `npm install` inside `web/` for you. Running `npm install` inside `web/` yourself also works.
 
 ### 4. Set up the API
 ```bash
@@ -198,8 +201,20 @@ See [ml/README.md](ml/README.md). It uses its own venv because PyTorch is severa
 
 ## Running the project day to day
 
-You need **two terminals**:
+### One command (recommended)
+From the **repo root**:
+```bash
+npm run dev:all
+```
+This starts the API (http://localhost:8000) and the web app (http://localhost:5173) together in one terminal. The output lines are prefixed `[api]` (blue) and `[web]` (green), and **Ctrl+C stops both**. You don't need to activate the venv first, because the script uses `api/.venv` directly. If either server fails to start, the other one is stopped too.
 
+| Root script | Starts |
+|---|---|
+| `npm run dev:all` | API + web app |
+| `npm run dev:api` | API only |
+| `npm run dev:web` | web app only |
+
+### Or two terminals
 | Terminal 1: API | Terminal 2: web app |
 |---|---|
 | `cd api` | `cd web` |
@@ -450,6 +465,7 @@ To use the API from your phone at the same time, keep `uvicorn` running on the l
 | `Activate.ps1 cannot be loaded because running scripts is disabled` | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` in PowerShell once, or use Command Prompt / Git Bash |
 | `python` not found, or it opens the Microsoft Store | Reinstall Python with **"Add python.exe to PATH"** ticked, or try `py` instead of `python` |
 | `ModuleNotFoundError: No module named 'app'` | Run `uvicorn` / `pytest` from inside `api/`, with the venv activated |
+| `dev:all` says `API virtualenv not found` | You haven't created `api/.venv` yet. Do step 4 of [First-time setup](#first-time-setup) |
 | `Port 5173 is in use` | Another dev server is running. Close it, or Vite will choose the next free port |
 | Console says `[api] using mock data` | The API isn't running, or that endpoint isn't implemented yet. Start `uvicorn` |
 | LLM calls fail when no API keys are set | The router falls back to Ollama, so Ollama must be running. Start the Ollama app and run `ollama pull llama3.2` |

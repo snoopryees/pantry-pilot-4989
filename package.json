@@ -1,0 +1,15 @@
+{
+  "name": "pantry-pilot",
+  "private": true,
+  "description": "Root scripts for running the PantryPilot web app and API together",
+  "type": "module",
+  "scripts": {
+    "postinstall": "npm --prefix web install",
+    "dev:all": "concurrently --kill-others-on-fail --names api,web --prefix-colors blue,green \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "node scripts/dev-api.mjs",
+    "dev:web": "npm --prefix web run dev"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.6"
+  }
+}
