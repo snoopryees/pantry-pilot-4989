@@ -466,18 +466,16 @@ To use the API from your phone at the same time, keep `uvicorn` running on the l
 
 ## Team workflow
 
-1. **Pull first:** `git checkout main && git pull`.
-2. **Create a branch:** `git checkout -b feat/pantry-filters`. Use one of these prefixes:
-   - `feat/`: a new feature
-   - `fix/`: a bug fix
-   - `ml/`: model and training work
-   - `docs/`: documentation
-   - `chore/`: setup and config
-3. **Commit small, clear changes:** for example, `git commit -m "Add storage filter to pantry screen"`.
-4. **Before you push, check that these pass:**
+Everyone works directly on `main`.
+
+1. **Pull first:** `git pull`.
+2. **Commit small, clear changes:** for example, `git commit -m "Add storage filter to pantry screen"`.
+3. **Before you push, check that these pass:**
    - in `web/`: `npm run lint && npm test`
    - in `api/`: `ruff check . && pytest`
-5. **Push and open a pull request** into `main`: `git push -u origin feat/pantry-filters`, then use the link GitHub prints. Ask a teammate to review it.
+4. **Pull again, then push:** `git pull --rebase && git push`. The `--rebase` puts your commits on top of anything teammates pushed in the meantime. If Git reports a conflict, fix the files it lists, run `git add <file>` and then `git rebase --continue`.
+
+Tell the group chat when you're about to change something shared, such as `routes.jsx`, `index.css` or `models.py`, so two people don't edit it at once.
 
 **Never commit:**
 - `.env` or API keys
