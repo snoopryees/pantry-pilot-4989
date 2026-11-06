@@ -79,9 +79,11 @@ This is a scaffold. The screens and endpoints exist, but most of the AI pieces a
 
 | Piece | Status | Where |
 |---|---|---|
+| Landing page (desktop + mobile) | ✅ Built from the Figma "Landing page" frames | `web/src/landing/` |
 | All 8 wireframe screens, tab bar, routing | ✅ Built, using mock data | `web/src/screens/` |
+| Logos, app icons, UI icons | ✅ Exported from Figma | `web/public/brand/`, `web/public/icons/` |
 | PWA (installable, offline, update prompt) | ✅ Working | `web/vite.config.js` |
-| Design tokens from Figma | ✅ Done (colours estimated from a screenshot) | `web/src/index.css` |
+| Design tokens from Figma | ✅ Exact values from the Figma file | `web/src/index.css` |
 | API server, endpoints, CORS, config | ✅ Working | `api/app/main.py` |
 | Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts` | `api/app/services/openfoodfacts.py` |
 | Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
@@ -111,18 +113,21 @@ pantry-pilot-4989/
 ├── web/                       ── the phone app (JavaScript) ──
 │   ├── index.html             page shell: viewport, theme colour, iOS home-screen tags, font
 │   ├── vite.config.js         Vite plugins, PWA manifest, /api proxy, test setup
-│   ├── pwa-assets.config.js   settings for `npm run icons`
-│   ├── public/                static files served as-is (logo, generated app icons)
+│   ├── pwa-assets*.config.js  settings for `npm run icons`
+│   ├── public/
+│   │   ├── brand/             Figma logo SVGs + generated app icons/favicon (the robot!)
+│   │   └── icons/             Figma UI icons: tab bar, landing features, install steps
 │   └── src/
 │       ├── main.jsx           entry point: creates the router, mounts the app
 │       ├── routes.jsx         every URL → screen mapping (start here to find a screen)
 │       ├── App.jsx            layout for tabbed screens: page + bottom tab bar
 │       ├── index.css          Tailwind import + design tokens (@theme)
-│       ├── screens/           one file per wireframe (Home.jsx, Pantry.jsx, …)
-│       ├── components/        shared UI: Button, Chip, ItemRow, TabBar, BottomSheet, Screen, UpdatePrompt
+│       ├── landing/           the public landing page at / (Landing.jsx)
+│       ├── screens/           one file per app wireframe (Home.jsx, Pantry.jsx, …)
+│       ├── components/        shared UI: Brand (logos), Button, Chip, ItemRow, TabBar, PhoneMockup, …
 │       ├── data/mock.js       fake data copied from the wireframes
 │       ├── api/client.js      functions that call the backend (fall back to mock data)
-│       ├── lib/expiry.js      date helpers: days until expiry → chip colour/label
+│       ├── lib/               expiry.js (days left → chip), install.js ("Add to Home Screen")
 │       └── test/              Vitest tests
 │
 ├── api/                       ── the backend (Python) ──
@@ -220,7 +225,7 @@ This starts the API (http://localhost:8000) and the web app (http://localhost:51
 | `cd api` | `cd web` |
 | activate the venv (see above) | |
 | `uvicorn app.main:app --reload` | `npm run dev` |
-| → http://localhost:8000/docs | → http://localhost:5173 |
+| → http://localhost:8000/docs | → http://localhost:5173 (landing), `/app` (the app) |
 
 - The web app works **without** the API running. Any call that fails falls back to the mock data, and a warning appears in the browser console.
 - `http://localhost:8000/docs` is FastAPI's interactive page where you can try every endpoint.
@@ -244,32 +249,57 @@ To see the phone layout on a laptop, open Chrome DevTools (F12) and click the de
 | `npm test` | Runs the tests once (`npm run test:watch` keeps re-running them) |
 | `npm run lint` | Checks for code problems with [oxlint](https://oxc.rs/) |
 | `npm run format` | Formats every file with Prettier and sorts Tailwind classes |
-| `npm run icons` | Regenerates the app icons from `public/logo.svg` |
+| `npm run icons` | Regenerates the PWA icons + favicon from `public/brand/app-icon*.svg` |
 
 ### Screens and routes
-Each wireframe has its own file in `src/screens/`. The URLs are defined in [src/routes.jsx](web/src/routes.jsx).
+The URLs are defined in [src/routes.jsx](web/src/routes.jsx). The **landing page** is at `/`, and the **app** lives under `/app`.
 
-| URL | Screen file | Wireframe | Tab bar? |
+| URL | File | Figma frame | Tab bar? |
 |---|---|---|---|
-| `/welcome` | `Splash.jsx` | 00 Splash | no |
-| `/` | `Home.jsx` | 01 Home | yes |
-| `/scan` | `ScanReceipt.jsx` | 02 Scan receipt | no |
-| `/scan/review` | `ReviewReceipt.jsx` | 03 Review receipt | no |
-| `/scan/loose` | `AddLooseItems.jsx` | 04 Add loose items | no |
-| `/pantry` | `Pantry.jsx` | 05 Pantry | yes |
-| `/meals` | `MealPlan.jsx` | 06 Meal plan | yes |
-| `/meals/check-in` | `CheckInSheet.jsx` | 07 Check-in (bottom sheet over the meal plan) | yes |
+| `/` | `landing/Landing.jsx` | Landing page (desktop + mobile) | — |
+| `/app/welcome` | `screens/Splash.jsx` | 00 Splash (the installed app opens here) | no |
+| `/app` | `screens/Home.jsx` | 01 Home | yes |
+| `/app/scan` | `screens/ScanReceipt.jsx` | 02 Scan receipt | no |
+| `/app/scan/review` | `screens/ReviewReceipt.jsx` | 03 Review receipt | no |
+| `/app/scan/loose` | `screens/AddLooseItems.jsx` | 04 Add loose items | no |
+| `/app/pantry` | `screens/Pantry.jsx` | 05 Pantry | yes |
+| `/app/meals` | `screens/MealPlan.jsx` | 06 Meal plan | yes |
+| `/app/meals/check-in` | `screens/CheckInSheet.jsx` | 07 Check-in (bottom sheet over the meal plan) | yes |
 
-Routes with the tab bar are nested under `<App />`, which renders the page and then the `TabBar`. The check-in sheet is a child route of `/meals`, so the meal plan stays visible behind it.
+Routes with the tab bar are nested under `<App />`, which renders the page and then the `TabBar`. The check-in sheet is a child route of `/app/meals`, so the meal plan stays visible behind it.
+
+### Landing page
+[src/landing/Landing.jsx](web/src/landing/Landing.jsx) has one function per Figma section: `Nav`, `InstallBanner`, `Hero`, `Stats`, `HowItWorks`, `Install`, `Features`, `MeetCopilot`, `Cta`, `Faq` and `Footer`. It's mobile-first, and the `lg:` classes switch to the desktop layout (1024px and up).
+- **Phone mockups are the real screens.** `PhoneMockup` renders `<Home />`, `<ScanReceipt />` and the others at 390×844 and scales them down (0.5, 0.42 and 0.651, like the Figma mockups). If you change a screen, the landing page updates too.
+- **The install buttons work.** On Android and desktop Chrome, "Install" and "Add to Home Screen" open the browser's install dialog (see `src/lib/install.js`). On iPhone, where there's no dialog, they scroll to the Safari instructions.
+- **The QR codes are real.** They encode `<this site>/app/welcome`, so they point at wherever the site is deployed. In local dev that's `localhost`, which a phone can't open.
+- An installed app that opens `/` is redirected to `/app`.
+
+### Brand assets (logos and icons)
+Every logo and icon is an SVG **exported from Figma**. Don't redraw or recolour them; re-export from Figma instead.
+
+| File(s) | Figma component | Used in |
+|---|---|---|
+| `public/brand/mark.svg` | Logo/Mark (the robot) | landing "Meet your co-pilot" |
+| `public/brand/mark-reversed.svg`, `hero-mark.svg` | Logo/Mark reversed (hero copy is 12% opacity) | Splash, landing hero |
+| `public/brand/mark-small.svg`, `lockup-compact-reversed-mark.svg` | Logo/Mark small (+ reversed) | `LockupCompact` (app header, nav, CTA, footer) |
+| `public/brand/app-icon.svg`, `app-icon-small.svg` | Logo/App icon (+ small) | PWA icons, favicon, install banner |
+| `public/icons/tab-*.svg` | Tab Bar icons (grey + green active versions) | `TabBar` |
+| `public/icons/*.svg` (others) | Landing feature, install-step and menu icons | landing page |
+
+Use the React components in [src/components/Brand.jsx](web/src/components/Brand.jsx): `LogoMark`, `LogoMarkReversed`, `LockupCompact` and `AppIconSmall`. Don't use `<img>` tags directly. Figma's rule is to use the full robot at 120px and up, and the small mark or compact lockup below that.
 
 ### Shared components (`src/components/`)
 | Component | Use it for |
 |---|---|
-| `Button` | `variant="primary"` (green) or `"secondary"` (outlined). Pass `to="/path"` to make it a link |
+| `Button` | `variant="primary"` (green) or `"secondary"` (outlined). `to="/app/..."` for a route, `href="#id"` for a plain link. Full width by default; add `className="w-auto!"` for an inline button |
+| `Brand` | `LogoMark`, `LogoMarkReversed`, `LockupCompact`, `AppIconSmall` (see [Brand assets](#brand-assets-logos-and-icons)) |
+| `PhoneMockup` | Renders any screen inside a scaled phone frame (landing page) |
+| `QrCode` | Real QR code in the Figma style (defaults to this site's `/app/welcome`) |
 | `Chip` | Expiry badges: `variant="urgent" \| "soon" \| "fresh" \| "neutral"` |
 | `ItemRow` | Pantry/receipt list rows: `name`, `note` (grey sub-line), optional `chip` |
 | `Screen`, `PageHeader`, `SectionTitle`, `BackLink` | Page shell with safe-area padding, the big page title, section headings and "‹ Back" |
-| `TabBar` | Bottom navigation (Home, Pantry, Scan, Meals) |
+| `TabBar` | Bottom navigation (Home, Pantry, Scan, Meals) with the Figma icons. `active="pantry"` forces a tab on (used by mockups) |
 | `BottomSheet` | Slide-up modal with a dimmed background |
 | `UpdatePrompt` | "New version ready → Reload" toast, shown when a new build is deployed |
 
@@ -283,9 +313,11 @@ The Figma colours are defined once in the `@theme` block in [src/index.css](web/
 | `--color-primary` | `bg-primary`, `text-primary`, `border-primary` | buttons, active tab, links |
 | `--color-primary-soft` | `bg-primary-soft` | alert card, critic card |
 | `--color-surface` / `--color-canvas` | `bg-surface` / `bg-canvas` | cards / page background |
-| `--color-ink` / `--color-ink-muted` | `text-ink` / `text-ink-muted` | main / grey text |
+| `--color-ink` / `--color-ink-muted` / `--color-ink-soft` | `text-ink` / `text-ink-muted` / `text-ink-soft` | main text / app grey text / landing body copy |
+| `--color-on-primary-*` | `text-on-primary-muted`, … | light text on brand green |
+| `--font-display` | `font-display` | Fredoka SemiBold: the wordmark and landing headings |
 | `--color-urgent-*`, `soon-*`, `fresh-*`, `neutral-*` | `bg-urgent-bg text-urgent-fg`, … | expiry chips |
-| `--radius-card` / `--radius-button` | `rounded-card` / `rounded-button` | card and button corners |
+| `--radius-card` / `--radius-row` / `--radius-button` | `rounded-card` / `rounded-row` / `rounded-button` | card, list row and button corners |
 
 To change a colour everywhere, edit it in `index.css`. Don't hard-code hex values in components.
 
@@ -309,7 +341,8 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 - `vite-plugin-pwa` generates the **manifest** (name, icons, colours, portrait, standalone) and a **service worker** that caches the app so it opens offline.
 - The service worker is **only active in production builds** (`npm run build && npm run preview`), not in `npm run dev`.
 - When a new version is deployed, users get an "update available" toast instead of a silent reload (`registerType: 'prompt'`).
-- The app icons in `public/` are generated from `public/logo.svg`, which is currently a placeholder (see [Replace the logo](#replace-the-logo)).
+- The app icons and favicon in `public/brand/` are generated from the Figma app icon (see [Update the logo or icons](#update-the-logo-or-icons)).
+- The installed app starts at `/app/welcome` (the Splash screen), following the Figma flow Splash → Home.
 
 ---
 
@@ -384,8 +417,8 @@ Full details are in [ml/README.md](ml/README.md) and [ml/receipt_reader/README.m
 
 ### Add a new screen
 1. Create `web/src/screens/MyScreen.jsx` and wrap the content in `<Screen>` (add `withTabBar` if it has the tab bar).
-2. Add it to [web/src/routes.jsx](web/src/routes.jsx). Put it inside the `<App />` children if it should show the tab bar, or at the top level if it shouldn't.
-3. Link to it with `<Button to="/my-screen">` or `<Link to="/my-screen">` from `react-router`.
+2. Add it to [web/src/routes.jsx](web/src/routes.jsx). Put it inside the `/app` children if it should show the tab bar, or at the top level as `/app/my-screen` if it shouldn't.
+3. Link to it with `<Button to="/app/my-screen">` or `<Link to="/app/my-screen">` from `react-router`.
 4. Add its path and heading to the list in `web/src/test/routes.test.jsx`.
 
 ### Add a new API endpoint
@@ -408,10 +441,10 @@ Dates come from the API as text (`"2026-11-06"`). `daysUntil()` accepts that, bu
 ### Change a colour or spacing token
 Edit the `@theme` block in [web/src/index.css](web/src/index.css). Every class that uses the token updates automatically.
 
-### Replace the logo
-1. Export the "Logo/Mark" from Figma as SVG.
-2. Save it over `web/public/logo.svg`.
-3. Run `npm run icons` in `web/` to regenerate every app icon, then commit the new PNGs.
+### Update the logo or icons
+1. Change the component in Figma (Landing page → "Brand (logo components)").
+2. Export it as SVG and save it over the matching file in `web/public/brand/` or `web/public/icons/` (see [Brand assets](#brand-assets-logos-and-icons)).
+3. If you changed the app icon, run `npm run icons` in `web/` to regenerate the PWA icons and favicon, then commit the new PNGs.
 
 ### Add a dependency
 - Web: `npm install <package>` inside `web/`, then commit `package.json` **and** `package-lock.json`.

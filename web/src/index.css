@@ -1,40 +1,68 @@
 @import 'tailwindcss';
 
 /*
-  Design tokens, taken from the Figma wireframes (PantryPilot-Wireframes).
-  Use them as Tailwind utilities, e.g. bg-primary, text-urgent-fg, bg-soon-bg, rounded-card.
+  Design tokens, copied from the Figma file (PantryPilot-Wireframes: "App wireframes" + "Landing page").
+  Use them as Tailwind utilities, e.g. bg-primary, text-ink-muted, bg-urgent-bg, font-display.
 */
 @theme {
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* Wordmark + landing headings (Fredoka SemiBold) */
+  --font-display: 'Fredoka', 'Inter', ui-sans-serif, system-ui, sans-serif;
 
-  --color-primary: #2f7a4d;
-  --color-primary-dark: #245f3c;
-  --color-primary-soft: #e6f1ea;
+  /* Brand */
+  --color-primary: #2f7d4f;
+  --color-primary-dark: #24613d; /* footer, hover */
+  --color-primary-soft: #e6f2ea; /* alert card, eyebrow, icon tiles */
 
+  /* Surfaces + text */
   --color-surface: #ffffff;
-  --color-canvas: #f6f6f3;
-  --color-line: #e3e3de;
-  --color-ink: #1c1c1a;
-  --color-ink-muted: #6b6b66;
+  --color-canvas: #f6f7f5;
+  --color-line: #e2e5e0;
+  --color-ink: #1a1d1a;
+  --color-ink-muted: #6b726b; /* app secondary text */
+  --color-ink-soft: #5f665f; /* landing body copy */
 
-  /* Expiry chips */
-  --color-urgent-bg: #fde3df;
-  --color-urgent-fg: #b3361f;
-  --color-soon-bg: #fdf0c8;
-  --color-soon-fg: #8a6100;
-  --color-fresh-bg: #e1f0e6;
-  --color-fresh-fg: #2f7a4d;
-  --color-neutral-bg: #ececea;
-  --color-neutral-fg: #55554f;
+  /* Text on brand green */
+  --color-on-primary-muted: #d6ebdd;
+  --color-on-primary-subtle: #a9d3b7;
+  --color-on-primary-footer: #cfe6d7;
+
+  /* Scan screen (camera) */
+  --color-scan: #121412;
+  --color-scan-muted: #9aa39a;
+
+  /* Expiry chips (Chip/Urgent, Soon, Fresh, Neutral) */
+  --color-urgent-bg: #fde8e1;
+  --color-urgent-fg: #b9381c;
+  --color-soon-bg: #fdf1d6;
+  --color-soon-fg: #9a5b05;
+  --color-fresh-bg: #e6f2ea;
+  --color-fresh-fg: #2f7d4f;
+  --color-neutral-bg: #eef1ec;
+  --color-neutral-fg: #6b726b;
 
   --radius-card: 16px;
+  --radius-row: 14px;
   --radius-button: 12px;
 
-  /* Height of the bottom tab bar, excluding the safe-area inset */
-  --spacing-tabbar: 64px;
+  /* Bottom tab bar (Figma: 84px including its bottom padding) */
+  --spacing-tabbar: 84px;
+}
+
+/*
+  App-shell variables. PhoneMockup overrides these so the real screens render inside a phone frame
+  on the landing page (see src/components/PhoneMockup.jsx).
+*/
+:root {
+  --app-h: 100dvh;
+  --status-bar: 16px;
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   html,
   body,
   #root {
@@ -44,7 +72,6 @@
   body {
     @apply bg-canvas font-sans text-ink antialiased;
     -webkit-tap-highlight-color: transparent;
-    overscroll-behavior-y: none;
   }
 
   button {
@@ -53,7 +80,7 @@
 }
 
 @utility pt-safe {
-  padding-top: max(env(safe-area-inset-top), 16px);
+  padding-top: max(env(safe-area-inset-top), var(--status-bar));
 }
 
 @utility pb-safe {

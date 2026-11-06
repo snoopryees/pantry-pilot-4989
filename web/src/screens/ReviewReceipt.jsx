@@ -11,7 +11,7 @@ export default function ReviewReceipt() {
 
   return (
     <Screen>
-      <BackLink to="/scan" />
+      <BackLink to="/app/scan" />
       <PageHeader
         title="Review receipt"
         subtitle={`${receipt.store} · ${receipt.date} · ${receipt.itemsRead} items read`}
@@ -44,8 +44,8 @@ export default function ReviewReceipt() {
       <p className="mt-3 text-sm text-ink-muted">+ {receipt.moreMatched} more items</p>
 
       <div className="mt-auto flex flex-col gap-3 pt-8">
-        <Button to="/pantry">Add {receipt.itemsRead} items to pantry</Button>
-        <Button to="/scan/loose" variant="secondary">
+        <Button to="/app/pantry">Add {receipt.itemsRead} items to pantry</Button>
+        <Button to="/app/scan/loose" variant="secondary">
           Add loose items
         </Button>
       </div>

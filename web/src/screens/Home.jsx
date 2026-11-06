@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { LockupCompact } from '../components/Brand'
 import Button from '../components/Button'
 import ItemRow from '../components/ItemRow'
 import { Screen, SectionTitle } from '../components/Screen'
@@ -13,23 +14,20 @@ export default function Home() {
 
   return (
     <Screen withTabBar>
-      <header className="mb-4">
-        <div className="flex items-center gap-2 text-lg font-bold text-primary">
-          <img src="/logo.svg" alt="" className="size-7 rounded-md" />
-          Pantry Pilot
-        </div>
-        <p className="mt-1.5 text-sm text-ink-muted">{formatLongDate(today)}</p>
-        <h1 className="text-[28px] leading-tight font-bold">Your pantry</h1>
+      <header className="mb-4 flex flex-col items-start gap-1.5">
+        <LockupCompact size={28} />
+        <p className="text-[13px] font-medium text-ink-muted">{formatLongDate(today)}</p>
+        <h1 className="text-[26px] leading-tight font-bold">Your pantry</h1>
       </header>
 
-      <section className="rounded-card bg-primary-soft p-4">
-        <h2 className="text-lg font-semibold">
+      <section className="flex flex-col gap-2.5 rounded-card bg-primary-soft p-4">
+        <h2 className="text-[17px] font-semibold">
           {pantryStats.expiringSoon} items expire in the next 3 days
         </h2>
-        <p className="mt-2 mb-3 text-sm text-ink-muted">
+        <p className="text-sm text-ink-muted">
           Tonight&apos;s plan uses the spinach and chicken first.
         </p>
-        <Button to="/meals">See this week&apos;s meals</Button>
+        <Button to="/app/meals">See this week&apos;s meals</Button>
       </section>
 
       <dl className="mt-4 grid grid-cols-3 gap-2">
@@ -38,9 +36,12 @@ export default function Home() {
           [pantryStats.expiringSoon, 'expiring soon'],
           [pantryStats.toCheck, 'to check'],
         ].map(([value, label]) => (
-          <div key={label} className="rounded-card border border-line bg-surface px-4 py-3">
+          <div
+            key={label}
+            className="flex flex-col gap-0.5 rounded-card border border-line bg-surface px-4 py-3"
+          >
             <dt className="sr-only">{label}</dt>
-            <dd className="text-2xl font-bold">{value}</dd>
+            <dd className="text-[22px] leading-tight font-bold">{value}</dd>
             <dd className="text-xs text-ink-muted">{label}</dd>
           </div>
         ))}
@@ -48,7 +49,7 @@ export default function Home() {
 
       <SectionTitle
         action={
-          <Link to="/pantry" className="text-sm font-medium text-primary">
+          <Link to="/app/pantry" className="text-sm font-medium text-primary">
             See all
           </Link>
         }
@@ -70,9 +71,9 @@ export default function Home() {
         })}
       </ul>
 
-      <Button to="/scan" className="mt-6">
-        Scan a receipt
-      </Button>
+      <div className="mt-auto pt-4">
+        <Button to="/app/scan">Scan a receipt</Button>
+      </div>
     </Screen>
   )
 }

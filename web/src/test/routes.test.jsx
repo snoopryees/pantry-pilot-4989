@@ -6,31 +6,58 @@ import { routes } from '../routes'
 
 function renderAt(path) {
   const router = createMemoryRouter(routes, { initialEntries: [path] })
-  render(<RouterProvider router={router} />)
+  return render(<RouterProvider router={router} />)
 }
 
-describe('routes', () => {
+describe('landing page', () => {
+  it('renders the hero and every section', () => {
+    renderAt('/')
+    expect(
+      screen.getByRole('heading', { level: 1, name: /turn your grocery receipt/i }),
+    ).toBeInTheDocument()
+    for (const name of [
+      'How it works',
+      'Install in seconds, right from your browser',
+      'Smart where it counts',
+      'Ready for takeoff?',
+      'Questions, answered',
+    ]) {
+      expect(screen.getByRole('heading', { level: 2, name })).toBeInTheDocument()
+    }
+  })
+
+  it('uses the Figma brand assets, not placeholders', () => {
+    const { container } = renderAt('/')
+    const srcs = [...container.querySelectorAll('img')].map((img) => img.getAttribute('src'))
+    expect(srcs).toEqual(expect.arrayContaining(['/brand/mark.svg', '/brand/mark-small.svg']))
+    expect(srcs.some((s) => s.includes('logo.svg'))).toBe(false)
+  })
+})
+
+describe('app routes', () => {
   it.each([
-    ['/', 'Your pantry'],
-    ['/welcome', 'Pantry Pilot'],
-    ['/scan', 'Scan receipt'],
-    ['/scan/review', 'Review receipt'],
-    ['/scan/loose', 'Add loose items'],
-    ['/pantry', 'Pantry'],
-    ['/meals', 'This week'],
+    ['/app', 'Your pantry'],
+    ['/app/welcome', 'Pantry Pilot'],
+    ['/app/scan', 'Scan receipt'],
+    ['/app/scan/review', 'Review receipt'],
+    ['/app/scan/loose', 'Add loose items'],
+    ['/app/pantry', 'Pantry'],
+    ['/app/meals', 'This week'],
   ])('%s renders "%s"', (path, heading) => {
     renderAt(path)
     expect(screen.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument()
   })
 
   it('shows the check-in sheet over the meal plan', () => {
-    renderAt('/meals/check-in')
+    renderAt('/app/meals/check-in')
     expect(screen.getByRole('dialog', { name: /did you finish/i })).toBeInTheDocument()
   })
 
-  it('shows the tab bar on tabbed screens only', () => {
-    renderAt('/pantry')
+  it('shows the tab bar with the active Figma icon', () => {
+    const { container } = renderAt('/app/pantry')
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument()
+    expect(container.querySelector('img[src="/icons/tab-pantry-active.svg"]')).not.toBeNull()
+    expect(container.querySelector('img[src="/icons/tab-home.svg"]')).not.toBeNull()
   })
 })
 

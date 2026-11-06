@@ -4,8 +4,8 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
-const THEME_COLOR = '#2f7a4d'
-const BACKGROUND_COLOR = '#f6f6f3'
+const THEME_COLOR = '#2f7d4f'
+const BACKGROUND_COLOR = '#f6f7f5'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -16,23 +16,23 @@ export default defineConfig(({ mode }) => ({
     mode === 'phone' && basicSsl(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['favicon.ico', 'apple-touch-icon-180x180.png', 'logo.svg'],
+      includeAssets: ['brand/*', 'icons/*'],
       manifest: {
         name: 'Pantry Pilot',
         short_name: 'PantryPilot',
         description: 'Your co-pilot for using food before it spoils.',
-        start_url: '/',
+        start_url: '/app/welcome',
         scope: '/',
         display: 'standalone',
         orientation: 'portrait',
         theme_color: THEME_COLOR,
         background_color: BACKGROUND_COLOR,
         icons: [
-          { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
-          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'brand/pwa-64x64.png', sizes: '64x64', type: 'image/png' },
+          { src: 'brand/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'brand/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
           {
-            src: 'maskable-icon-512x512.png',
+            src: 'brand/maskable-icon-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',

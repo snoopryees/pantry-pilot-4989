@@ -6,7 +6,7 @@ import { checkIn } from '../data/mock'
 // 07 Check-in. Used/tossed answers will feed replanning and the per-household expiry learning.
 export default function CheckInSheet() {
   const navigate = useNavigate()
-  const close = () => navigate('/meals')
+  const close = () => navigate('/app/meals')
 
   return (
     <BottomSheet open onClose={close} labelledBy="checkin-title">

@@ -47,7 +47,7 @@ export default function AddLooseItems() {
       </ul>
 
       <div className="mt-auto flex flex-col gap-3 pt-8">
-        <Button to="/pantry">Add to pantry</Button>
+        <Button to="/app/pantry">Add to pantry</Button>
         <Button variant="secondary">Retake photo</Button>
       </div>
     </Screen>

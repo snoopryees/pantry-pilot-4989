@@ -39,7 +39,7 @@ export default function MealPlan() {
         <p className="mt-1.5 text-sm text-ink-muted">{mealPlan.critic}</p>
       </section>
 
-      <Button to="/meals/check-in" variant="secondary" className="mt-6">
+      <Button to="/app/meals/check-in" variant="secondary" className="mt-6">
         Log what you used
       </Button>
 
