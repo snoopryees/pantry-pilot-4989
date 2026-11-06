@@ -1,0 +1,39 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Node (web/)
+node_modules/
+dist/
+dev-dist/
+*.log
+
+# Python (api/, ml/)
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# ML data and weights: share via Drive / Hugging Face Hub, not git
+ml/data/**
+!ml/data/README.md
+!ml/data/*/
+!ml/data/**/.gitkeep
+ml/weights/**
+!ml/weights/.gitkeep
+ml/runs/
+*.pt
+*.safetensors
+*.onnx

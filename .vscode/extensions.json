@@ -1,0 +1,9 @@
+{
+  "recommendations": [
+    "bradlc.vscode-tailwindcss",
+    "esbenp.prettier-vscode",
+    "oxc.oxc-vscode",
+    "ms-python.python",
+    "charliermarsh.ruff"
+  ]
+}

@@ -1,0 +1,16 @@
+# Ultralytics dataset config. Paths are relative to `path`.
+# Export the Roboflow dataset in "YOLOv8/YOLO11" format into ml/data/grocery/ and edit the names below.
+path: ../data/grocery
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: apple
+  1: banana
+  2: tomato
+  3: onion
+  4: potato
+  5: carrot
+  6: lettuce
+  7: meat_tray

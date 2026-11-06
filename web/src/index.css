@@ -1,0 +1,61 @@
+@import 'tailwindcss';
+
+/*
+  Design tokens, taken from the Figma wireframes (PantryPilot-Wireframes).
+  Use them as Tailwind utilities, e.g. bg-primary, text-urgent-fg, bg-soon-bg, rounded-card.
+*/
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --color-primary: #2f7a4d;
+  --color-primary-dark: #245f3c;
+  --color-primary-soft: #e6f1ea;
+
+  --color-surface: #ffffff;
+  --color-canvas: #f6f6f3;
+  --color-line: #e3e3de;
+  --color-ink: #1c1c1a;
+  --color-ink-muted: #6b6b66;
+
+  /* Expiry chips */
+  --color-urgent-bg: #fde3df;
+  --color-urgent-fg: #b3361f;
+  --color-soon-bg: #fdf0c8;
+  --color-soon-fg: #8a6100;
+  --color-fresh-bg: #e1f0e6;
+  --color-fresh-fg: #2f7a4d;
+  --color-neutral-bg: #ececea;
+  --color-neutral-fg: #55554f;
+
+  --radius-card: 16px;
+  --radius-button: 12px;
+
+  /* Height of the bottom tab bar, excluding the safe-area inset */
+  --spacing-tabbar: 64px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
+
+@utility pt-safe {
+  padding-top: max(env(safe-area-inset-top), 16px);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
