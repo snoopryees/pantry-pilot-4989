@@ -1,80 +1,473 @@
 # Pantry Pilot
 
-An AI agent that turns a grocery receipt into a live pantry and plans meals that use food before it spoils.
-COMP 4989, Group 9. [Figma wireframes](https://www.figma.com/design/peeNod0Dad1yoZXPdeTokI/PantryPilot-Wireframes) · [Resources](docs/resources.md)
+An AI agent that turns a photo of a grocery receipt into a live pantry with estimated best-before dates, then plans meals that use food before it spoils.
 
-## Repo map
+COMP 4989 · Group 9 · [Figma wireframes](https://www.figma.com/design/peeNod0Dad1yoZXPdeTokI/PantryPilot-Wireframes) · [Resource links](docs/resources.md)
 
-| Folder | What | Stack |
+---
+
+## Contents
+1. [How it works](#how-it-works)
+2. [What's built and what's a stub](#whats-built-and-whats-a-stub)
+3. [Repo tour](#repo-tour)
+4. [First-time setup](#first-time-setup)
+5. [Running the project day to day](#running-the-project-day-to-day)
+6. [web/: the mobile app](#web-the-mobile-app)
+7. [api/: the backend and agent](#api-the-backend-and-agent)
+8. [ml/: the models we train](#ml-the-models-we-train)
+9. [How to do common tasks](#how-to-do-common-tasks)
+10. [Testing on your phone](#testing-on-your-phone)
+11. [Team workflow](#team-workflow)
+12. [Troubleshooting](#troubleshooting)
+13. [What's next](#whats-next)
+
+---
+
+## How it works
+
+The project has three parts that live in one repo:
+
+```mermaid
+flowchart LR
+  subgraph web["web/ (phone browser, PWA)"]
+    UI[React screens]
+  end
+
+  subgraph api["api/ (FastAPI, Python)"]
+    R["POST /receipts"]
+    P["GET /pantry"]
+    M["GET /plan"]
+    G["LangGraph agent<br/>planner → critic"]
+    LLM["LLM router<br/>Groq → Gemini → Ollama"]
+    S["Services<br/>Open Food Facts · FoodKeeper · privacy"]
+  end
+
+  subgraph ml["ml/ (training only)"]
+    D["Donut receipt reader"]
+    Y["YOLO grocery detector"]
+  end
+
+  UI -->|"/api/* via Vite proxy"| R
+  UI --> P
+  UI --> M
+  R --> S
+  R -.->|"uses trained weights"| D
+  M --> G --> LLM
+  UI -.->|"haul photo, later"| Y
+```
+
+**Ingestion (receipt → pantry):**
+1. The user takes a photo of the receipt on the **Scan** screen.
+2. The **Donut** model we train reads each line: UPC, name, weight and purchase date.
+3. Card numbers and store IDs are stripped out before any LLM sees the text.
+4. Each UPC is looked up in **Open Food Facts**. If it isn't found, the LLM decodes the abbreviated name.
+5. **USDA FoodKeeper** shelf-life data turns the purchase date into an estimated best-before date. For fast-spoiling items, the app asks for the package date, which overrides the estimate.
+6. Loose produce and store-weighed meat have no UPC, so a top-view "haul photo" goes through the **YOLO** detector instead.
+
+**Planning (pantry → meals):**
+1. The **planner** (an LLM step) builds a 7-day plan that uses the soonest-expiring items first.
+2. The **critic** (plain Python rules, no LLM) checks that every ingredient is in the pantry or on the shopping list and that no meal contains an allergen. If a check fails, the plan goes back to the planner.
+3. The user logs each item as *used* or *tossed* in the **Check-in** sheet. Those logs trigger a replan, and "tossed" logs shorten that household's future expiry estimates.
+
+**The LLM router** tries Groq first, then Gemini, then a local Ollama model. Without API keys it only uses Ollama, so development and tests use no API quota.
+
+---
+
+## What's built and what's a stub
+
+This is a scaffold. The screens and endpoints exist, but most of the AI pieces are placeholders marked `TODO` in the code.
+
+| Piece | Status | Where |
 |---|---|---|
-| [web/](web/) | Mobile web app (installable PWA) | Vite, React (JSX), React Router, Tailwind CSS v4, vite-plugin-pwa |
-| [api/](api/) | Backend: ingestion, pantry, planning agent | FastAPI, LangGraph, Groq → Gemini → Ollama |
-| [ml/](ml/) | Models we train | Donut (receipts), YOLO (loose groceries) |
-| [docs/](docs/) | Proposal resources and links | |
+| All 8 wireframe screens, tab bar, routing | ✅ Built, using mock data | `web/src/screens/` |
+| PWA (installable, offline, update prompt) | ✅ Working | `web/vite.config.js` |
+| Design tokens from Figma | ✅ Done (colours estimated from a screenshot) | `web/src/index.css` |
+| API server, endpoints, CORS, config | ✅ Working | `api/app/main.py` |
+| Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts` | `api/app/services/openfoodfacts.py` |
+| Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
+| LangGraph planner → critic loop | 🟡 Graph is wired up; planner returns a fixed plan, critic has no rules yet | `api/app/agents/graph.py` |
+| LLM router (Groq → Gemini → Ollama) | 🟡 Written, not yet used by the planner | `api/app/llm/router.py` |
+| FoodKeeper expiry estimates | 🟡 Placeholder shelf lives | `api/app/services/foodkeeper.py` |
+| `/receipts`, `/pantry` | 🟡 Return fixed stub data | `api/app/routers/` |
+| Pantry database (long-term memory) | ❌ Not started | — |
+| Donut receipt reader | 🟡 Baseline script only; fine-tuning not started | `ml/receipt_reader/` |
+| YOLO grocery detector | 🟡 Training script and config template only | `ml/grocery_detector/` |
+| Recipes (TheMealDB / RecipeNLG) | ❌ Not started | — |
 
-## Prerequisites
-- Node 20.19+ (we use Node 24) and npm
-- Python 3.11+ (we use 3.13)
-- Optional: [Ollama](https://ollama.com/) for local LLM calls (`ollama pull llama3.2`)
+---
 
-## Quick start
+## Repo tour
 
-### Web app
+```
+pantry-pilot-4989/
+├── README.md                  ← you are here
+├── docs/resources.md          all the links: models, datasets, APIs, rate limits
+├── .gitignore                 keeps .env, venvs, node_modules, receipts and weights out of git
+├── .editorconfig              2-space indent (4 for Python), LF line endings
+├── .vscode/extensions.json    recommended VS Code extensions (VS Code offers to install them)
+│
+├── web/                       ── the phone app (JavaScript) ──
+│   ├── index.html             page shell: viewport, theme colour, iOS home-screen tags, font
+│   ├── vite.config.js         Vite plugins, PWA manifest, /api proxy, test setup
+│   ├── pwa-assets.config.js   settings for `npm run icons`
+│   ├── public/                static files served as-is (logo, generated app icons)
+│   └── src/
+│       ├── main.jsx           entry point: creates the router, mounts the app
+│       ├── routes.jsx         every URL → screen mapping (start here to find a screen)
+│       ├── App.jsx            layout for tabbed screens: page + bottom tab bar
+│       ├── index.css          Tailwind import + design tokens (@theme)
+│       ├── screens/           one file per wireframe (Home.jsx, Pantry.jsx, …)
+│       ├── components/        shared UI: Button, Chip, ItemRow, TabBar, BottomSheet, Screen, UpdatePrompt
+│       ├── data/mock.js       fake data copied from the wireframes
+│       ├── api/client.js      functions that call the backend (fall back to mock data)
+│       ├── lib/expiry.js      date helpers: days until expiry → chip colour/label
+│       └── test/              Vitest tests
+│
+├── api/                       ── the backend (Python) ──
+│   ├── pyproject.toml         dependencies + ruff/pytest settings
+│   ├── .env.example           template for API keys and settings (copy to .env)
+│   ├── app/
+│   │   ├── main.py            creates the FastAPI app, adds CORS, registers routers, /health
+│   │   ├── config.py          reads settings from .env
+│   │   ├── models.py          request/response shapes (Pydantic); sent to the app as camelCase JSON
+│   │   ├── routers/           HTTP endpoints: receipts.py, pantry.py, plan.py
+│   │   ├── agents/graph.py    LangGraph planning loop (planner → critic → maybe replan)
+│   │   ├── llm/router.py      get_llm(): picks Groq / Gemini / Ollama with fallback
+│   │   └── services/          openfoodfacts.py, foodkeeper.py, privacy.py
+│   └── tests/test_api.py      pytest tests
+│
+└── ml/                        ── model training (Python, separate venv) ──
+    ├── requirements.txt       torch, transformers, ultralytics, …
+    ├── receipt_reader/        Donut: try_cord_v2.py baseline + fine-tuning plan
+    ├── grocery_detector/      YOLO: train.py + data.yaml
+    ├── data/                  receipts and photos (gitignored, share them on Drive)
+    └── weights/               trained models (gitignored)
+```
+
+---
+
+## First-time setup
+
+### 1. Install the tools
+| Tool | Version | Check with |
+|---|---|---|
+| [Node.js](https://nodejs.org/) (includes npm) | 20.19 or newer (we use 24) | `node --version` |
+| [Python](https://www.python.org/downloads/) | 3.11 or newer (we use 3.13) | `python --version` |
+| [Git](https://git-scm.com/) | any recent | `git --version` |
+| [Ollama](https://ollama.com/) *(optional)* | any | `ollama --version` |
+
+If you install Ollama, also download a small model: `ollama pull llama3.2`.
+
+### 2. Clone the repo
+```bash
+git clone https://github.com/snoopryees/pantry-pilot-4989.git
+cd pantry-pilot-4989
+```
+Open the folder in VS Code and accept the prompt to install the recommended extensions: Tailwind IntelliSense, Prettier, Oxc, Python and Ruff.
+
+### 3. Set up the web app
 ```bash
 cd web
 npm install
-npm run dev          # http://localhost:5173
 ```
 
-| Script | Does |
-|---|---|
-| `npm run dev` | Dev server with hot reload. Proxies `/api/*` to `localhost:8000` |
-| `npm run dev:phone` | Same, over HTTPS on your LAN so a phone can use the camera (see below) |
-| `npm run build` / `npm run preview` | Production build with the service worker, then serve it |
-| `npm test` | Vitest + Testing Library |
-| `npm run lint` / `npm run format` | oxlint / Prettier (sorts Tailwind classes) |
-| `npm run icons` | Regenerate the PWA icons from `public/logo.svg` |
-
-The design tokens from Figma (colors, chip variants, radii) live in the `@theme` block in [web/src/index.css](web/src/index.css). Use them as Tailwind classes, e.g. `bg-primary`, `text-urgent-fg`, `rounded-card`.
-
-### API
+### 4. Set up the API
 ```bash
 cd api
 python -m venv .venv
-.venv\Scripts\activate             # macOS/Linux: source .venv/bin/activate
-pip install -e ".[dev]"
-copy .env.example .env             # macOS/Linux: cp; then add your keys
-uvicorn app.main:app --reload      # http://localhost:8000/docs
-pytest
 ```
-With no API keys, or with `LLM_LOCAL_ONLY=true`, the LLM router only uses local Ollama.
+Activate the virtual environment. **You need to do this in every new terminal before you run API commands.**
 
-### ML
-See [ml/README.md](ml/README.md). It has its own venv because torch is large.
-
-## Testing on a phone
-1. Connect the phone and the laptop to the same Wi-Fi.
-2. Run `npm run dev:phone` in `web/`. Vite prints a `https://192.168.x.x:5173` URL.
-3. Open that URL on the phone and accept the self-signed certificate warning. HTTPS is needed for camera access.
-4. Use **Add to Home Screen** (iOS Safari: Share menu; Android Chrome: ⋮ menu) to install it as an app.
-
-The service worker only runs in production builds. To test install and offline behaviour, use `npm run build && npm run preview`.
-
-## Screens / routes
-| Route | Wireframe |
+| Shell | Command |
 |---|---|
-| `/welcome` | 00 Splash |
-| `/` | 01 Home |
-| `/scan` | 02 Scan receipt |
-| `/scan/review` | 03 Review receipt |
-| `/scan/loose` | 04 Add loose items |
-| `/pantry` | 05 Pantry |
-| `/meals` | 06 Meal plan |
-| `/meals/check-in` | 07 Check-in sheet |
+| PowerShell | `.venv\Scripts\Activate.ps1` |
+| Command Prompt | `.venv\Scripts\activate.bat` |
+| Git Bash | `source .venv/Scripts/activate` |
+| macOS / Linux | `source .venv/bin/activate` |
 
-The screens use mock data from [web/src/data/mock.js](web/src/data/mock.js). [web/src/api/client.js](web/src/api/client.js) calls the API and falls back to the mock data when an endpoint isn't ready.
+Then:
+```bash
+pip install -e ".[dev]"
+```
+Copy the settings file: `copy .env.example .env` on Windows, or `cp .env.example .env` on macOS/Linux. You can leave the keys blank to start. Free keys come from [Groq](https://console.groq.com/keys) and [Google AI Studio](https://aistudio.google.com/apikey). **Never commit `.env`.**
 
-## Workflow
-- Branch off `main` with a prefix: `feat/…`, `fix/…`, `chore/…`, `ml/…`.
-- Open a PR into `main`. Before you open it, `npm run lint && npm test` (web) and `pytest` (api) should pass.
-- Never commit `.env`, receipts, haul photos or model weights. `.gitignore` covers them.
+### 5. ML (only if you're working on the models)
+See [ml/README.md](ml/README.md). It uses its own venv because PyTorch is several GB.
+
+---
+
+## Running the project day to day
+
+You need **two terminals**:
+
+| Terminal 1: API | Terminal 2: web app |
+|---|---|
+| `cd api` | `cd web` |
+| activate the venv (see above) | |
+| `uvicorn app.main:app --reload` | `npm run dev` |
+| → http://localhost:8000/docs | → http://localhost:5173 |
+
+- The web app works **without** the API running. Any call that fails falls back to the mock data, and a warning appears in the browser console.
+- `http://localhost:8000/docs` is FastAPI's interactive page where you can try every endpoint.
+- Both servers reload automatically when you save a file.
+
+To see the phone layout on a laptop, open Chrome DevTools (F12) and click the device toolbar icon (Ctrl+Shift+M). Then pick a phone such as the iPhone 12 Pro, which is 390×844 like the wireframes.
+
+---
+
+## web/: the mobile app
+
+**Stack:** [Vite](https://vite.dev/) (dev server and bundler) · [React](https://react.dev/) with plain JavaScript (`.jsx`, no TypeScript) · [React Router](https://reactrouter.com/) · [Tailwind CSS v4](https://tailwindcss.com/) · [vite-plugin-pwa](https://vite-pwa-org.netlify.app/) · [Vitest](https://vitest.dev/) + [Testing Library](https://testing-library.com/)
+
+### Scripts (run inside `web/`)
+| Command | What it does |
+|---|---|
+| `npm run dev` | Dev server at http://localhost:5173 with hot reload |
+| `npm run dev:phone` | Same, but over HTTPS on your Wi-Fi so a phone can use the camera |
+| `npm run build` | Production build into `dist/`, including the service worker |
+| `npm run preview` | Serves the `dist/` build. Use this to test install and offline mode |
+| `npm test` | Runs the tests once (`npm run test:watch` keeps re-running them) |
+| `npm run lint` | Checks for code problems with [oxlint](https://oxc.rs/) |
+| `npm run format` | Formats every file with Prettier and sorts Tailwind classes |
+| `npm run icons` | Regenerates the app icons from `public/logo.svg` |
+
+### Screens and routes
+Each wireframe has its own file in `src/screens/`. The URLs are defined in [src/routes.jsx](web/src/routes.jsx).
+
+| URL | Screen file | Wireframe | Tab bar? |
+|---|---|---|---|
+| `/welcome` | `Splash.jsx` | 00 Splash | no |
+| `/` | `Home.jsx` | 01 Home | yes |
+| `/scan` | `ScanReceipt.jsx` | 02 Scan receipt | no |
+| `/scan/review` | `ReviewReceipt.jsx` | 03 Review receipt | no |
+| `/scan/loose` | `AddLooseItems.jsx` | 04 Add loose items | no |
+| `/pantry` | `Pantry.jsx` | 05 Pantry | yes |
+| `/meals` | `MealPlan.jsx` | 06 Meal plan | yes |
+| `/meals/check-in` | `CheckInSheet.jsx` | 07 Check-in (bottom sheet over the meal plan) | yes |
+
+Routes with the tab bar are nested under `<App />`, which renders the page and then the `TabBar`. The check-in sheet is a child route of `/meals`, so the meal plan stays visible behind it.
+
+### Shared components (`src/components/`)
+| Component | Use it for |
+|---|---|
+| `Button` | `variant="primary"` (green) or `"secondary"` (outlined). Pass `to="/path"` to make it a link |
+| `Chip` | Expiry badges: `variant="urgent" \| "soon" \| "fresh" \| "neutral"` |
+| `ItemRow` | Pantry/receipt list rows: `name`, `note` (grey sub-line), optional `chip` |
+| `Screen`, `PageHeader`, `SectionTitle`, `BackLink` | Page shell with safe-area padding, the big page title, section headings and "‹ Back" |
+| `TabBar` | Bottom navigation (Home, Pantry, Scan, Meals) |
+| `BottomSheet` | Slide-up modal with a dimmed background |
+| `UpdatePrompt` | "New version ready → Reload" toast, shown when a new build is deployed |
+
+### Styling with Tailwind
+Write styles as classes directly in the JSX, for example `className="rounded-card bg-surface p-4"`. There are no separate CSS files per component.
+
+The Figma colours are defined once in the `@theme` block in [src/index.css](web/src/index.css), and Tailwind turns each one into classes:
+
+| Token | Classes | Used for |
+|---|---|---|
+| `--color-primary` | `bg-primary`, `text-primary`, `border-primary` | buttons, active tab, links |
+| `--color-primary-soft` | `bg-primary-soft` | alert card, critic card |
+| `--color-surface` / `--color-canvas` | `bg-surface` / `bg-canvas` | cards / page background |
+| `--color-ink` / `--color-ink-muted` | `text-ink` / `text-ink-muted` | main / grey text |
+| `--color-urgent-*`, `soon-*`, `fresh-*`, `neutral-*` | `bg-urgent-bg text-urgent-fg`, … | expiry chips |
+| `--radius-card` / `--radius-button` | `rounded-card` / `rounded-button` | card and button corners |
+
+To change a colour everywhere, edit it in `index.css`. Don't hard-code hex values in components.
+
+### Expiry colours
+[src/lib/expiry.js](web/src/lib/expiry.js) decides which chip to show:
+
+| Days left | Chip |
+|---|---|
+| 2 or fewer | `urgent` (red) |
+| 3 to 4 | `soon` (amber) |
+| 5 or more | `fresh` (green) |
+| unknown | `neutral` (grey) |
+
+### Data: mock data and the API client
+- [src/data/mock.js](web/src/data/mock.js) has the fake pantry, receipt, detections and meal plan, with text copied from the wireframes. Mock dates are relative to today, so the chips always look right.
+- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.getPlan()`. If a request fails, they return the mock data instead, so the UI never breaks while the backend is unfinished.
+- So far only the Scan screen calls the API (`uploadReceipt`). The other screens import from `mock.js` directly. See [Connect a screen to the API](#connect-a-screen-to-the-api).
+- In development, Vite forwards any request to `/api/...` to `http://localhost:8000/...` (see `server.proxy` in `vite.config.js`). The `/api` prefix is removed, so `/api/plan` reaches the API's `/plan`.
+
+### PWA
+- `vite-plugin-pwa` generates the **manifest** (name, icons, colours, portrait, standalone) and a **service worker** that caches the app so it opens offline.
+- The service worker is **only active in production builds** (`npm run build && npm run preview`), not in `npm run dev`.
+- When a new version is deployed, users get an "update available" toast instead of a silent reload (`registerType: 'prompt'`).
+- The app icons in `public/` are generated from `public/logo.svg`, which is currently a placeholder (see [Replace the logo](#replace-the-logo)).
+
+---
+
+## api/: the backend and agent
+
+**Stack:** [FastAPI](https://fastapi.tiangolo.com/) · [Pydantic](https://docs.pydantic.dev/) · [LangGraph](https://docs.langchain.com/oss/python/langgraph/overview) · LangChain chat models for Groq, Gemini and Ollama · [httpx](https://www.python-httpx.org/) · pytest · ruff
+
+### Commands (inside `api/`, with the venv activated)
+| Command | What it does |
+|---|---|
+| `uvicorn app.main:app --reload` | Starts the API at http://localhost:8000 (interactive docs at `/docs`) |
+| `pytest` | Runs the tests |
+| `ruff check .` | Checks for code problems (`ruff check --fix .` fixes most of them) |
+| `ruff format .` | Formats the code |
+
+### Endpoints
+| Method and path | What it does now | What it will do |
+|---|---|---|
+| `GET /health` | Returns `{"status": "ok"}` | Same |
+| `POST /receipts` | Takes an image (form field `image`), returns a stub receipt | Run Donut → scrub → Open Food Facts → FoodKeeper |
+| `GET /pantry` | Returns two stub items | Read from the pantry database |
+| `GET /plan` | Runs the LangGraph loop, which currently returns a fixed plan | Plan meals from the real pantry with the LLM |
+
+**JSON naming:** Python uses `snake_case` (`best_before`) and the app gets `camelCase` (`bestBefore`). The `ApiModel` base class in [app/models.py](api/app/models.py) handles the conversion. **Keep `models.py` and `web/src/data/mock.js` in the same shape.**
+
+### The agent ([app/agents/graph.py](api/app/agents/graph.py))
+```
+START → planner → critic ─┬─ no problems ───────────→ END
+                          └─ problems (max 3 tries) → planner
+```
+- `planner()`: TODO. Rank items by days to expiry, call `get_llm()`, pick recipes.
+- `critic()`: TODO. Check ingredients and allergens with plain Python rules. Return a list of `problems` to send the plan back.
+- `run_planner(pantry, restrictions)` is what `/plan` calls.
+
+### The LLM router ([app/llm/router.py](api/app/llm/router.py))
+`get_llm()` returns a chat model that tries **Groq → Gemini → Ollama** in order and falls back to the next one on errors such as rate limits. A provider is skipped when its key in `.env` is empty, or for every cloud provider when `LLM_LOCAL_ONLY=true`. Use it like any LangChain model:
+```python
+from app.llm.router import get_llm
+reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
+```
+
+### Services ([app/services/](api/app/services/))
+| File | Does |
+|---|---|
+| `openfoodfacts.py` | `await lookup_upc("0055872004004")` returns product info, or `None` if not found |
+| `foodkeeper.py` | `estimate_best_before(purchased, storage, opened, package_date)`. A package date always wins. Shelf lives are placeholders until the FoodKeeper data is loaded |
+| `privacy.py` | `strip_sensitive(text)` replaces card numbers, auth codes, terminal IDs and phone numbers with `[removed]`. **Call it before sending receipt text to any LLM** |
+
+### Settings (`api/.env`)
+| Variable | Meaning |
+|---|---|
+| `GROQ_API_KEY`, `GROQ_MODEL` | Groq key and model (first choice) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Gemini key and model (second choice) |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Local Ollama (last resort, always available) |
+| `LLM_LOCAL_ONLY` | `true` = never call cloud providers |
+| `ALLOWED_ORIGINS` | Which web addresses may call the API directly (CORS) |
+| `OFF_USER_AGENT` | How we identify ourselves to Open Food Facts (they ask for this) |
+
+---
+
+## ml/: the models we train
+
+Full details are in [ml/README.md](ml/README.md) and [ml/receipt_reader/README.md](ml/receipt_reader/README.md). In short:
+
+- **Receipt reader (Donut):** first run `try_cord_v2.py` on our receipts to get a baseline. Then label 30 to 50 receipts in Label Studio, fine-tune, and measure item precision and recall on held-out receipts.
+- **Grocery detector (YOLO):** start from a Roboflow grocery dataset that has bounding boxes, then add our haul photos and train with `train.py`.
+- **Data and weights are never committed.** Put them in `ml/data/` and `ml/weights/` (both gitignored) and share them through the team Drive or Hugging Face Hub. Blur card numbers and loyalty IDs on receipts before you share them.
+
+---
+
+## How to do common tasks
+
+### Add a new screen
+1. Create `web/src/screens/MyScreen.jsx` and wrap the content in `<Screen>` (add `withTabBar` if it has the tab bar).
+2. Add it to [web/src/routes.jsx](web/src/routes.jsx). Put it inside the `<App />` children if it should show the tab bar, or at the top level if it shouldn't.
+3. Link to it with `<Button to="/my-screen">` or `<Link to="/my-screen">` from `react-router`.
+4. Add its path and heading to the list in `web/src/test/routes.test.jsx`.
+
+### Add a new API endpoint
+1. Add the request/response shapes to [api/app/models.py](api/app/models.py), subclassing `ApiModel`.
+2. Add the route to a file in `api/app/routers/`, or create a new router file and register it in `main.py` with `app.include_router(...)`.
+3. Add a function for it in [web/src/api/client.js](web/src/api/client.js).
+4. Add a test in `api/tests/`.
+
+### Connect a screen to the API
+Screens currently `import { pantryItems } from '../data/mock'`. To switch one to real data:
+```jsx
+import { useEffect, useState } from 'react'
+import { api } from '../api/client'
+
+const [items, setItems] = useState([])
+useEffect(() => { api.getPantry().then(setItems) }, [])
+```
+Dates come from the API as text (`"2026-11-06"`). `daysUntil()` accepts that, but convert them with `new Date(...)` before you sort or compare dates.
+
+### Change a colour or spacing token
+Edit the `@theme` block in [web/src/index.css](web/src/index.css). Every class that uses the token updates automatically.
+
+### Replace the logo
+1. Export the "Logo/Mark" from Figma as SVG.
+2. Save it over `web/public/logo.svg`.
+3. Run `npm run icons` in `web/` to regenerate every app icon, then commit the new PNGs.
+
+### Add a dependency
+- Web: `npm install <package>` inside `web/`, then commit `package.json` **and** `package-lock.json`.
+- API: add it to the `dependencies` list in `api/pyproject.toml`, then run `pip install -e ".[dev]"`.
+- ML: add it to `ml/requirements.txt`.
+
+---
+
+## Testing on your phone
+
+1. Connect your phone and laptop to the **same Wi-Fi**. Campus Wi-Fi often blocks device-to-device traffic, so a home network or phone hotspot is more reliable.
+2. In `web/`, run `npm run dev:phone`. Vite prints a `Network: https://192.168.x.x:5173` address.
+3. Open that address on your phone. You'll see a certificate warning because the certificate is self-signed. Choose **Advanced → Proceed** in Chrome, or **Show Details → visit this website** in Safari. The app needs HTTPS for camera access.
+4. To install it: iOS Safari → Share → **Add to Home Screen**. Android Chrome → ⋮ → **Install app**.
+
+To use the API from your phone at the same time, keep `uvicorn` running on the laptop. The phone's `/api` requests go through the Vite dev server.
+
+---
+
+## Team workflow
+
+1. **Pull first:** `git checkout main && git pull`.
+2. **Create a branch:** `git checkout -b feat/pantry-filters`. Use one of these prefixes:
+   - `feat/`: a new feature
+   - `fix/`: a bug fix
+   - `ml/`: model and training work
+   - `docs/`: documentation
+   - `chore/`: setup and config
+3. **Commit small, clear changes:** for example, `git commit -m "Add storage filter to pantry screen"`.
+4. **Before you push, check that these pass:**
+   - in `web/`: `npm run lint && npm test`
+   - in `api/`: `ruff check . && pytest`
+5. **Push and open a pull request** into `main`: `git push -u origin feat/pantry-filters`, then use the link GitHub prints. Ask a teammate to review it.
+
+**Never commit:**
+- `.env` or API keys
+- receipt photos or haul photos (they contain personal and payment info)
+- model weights
+- `node_modules/` or `.venv/`
+
+`.gitignore` already blocks these, but double-check `git status` before committing.
+
+**Safety wording:** the app shows *best-before guidance*, never "safe to eat". Keep that wording in any new UI text.
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `Activate.ps1 cannot be loaded because running scripts is disabled` | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` in PowerShell once, or use Command Prompt / Git Bash |
+| `python` not found, or it opens the Microsoft Store | Reinstall Python with **"Add python.exe to PATH"** ticked, or try `py` instead of `python` |
+| `ModuleNotFoundError: No module named 'app'` | Run `uvicorn` / `pytest` from inside `api/`, with the venv activated |
+| `Port 5173 is in use` | Another dev server is running. Close it, or Vite will choose the next free port |
+| Console says `[api] using mock data` | The API isn't running, or that endpoint isn't implemented yet. Start `uvicorn` |
+| LLM calls fail when no API keys are set | The router falls back to Ollama, so Ollama must be running. Start the Ollama app and run `ollama pull llama3.2` |
+| Phone can't reach the dev server | Make sure both devices are on the same network, try a hotspot, and allow Node through Windows Firewall when prompted |
+| Changes don't show in `npm run preview` | The service worker is serving the old build. Click **Reload** on the update toast, or in DevTools go to Application → Service Workers → Unregister |
+| Tailwind classes have no effect | Check the spelling, and use a token from `index.css` (`bg-primary`, not `bg-green`) |
+
+---
+
+## What's next
+
+Rough order, following the proposal:
+
+1. **Pantry storage.** Add a database (SQLite is enough to start) behind `/pantry`, plus endpoints to add and update items and log used/tossed.
+2. **FoodKeeper data.** Load the USDA JSON into `api/data/` and map Open Food Facts categories to FoodKeeper products.
+3. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_upc`.
+4. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()`, and write the critic's ingredient and allergen rules.
+5. **Connect the screens to the API,** one screen at a time (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
+6. **Grocery detector.** Train YOLO, add a `/detections` endpoint, and hook it up to the Add loose items screen.
+7. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
+8. **Stretch goal:** a produce freshness classifier.
