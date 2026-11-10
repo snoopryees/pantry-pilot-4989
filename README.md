@@ -2,7 +2,7 @@
 
 An AI agent that turns a photo of a grocery receipt into a live pantry with estimated best-before dates, then plans meals that use food before it spoils.
 
-COMP 4989 · Group 9 · [Figma wireframes](https://www.figma.com/design/peeNod0Dad1yoZXPdeTokI/PantryPilot-Wireframes) · [Resource links](docs/resources.md)
+COMP 4989 · Group 2 · [Figma wireframes](https://www.figma.com/design/peeNod0Dad1yoZXPdeTokI/PantryPilot-Wireframes) · [Resource links](docs/resources.md)
 
 ---
 
@@ -90,8 +90,8 @@ This is a scaffold. The screens and endpoints exist, but most of the AI pieces a
 | LangGraph planner → critic loop | 🟡 Graph is wired up; planner returns a fixed plan, critic has no rules yet | `api/app/agents/graph.py` |
 | LLM router (Groq → Gemini → Ollama) | 🟡 Written, not yet used by the planner | `api/app/llm/router.py` |
 | FoodKeeper expiry estimates | 🟡 Placeholder shelf lives | `api/app/services/foodkeeper.py` |
-| `/receipts`, `/pantry` | 🟡 Return fixed stub data | `api/app/routers/` |
-| Pantry database (long-term memory) | ❌ Not started | — |
+| `/receipts` | 🟡 Returns fixed stub data | `api/app/routers/receipts.py` |
+| Pantry database and `/pantry` endpoints | ✅ Working (SQLite). Screens still use mock data | `api/app/db.py`, `api/app/routers/pantry.py` |
 | Donut receipt reader | 🟡 Baseline script only; fine-tuning not started | `ml/receipt_reader/` |
 | YOLO grocery detector | 🟡 Training script and config template only | `ml/grocery_detector/` |
 | Recipes (TheMealDB / RecipeNLG) | ❌ Not started | — |
@@ -137,11 +137,13 @@ pantry-pilot-4989/
 │   │   ├── main.py            creates the FastAPI app, adds CORS, registers routers, /health
 │   │   ├── config.py          reads settings from .env
 │   │   ├── models.py          request/response shapes (Pydantic); sent to the app as camelCase JSON
+│   │   ├── db.py              pantry database: engine, session dependency, tables
+│   │   ├── seed.py            `python -m app.seed` fills an empty pantry with demo items
 │   │   ├── routers/           HTTP endpoints: receipts.py, pantry.py, plan.py
 │   │   ├── agents/graph.py    LangGraph planning loop (planner → critic → maybe replan)
 │   │   ├── llm/router.py      get_llm(): picks Groq / Gemini / Ollama with fallback
 │   │   └── services/          openfoodfacts.py, foodkeeper.py, privacy.py
-│   └── tests/test_api.py      pytest tests
+│   └── tests/                 pytest tests (each test gets its own empty in-memory database)
 │
 └── ml/                        ── model training (Python, separate venv) ──
     ├── requirements.txt       torch, transformers, ultralytics, …
@@ -333,7 +335,7 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 
 ### Data: mock data and the API client
 - [src/data/mock.js](web/src/data/mock.js) has the fake pantry, receipt, detections and meal plan, with text copied from the wireframes. Mock dates are relative to today, so the chips always look right.
-- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.getPlan()`. If a request fails, they return the mock data instead, so the UI never breaks while the backend is unfinished.
+- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.addPantryItem(item)`, `api.updatePantryItem(id, changes)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
 - So far only the Scan screen calls the API (`uploadReceipt`). The other screens import from `mock.js` directly. See [Connect a screen to the API](#connect-a-screen-to-the-api).
 - In development, Vite forwards any request to `/api/...` to `http://localhost:8000/...` (see `server.proxy` in `vite.config.js`). The `/api` prefix is removed, so `/api/plan` reaches the API's `/plan`.
 
@@ -357,13 +359,17 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 | `pytest` | Runs the tests |
 | `ruff check .` | Checks for code problems (`ruff check --fix .` fixes most of them) |
 | `ruff format .` | Formats the code |
+| `python -m app.seed` | Fills an empty pantry with the demo items from `mock.js` |
 
 ### Endpoints
 | Method and path | What it does now | What it will do |
 |---|---|---|
 | `GET /health` | Returns `{"status": "ok"}` | Same |
 | `POST /receipts` | Takes an image (form field `image`), returns a stub receipt | Run Donut → scrub → Open Food Facts → FoodKeeper |
-| `GET /pantry` | Returns two stub items | Read from the pantry database |
+| `GET /pantry` | Lists items still in the pantry, soonest best-before first | Same |
+| `POST /pantry` | Adds an item (`name` and `storage` are required) | Same, and `/receipts` will add items too |
+| `PATCH /pantry/{id}` | Changes only the fields you send | Same |
+| `POST /pantry/{id}/log` | Records `{"outcome": "used" \| "tossed" \| "kept"}`. Used and tossed items leave the list but stay in the database | Trigger replanning and shorten expiry estimates |
 | `GET /plan` | Runs the LangGraph loop, which currently returns a fixed plan | Plan meals from the real pantry with the LLM |
 
 **JSON naming:** Python uses `snake_case` (`best_before`) and the app gets `camelCase` (`bestBefore`). The `ApiModel` base class in [app/models.py](api/app/models.py) handles the conversion. **Keep `models.py` and `web/src/data/mock.js` in the same shape.**
@@ -400,6 +406,7 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 | `LLM_LOCAL_ONLY` | `true` = never call cloud providers |
 | `ALLOWED_ORIGINS` | Which web addresses may call the API directly (CORS) |
 | `OFF_USER_AGENT` | How we identify ourselves to Open Food Facts (they ask for this) |
+| `DATABASE_URL` | Where the pantry is stored. Defaults to `api/pantry.db`, created when the API starts |
 
 ---
 
@@ -481,6 +488,7 @@ Tell the group chat when you're about to change something shared, such as `route
 - `.env` or API keys
 - receipt photos or haul photos (they contain personal and payment info)
 - model weights
+- `pantry.db` (it holds household data)
 - `node_modules/` or `.venv/`
 
 `.gitignore` already blocks these, but double-check `git status` before committing.
@@ -510,11 +518,10 @@ Tell the group chat when you're about to change something shared, such as `route
 
 Rough order, following the proposal:
 
-1. **Pantry storage.** Add a database (SQLite is enough to start) behind `/pantry`, plus endpoints to add and update items and log used/tossed.
-2. **FoodKeeper data.** Load the USDA JSON into `api/data/` and map Open Food Facts categories to FoodKeeper products.
-3. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_upc`.
-4. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()`, and write the critic's ingredient and allergen rules.
-5. **Connect the screens to the API,** one screen at a time (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
-6. **Grocery detector.** Train YOLO, add a `/detections` endpoint, and hook it up to the Add loose items screen.
-7. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
-8. **Stretch goal:** a produce freshness classifier.
+1. **FoodKeeper data.** Load the USDA JSON into `api/data/` and map Open Food Facts categories to FoodKeeper products.
+2. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_upc`, and save the confirmed items to the pantry.
+3. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()`, pass the real pantry to `run_planner`, store dietary restrictions, and write the critic's ingredient and allergen rules.
+4. **Connect the screens to the API,** one screen at a time (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
+5. **Grocery detector.** Train YOLO, add a `/detections` endpoint, and hook it up to the Add loose items screen.
+6. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
+7. **Stretch goal:** a produce freshness classifier.

@@ -1,6 +1,10 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Anchored to this file so the database is found whichever directory the server starts from.
+DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[1] / "pantry.db"
 
 
 class Settings(BaseSettings):
@@ -16,6 +20,7 @@ class Settings(BaseSettings):
 
     allowed_origins: str = "http://localhost:5173,https://localhost:5173"
     off_user_agent: str = "PantryPilot/0.1 (BCIT COMP 4989 student project)"
+    database_url: str = f"sqlite:///{DEFAULT_DATABASE_PATH.as_posix()}"
 
     @property
     def cors_origins(self) -> list[str]:

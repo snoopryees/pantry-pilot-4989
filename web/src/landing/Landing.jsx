@@ -698,7 +698,7 @@ function Footer() {
           <LockupCompact size={40} reversed />
         </span>
         <p className="order-last text-[13px] font-medium text-on-primary-footer lg:order-none lg:text-sm">
-          COMP 4989 · Group 9 · BCIT · 2026
+          COMP 4989 · Group 2 · BCIT · 2026
         </p>
         <nav aria-label="Footer" className="flex gap-6 text-sm font-medium">
           <a href={REPO_URL} target="_blank" rel="noreferrer">

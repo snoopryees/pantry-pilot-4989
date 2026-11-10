@@ -34,5 +34,22 @@ export const api = {
 
   getPantry: () => withMock(() => request('/pantry'), mock.pantryItems),
 
+  // Writes have no mock fallback: a failed save must not look like it worked.
+  addPantryItem: (item) => request('/pantry', { method: 'POST', body: JSON.stringify(item) }),
+
+  /** Only the fields in `changes` are updated. */
+  updatePantryItem: (id, changes) =>
+    request(`/pantry/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(changes),
+    }),
+
+  /** @param {'used' | 'tossed' | 'kept'} outcome The check-in answer. */
+  logPantryItem: (id, outcome) =>
+    request(`/pantry/${encodeURIComponent(id)}/log`, {
+      method: 'POST',
+      body: JSON.stringify({ outcome }),
+    }),
+
   getPlan: () => withMock(() => request('/plan'), mock.mealPlan),
 }

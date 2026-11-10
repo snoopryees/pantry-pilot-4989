@@ -5,7 +5,8 @@ import { addDays } from '../lib/expiry'
  * @typedef {'fridge' | 'freezer' | 'pantry'} Storage
  * @typedef {{
  *   id: string, name: string, storage: Storage, bestBefore: Date | null,
- *   note: string, source: 'upc' | 'plu' | 'detector' | 'manual', upc?: string
+ *   note: string, source: 'upc' | 'plu' | 'detector' | 'manual', upc?: string,
+ *   purchasedOn?: Date | null
  * }} PantryItem
  */
 

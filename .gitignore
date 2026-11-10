@@ -26,6 +26,10 @@ __pycache__/
 .ruff_cache/
 .ipynb_checkpoints/
 
+# Local pantry database (household data)
+*.db
+*.db-journal
+
 # ML data and weights: share via Drive / Hugging Face Hub, not git
 ml/data/**
 !ml/data/README.md
