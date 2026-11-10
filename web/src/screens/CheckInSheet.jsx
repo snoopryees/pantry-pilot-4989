@@ -16,7 +16,7 @@ function dateDetail(days) {
 // 07 Check-in. Asks about the item closest to its best-before date.
 export default function CheckInSheet() {
   const navigate = useNavigate()
-  const pantry = usePantry()
+  const [pantry] = usePantry()
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const close = () => navigate('/app/meals')

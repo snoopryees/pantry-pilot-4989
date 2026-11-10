@@ -22,8 +22,15 @@ export function summarize(items) {
   }
 }
 
+/** "about 9 months", for how long something keeps in the freezer. */
+export function keepsFor(days) {
+  if (days >= 60) return `about ${Math.round(days / 30)} months`
+  if (days >= 14) return `about ${Math.round(days / 7)} weeks`
+  return `about ${days} days`
+}
+
 /**
- * The current pantry items, or null while they load.
+ * [items, setItems]: the current pantry items, or null while they load.
  * `demo` keeps the mock data, for the phone mockups on the landing page.
  */
 export function usePantry({ demo = false } = {}) {
@@ -40,5 +47,5 @@ export function usePantry({ demo = false } = {}) {
     }
   }, [demo])
 
-  return items
+  return [items, setItems]
 }

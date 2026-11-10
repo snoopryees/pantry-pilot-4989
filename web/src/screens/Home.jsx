@@ -6,15 +6,66 @@ import ItemRow from '../components/ItemRow'
 import { Screen, SectionTitle } from '../components/Screen'
 import { pantryStats } from '../data/mock'
 import { expiryLabel, expiryVariant, formatLongDate } from '../lib/expiry'
-import { byBestBefore, daysLeft, summarize, usePantry } from '../lib/usePantry'
+import { api } from '../api/client'
+import { byBestBefore, daysLeft, keepsFor, summarize, usePantry } from '../lib/usePantry'
+
+const FREEZE_WITHIN_DAYS = 2
+
+function bestBeforeText(days) {
+  if (days === 0) return 'Reaches its best-before date today.'
+  if (days === 1) return 'Reaches its best-before date tomorrow.'
+  return `Reaches its best-before date in ${days} days.`
+}
+
+function FreezeSuggestion({ item, onFrozen }) {
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  async function freeze() {
+    setSaving(true)
+    setFailed(false)
+    try {
+      onFrozen(await api.freezePantryItem(item.id))
+    } catch {
+      setFailed(true)
+      setSaving(false)
+    }
+  }
+
+  return (
+    <li className="flex flex-col gap-2 rounded-card border border-line bg-surface p-4">
+      <p className="text-[15px] font-semibold">{item.name}</p>
+      <p className="text-sm text-ink-muted">
+        {bestBeforeText(daysLeft(item))} Freeze it to keep it {keepsFor(item.freezerDays)}.
+      </p>
+      <Button variant="secondary" disabled={saving} onClick={freeze}>
+        Freeze it
+      </Button>
+      {failed && (
+        <p role="alert" className="text-sm text-urgent-fg">
+          That didn&apos;t save. Check your connection and try again.
+        </p>
+      )}
+    </li>
+  )
+}
 
 // 01 Home
 export default function Home({ demo = false }) {
   const [today] = useState(() => new Date())
-  const pantry = usePantry({ demo })
+  const [pantry, setPantry] = usePantry({ demo })
   const items = pantry ?? []
   const stats = demo ? pantryStats : summarize(items)
   const useSoon = [...items].sort(byBestBefore).slice(0, 3)
+  const toFreeze = items
+    .filter((item) => {
+      const days = daysLeft(item)
+      return item.freezerDays && days != null && days >= 0 && days <= FREEZE_WITHIN_DAYS
+    })
+    .sort(byBestBefore)
+    .slice(0, 2)
+  const replaceItem = (updated) =>
+    setPantry((current) => current.map((i) => (i.id === updated.id ? updated : i)))
   const expiring =
     stats.expiringSoon === 1 ? '1 item expires' : `${stats.expiringSoon} items expire`
 
@@ -50,6 +101,17 @@ export default function Home({ demo = false }) {
           </div>
         ))}
       </dl>
+
+      {toFreeze.length > 0 && (
+        <section aria-label="Freeze to save">
+          <SectionTitle>Freeze to save</SectionTitle>
+          <ul className="flex flex-col gap-2">
+            {toFreeze.map((item) => (
+              <FreezeSuggestion key={item.id} item={item} onFrozen={replaceItem} />
+            ))}
+          </ul>
+        </section>
+      )}
 
       <SectionTitle
         action={

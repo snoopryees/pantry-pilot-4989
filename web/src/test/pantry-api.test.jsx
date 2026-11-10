@@ -18,13 +18,14 @@ const apiItem = (id, name, days) => ({
   source: 'manual',
   upc: null,
   purchasedOn: null,
+  freezerDays: null,
 })
 
-function stubApi(items, { failWrites = false } = {}) {
+function stubApi(items, { failWrites = false, postResult = items[0] } = {}) {
   const fetchMock = vi.fn(async (url, options) => {
     if (options?.method === 'POST') {
       if (failWrites) return new Response('{}', { status: 500 })
-      return new Response(JSON.stringify(items[0]), { status: 200 })
+      return new Response(JSON.stringify(postResult), { status: 200 })
     }
     return new Response(JSON.stringify(items), { status: 200 })
   })
@@ -92,6 +93,51 @@ describe('pantry data from the API', () => {
     expect(post[0]).toBe('/api/pantry/soon/log')
     expect(JSON.parse(post[1].body)).toEqual({ outcome })
     await waitFor(() => expect(router.state.location.pathname).toBe('/app/meals'))
+  })
+
+  it('suggests freezing an item that is about to expire, and moves it when asked', async () => {
+    const chicken = { ...apiItem('c', 'Chicken thighs', 1), freezerDays: 270 }
+    const frozen = { ...apiItem('c', 'Chicken thighs', 270), storage: 'freezer' }
+    const fetchMock = stubApi([chicken], { postResult: frozen })
+    renderAt('/app')
+
+    expect(await screen.findByRole('region', { name: 'Freeze to save' })).toHaveTextContent(
+      /tomorrow\. Freeze it to keep it about 9 months/,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Freeze it' }))
+
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Freeze to save' })).not.toBeInTheDocument(),
+    )
+    const post = fetchMock.mock.calls.find(([, options]) => options?.method === 'POST')
+    expect(post[0]).toBe('/api/pantry/c/freeze')
+  })
+
+  it.each([
+    ['it does not freeze well', { freezerDays: null, days: 1 }],
+    ['it is not close to expiring', { freezerDays: 270, days: 10 }],
+    ['it is past its date', { freezerDays: 270, days: -1 }],
+  ])('does not suggest freezing when %s', async (_reason, { freezerDays, days }) => {
+    stubApi([{ ...apiItem('a', 'Food', days), freezerDays }])
+    renderAt('/app')
+
+    expect(await screen.findByText('Food')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Freeze it' })).not.toBeInTheDocument()
+  })
+
+  it('thaws a frozen item from the Pantry screen', async () => {
+    const frozen = { ...apiItem('p', 'Frozen peas', 200), storage: 'freezer' }
+    const thawed = apiItem('p', 'Frozen peas', 3)
+    const fetchMock = stubApi([frozen], { postResult: thawed })
+    renderAt('/app/pantry')
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Thaw Frozen peas in the fridge' }),
+    )
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Thaw/ })).toBeNull())
+    const post = fetchMock.mock.calls.find(([, options]) => options?.method === 'POST')
+    expect(post[0]).toBe('/api/pantry/p/thaw')
   })
 
   it('stays open and says so when a check-in fails to save', async () => {

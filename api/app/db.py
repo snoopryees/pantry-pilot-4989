@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.config import get_settings
+from app.services.foodkeeper import freezer_days
 
 database_url = get_settings().database_url
 
@@ -61,6 +62,17 @@ class PantryItemRow(Base):
     purchased_on: Mapped[date | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    thawed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def freezer_days(self) -> int | None:
+        """How long freezing this item would keep it, if that's worth suggesting.
+
+        Thawed items don't qualify: freezing again would restart their date every time.
+        """
+        if self.storage == "freezer" or self.thawed_at is not None:
+            return None
+        return freezer_days(self.name, self.storage)
 
 
 class ItemLogRow(Base):

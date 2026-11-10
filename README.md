@@ -371,6 +371,8 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 | `POST /pantry` | Adds an item (`name` and `storage` are required). If you send `purchasedOn` without `bestBefore`, the date is estimated from FoodKeeper | Same, and `/receipts` will add items too |
 | `PATCH /pantry/{id}` | Changes only the fields you send | Same |
 | `POST /pantry/{id}/log` | Records `{"outcome": "used" \| "tossed" \| "kept"}`. Used and tossed items leave the list but stay in the database | Trigger replanning and shorten expiry estimates |
+| `POST /pantry/{id}/freeze` | Moves an item to the freezer and restarts its best-before from today. `freezerDays` on each item says how long that would keep it, and is empty when freezing isn't a plain yes | Same |
+| `POST /pantry/{id}/thaw` | Moves a frozen item to the fridge and restarts its best-before from today. A thawed item can't be frozen again, so its date can't keep restarting | Same |
 | `GET /plan` | Runs the LangGraph loop, which currently returns a fixed plan | Plan meals from the real pantry with the LLM |
 
 **JSON naming:** Python uses `snake_case` (`best_before`) and the app gets `camelCase` (`bestBefore`). The `ApiModel` base class in [app/models.py](api/app/models.py) handles the conversion. **Keep `models.py` and `web/src/data/mock.js` in the same shape.**
@@ -396,7 +398,7 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 |---|---|
 | `openfoodfacts.py` | `await lookup_upc("0055872004004")` returns product info for a full barcode, or `None` if not found. For codes read off a receipt, use `await lookup_receipt_code("007874235191 F")` |
 | `receipt_codes.py` | `parse_receipt_code(printed)` strips tax-flag letters, rebuilds the check digit that receipts leave off, and identifies produce, store-weighed and coupon codes |
-| `foodkeeper.py` | `estimate_best_before(purchased, storage, opened, package_date, name, categories)`. A package date always wins. Otherwise it matches `name`, then Open Food Facts `categories`, to USDA FoodKeeper and uses the middle of the range. Foods it can't match use a default for that storage. `lookup_shelf_life(...)` also says when FoodKeeper wants the package date, as with milk |
+| `foodkeeper.py` | `estimate_best_before(purchased, storage, opened, package_date, name, categories)`. A package date always wins. Otherwise it matches `name`, then Open Food Facts `categories`, to USDA FoodKeeper and uses the middle of the range. Foods it can't match use a default for that storage. `lookup_shelf_life(...)` also says when FoodKeeper wants the package date, as with milk. `freezer_days(...)` and `thawed_days(...)` drive the freeze suggestion and thawing |
 | `privacy.py` | `strip_sensitive(text)` replaces card numbers, auth codes, terminal IDs and phone numbers with `[removed]`. **Call it before sending receipt text to any LLM** |
 
 ### Settings (`api/.env`)
@@ -408,7 +410,7 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 | `LLM_LOCAL_ONLY` | `true` = never call cloud providers |
 | `ALLOWED_ORIGINS` | Which web addresses may call the API directly (CORS) |
 | `OFF_USER_AGENT` | How we identify ourselves to Open Food Facts (they ask for this) |
-| `DATABASE_URL` | Where the pantry is stored. Defaults to `api/pantry.db`, created when the API starts |
+| `DATABASE_URL` | Where the pantry is stored. Defaults to `api/pantry.db`, created when the API starts. There are no migrations yet, so after a column is added, delete that file and run `python -m app.seed` |
 
 ---
 

@@ -25,6 +25,10 @@ DEFAULT_DAYS: dict[Storage, int] = {"fridge": 5, "freezer": 180, "pantry": 30}
 INDEFINITE_DAYS = 3650
 _UNIT_DAYS = {"hour": 0, "day": 1, "week": 7, "month": 30, "year": 365}
 _THEN_DAYS = re.compile(r"then (\d+)(?:\s*-\s*(\d+))?", re.I)
+# FoodKeeper tips that mean freezing isn't simple, like "applies to cooked product".
+_DONT_SUGGEST_FREEZING = re.compile(
+    r"not recommended|no benefit|not necessary|freeze damage|applies to|blanch", re.I
+)
 
 # "DOP" columns count from the date of purchase, so they are tried first.
 _UNOPENED: dict[Storage, tuple[str, ...]] = {
@@ -184,22 +188,21 @@ def _score(product: _Product, query: frozenset[str], implied: frozenset[str]) ->
     )
 
 
-def _best_match(query: frozenset[str], storage: Storage, opened: bool) -> ShelfLife | None:
+def _best_match(
+    query: frozenset[str], storage: Storage, opened: bool
+) -> tuple[_Product, ShelfLife] | None:
     scored = []
     for product in _products():
         score = _score(product, query, _IMPLIED_BY_STORAGE[storage])
         if score is not None and (life := _guidance(product, storage, opened)):
-            scored.append((-score, product.id, life))
-    return min(scored)[2] if scored else None
+            scored.append((-score, product.id, product, life))
+    return min(scored)[2:] if scored else None
 
 
-def lookup_shelf_life(
-    name: str,
-    storage: Storage,
-    opened: bool = False,
-    categories: list[str] | None = None,
-) -> ShelfLife | None:
-    """Find FoodKeeper guidance by name, then by Open Food Facts categories, most specific first."""
+def _find(
+    name: str, storage: Storage, opened: bool, categories: list[str] | None
+) -> tuple[_Product, ShelfLife] | None:
+    """Match by name, then by Open Food Facts categories, most specific first."""
     if not DATA_PATH.exists():
         return None
     if match := _best_match(_word_set(name), storage, opened):
@@ -208,6 +211,41 @@ def lookup_shelf_life(
         if match := _best_match(_word_set(tag.partition(":")[2] or tag), storage, opened):
             return match
     return None
+
+
+def lookup_shelf_life(
+    name: str,
+    storage: Storage,
+    opened: bool = False,
+    categories: list[str] | None = None,
+) -> ShelfLife | None:
+    """FoodKeeper's guidance for this item in this storage, or None if it isn't covered."""
+    match = _find(name, storage, opened, categories)
+    return match[1] if match else None
+
+
+def freezer_days(name: str, storage: Storage) -> int | None:
+    """How long this item keeps if frozen, or None unless freezing it is a plain yes."""
+    match = _find(name, storage, False, None)
+    if match is None:
+        return None
+    product = match[0]
+    tips = f"{product.row.get('Freeze_Tips') or ''} {product.row.get('DOP_Freeze_Tips') or ''}"
+    if _DONT_SUGGEST_FREEZING.search(tips):
+        return None
+    life = _guidance(product, "freezer", False)
+    if life is None or life.days is None or life.days >= INDEFINITE_DAYS:
+        return None
+    return life.days
+
+
+def thawed_days(name: str) -> int:
+    """How long this item keeps in the fridge after thawing."""
+    match = _find(name, "freezer", False, None)
+    if match is not None and (days := _days(match[0].row, "Refrigerate_After_Thawing")) is not None:
+        return days
+    life = lookup_shelf_life(name, "fridge")
+    return life.days if life is not None and life.days is not None else DEFAULT_DAYS["fridge"]
 
 
 def estimate_best_before(

@@ -35,6 +35,7 @@ class PantryItem(ApiModel):
     source: Source
     upc: str | None = None
     purchased_on: date | None = None
+    freezer_days: int | None = None
 
 
 class PantryItemCreate(ApiModel):

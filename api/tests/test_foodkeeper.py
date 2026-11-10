@@ -4,7 +4,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.foodkeeper import DEFAULT_DAYS, estimate_best_before, lookup_shelf_life
+from app.services.foodkeeper import (
+    DEFAULT_DAYS,
+    estimate_best_before,
+    freezer_days,
+    lookup_shelf_life,
+    thawed_days,
+)
 
 client = TestClient(app)
 BOUGHT = date(2026, 11, 1)
@@ -85,6 +91,37 @@ def test_falls_back_to_open_food_facts_categories_most_specific_first():
     categories = ["en:dairies", "en:fermented-foods", "en:yogurts"]
 
     assert lookup_shelf_life("Activia Vanille", "fridge", categories=categories).days == 10
+
+
+@pytest.mark.parametrize(
+    ("name", "storage", "days"),
+    [("Chicken thighs", "fridge", 270), ("Greek yogurt", "fridge", 45), ("Bananas", "pantry", 75)],
+)
+def test_freezer_days_for_foods_that_freeze_well(name, storage, days):
+    assert freezer_days(name, storage) == days
+
+
+@pytest.mark.parametrize(
+    ("name", "storage"),
+    [
+        ("Large White Eggs", "fridge"),  # "Not Recommended"
+        ("Cottage cheese", "fridge"),  # "Not Recommended"
+        ("Spinach, bagged", "fridge"),  # "Not Recommended"
+        ("Apples", "fridge"),  # the tip says it only applies to cooked apples
+        ("Earbuds", "pantry"),  # not food
+    ],
+)
+def test_freezing_is_not_suggested_unless_it_is_a_plain_yes(name, storage):
+    assert freezer_days(name, storage) is None
+
+
+def test_thawed_days_uses_after_thawing_guidance():
+    assert thawed_days("Chicken nuggets") == 1
+
+
+def test_thawed_days_falls_back_to_fridge_guidance_then_the_default():
+    assert thawed_days("Chicken thighs") == 1
+    assert thawed_days("Earbuds") == DEFAULT_DAYS["fridge"]
 
 
 def test_estimate_uses_foodkeeper():

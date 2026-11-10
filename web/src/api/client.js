@@ -59,6 +59,12 @@ export const api = {
       body: JSON.stringify(changes),
     }).then(toPantryItem),
 
+  freezePantryItem: (id) =>
+    request(`/pantry/${encodeURIComponent(id)}/freeze`, { method: 'POST' }).then(toPantryItem),
+
+  thawPantryItem: (id) =>
+    request(`/pantry/${encodeURIComponent(id)}/thaw`, { method: 'POST' }).then(toPantryItem),
+
   /** @param {'used' | 'tossed' | 'kept'} outcome The check-in answer. */
   logPantryItem: (id, outcome) =>
     request(`/pantry/${encodeURIComponent(id)}/log`, {

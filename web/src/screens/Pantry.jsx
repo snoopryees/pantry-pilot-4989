@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { api } from '../api/client'
+import Button from '../components/Button'
 import ItemRow from '../components/ItemRow'
 import { PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { pantryStats } from '../data/mock'
@@ -22,8 +24,23 @@ const GROUPS = [
 // 05 Pantry
 export default function Pantry({ demo = false }) {
   const [filter, setFilter] = useState('all')
-  const pantry = usePantry({ demo })
+  const [pantry, setPantry] = usePantry({ demo })
+  const [thawing, setThawing] = useState(null)
+  const [thawFailed, setThawFailed] = useState(false)
   const loading = pantry === null
+
+  async function thaw(id) {
+    setThawing(id)
+    setThawFailed(false)
+    try {
+      const updated = await api.thawPantryItem(id)
+      setPantry((current) => current.map((i) => (i.id === id ? updated : i)))
+    } catch {
+      setThawFailed(true)
+    }
+    setThawing(null)
+  }
+
   const total = demo ? pantryStats.items : summarize(pantry ?? []).items
 
   const items = (pantry ?? [])
@@ -76,12 +93,29 @@ export default function Pantry({ demo = false }) {
                     note={item.note}
                     chip={{ variant: expiryVariant(item.days), label: expiryLabel(item.days) }}
                   />
+                  {!demo && item.storage === 'freezer' && (
+                    <Button
+                      variant="secondary"
+                      className="mt-1 py-2! text-sm!"
+                      disabled={thawing === item.id}
+                      aria-label={`Thaw ${item.name} in the fridge`}
+                      onClick={() => thaw(item.id)}
+                    >
+                      Thaw in fridge
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
           </section>
         )
       })}
+
+      {thawFailed && (
+        <p role="alert" className="mt-4 text-sm text-urgent-fg">
+          That didn&apos;t save. Check your connection and try again.
+        </p>
+      )}
 
       <p className="mt-8 text-xs text-ink-muted">
         Best-before guidance only, not a food-safety guarantee.

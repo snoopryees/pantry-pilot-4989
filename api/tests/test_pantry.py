@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -10,7 +12,8 @@ client = TestClient(app)
 
 
 def add(**overrides) -> dict:
-    res = client.post("/pantry", json={"name": "Milk", "storage": "fridge", **overrides})
+    body = {"name": "Milk", "storage": "fridge", **overrides}
+    res = client.post("/pantry", json=body)
     assert res.status_code == 201
     return res.json()
 
@@ -61,7 +64,7 @@ def test_patch_only_changes_fields_sent():
     res = client.patch(f"/pantry/{item['id']}", json={"storage": "freezer"})
 
     assert res.status_code == 200
-    assert res.json() == {**item, "storage": "freezer"}
+    assert res.json() == {**item, "storage": "freezer", "freezerDays": None}
 
 
 def test_patch_can_clear_an_optional_field():
@@ -126,6 +129,70 @@ def test_log_rejects_unknown_outcome():
     item = add()
 
     assert client.post(f"/pantry/{item['id']}/log", json={"outcome": "eaten"}).status_code == 422
+
+
+def test_list_says_how_long_freezing_would_keep_an_item():
+    add(name="Chicken thighs")
+
+    assert client.get("/pantry").json()[0]["freezerDays"] == 270
+
+
+def test_freeze_moves_item_and_resets_best_before():
+    item = add(name="Chicken thighs", bestBefore="2026-11-10")
+
+    res = client.post(f"/pantry/{item['id']}/freeze")
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["storage"] == "freezer"
+    assert body["bestBefore"] == (date.today() + timedelta(days=270)).isoformat()
+    assert body["freezerDays"] is None
+
+
+def test_thaw_moves_item_back_and_resets_best_before():
+    item = add(name="Chicken thighs", storage="freezer")
+
+    res = client.post(f"/pantry/{item['id']}/thaw")
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["storage"] == "fridge"
+    assert body["bestBefore"] == (date.today() + timedelta(days=1)).isoformat()
+
+
+def test_thawed_item_cannot_be_frozen_again():
+    item = add(name="Chicken thighs", storage="freezer")
+
+    thawed = client.post(f"/pantry/{item['id']}/thaw").json()
+
+    assert thawed["freezerDays"] is None
+    assert client.post(f"/pantry/{item['id']}/freeze").status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("name", "storage", "action"),
+    [
+        ("Large White Eggs", "fridge", "freeze"),  # FoodKeeper doesn't recommend it
+        ("Chicken thighs", "freezer", "freeze"),  # already frozen
+        ("Chicken thighs", "fridge", "thaw"),  # not frozen
+    ],
+)
+def test_freeze_and_thaw_reject_items_they_do_not_apply_to(name, storage, action):
+    item = add(name=name, storage=storage)
+
+    assert client.post(f"/pantry/{item['id']}/{action}").status_code == 409
+
+
+@pytest.mark.parametrize("action", ["freeze", "thaw"])
+def test_freeze_and_thaw_unknown_item_is_404(action):
+    assert client.post(f"/pantry/nope/{action}").status_code == 404
+
+
+def test_freeze_on_removed_item_is_409():
+    item = add(name="Chicken thighs")
+    client.post(f"/pantry/{item['id']}/log", json={"outcome": "used"})
+
+    assert client.post(f"/pantry/{item['id']}/freeze").status_code == 409
 
 
 def test_seed_fills_an_empty_pantry_once(session_factory):
