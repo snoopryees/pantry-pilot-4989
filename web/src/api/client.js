@@ -22,6 +22,19 @@ async function withMock(fn, fallback) {
   }
 }
 
+/** The API sends "YYYY-MM-DD". Building a local date stops it shifting a day in our timezone. */
+function localDate(value) {
+  if (!value) return null
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
+
+const toPantryItem = (item) => ({
+  ...item,
+  bestBefore: localDate(item.bestBefore),
+  purchasedOn: localDate(item.purchasedOn),
+})
+
 export const api = {
   health: () => request('/health'),
 
@@ -32,24 +45,26 @@ export const api = {
     return withMock(() => request('/receipts', { method: 'POST', body }), mock.receiptResult)
   },
 
-  getPantry: () => withMock(() => request('/pantry'), mock.pantryItems),
+  getPantry: () =>
+    withMock(() => request('/pantry').then((items) => items.map(toPantryItem)), mock.pantryItems),
 
   // Writes have no mock fallback: a failed save must not look like it worked.
-  addPantryItem: (item) => request('/pantry', { method: 'POST', body: JSON.stringify(item) }),
+  addPantryItem: (item) =>
+    request('/pantry', { method: 'POST', body: JSON.stringify(item) }).then(toPantryItem),
 
   /** Only the fields in `changes` are updated. */
   updatePantryItem: (id, changes) =>
     request(`/pantry/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(changes),
-    }),
+    }).then(toPantryItem),
 
   /** @param {'used' | 'tossed' | 'kept'} outcome The check-in answer. */
   logPantryItem: (id, outcome) =>
     request(`/pantry/${encodeURIComponent(id)}/log`, {
       method: 'POST',
       body: JSON.stringify({ outcome }),
-    }),
+    }).then(toPantryItem),
 
   getPlan: () => withMock(() => request('/plan'), mock.mealPlan),
 }

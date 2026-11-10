@@ -1,0 +1,107 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createMemoryRouter, RouterProvider } from 'react-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../api/client'
+import { addDays } from '../lib/expiry'
+import { routes } from '../routes'
+
+const isoDate = (date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+
+const apiItem = (id, name, days) => ({
+  id,
+  name,
+  storage: 'fridge',
+  bestBefore: days == null ? null : isoDate(addDays(days)),
+  note: '',
+  source: 'manual',
+  upc: null,
+  purchasedOn: null,
+})
+
+function stubApi(items, { failWrites = false } = {}) {
+  const fetchMock = vi.fn(async (url, options) => {
+    if (options?.method === 'POST') {
+      if (failWrites) return new Response('{}', { status: 500 })
+      return new Response(JSON.stringify(items[0]), { status: 200 })
+    }
+    return new Response(JSON.stringify(items), { status: 200 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function renderAt(path) {
+  const router = createMemoryRouter(routes, { initialEntries: [path] })
+  render(<RouterProvider router={router} />)
+  return router
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('pantry data from the API', () => {
+  it('keeps the same calendar day when parsing API dates', async () => {
+    stubApi([{ ...apiItem('a', 'Milk', 1), bestBefore: '2026-11-06' }])
+
+    const [item] = await api.getPantry()
+
+    expect([
+      item.bestBefore.getFullYear(),
+      item.bestBefore.getMonth(),
+      item.bestBefore.getDate(),
+    ]).toEqual([2026, 10, 6])
+  })
+
+  it('groups real items on the Pantry screen, including undated ones', async () => {
+    stubApi([
+      apiItem('a', 'Spinach', 1),
+      apiItem('b', 'Rice', 30),
+      apiItem('c', 'Mystery jar', null),
+    ])
+
+    renderAt('/app/pantry')
+
+    expect(await screen.findByText('Spinach')).toBeInTheDocument()
+    expect(
+      screen.getByText('3 items · best-before estimates from USDA FoodKeeper'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'No date yet' })).toBeInTheDocument()
+  })
+
+  it('tells people when the pantry is empty', async () => {
+    stubApi([])
+
+    renderAt('/app/pantry')
+
+    expect(await screen.findByText(/nothing here yet/i)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['Yes, used it', 'used'],
+    ['Tossed it', 'tossed'],
+    ['Still have some', 'kept'],
+  ])('check-in button "%s" logs %s for the soonest item', async (button, outcome) => {
+    const fetchMock = stubApi([apiItem('later', 'Rice', 30), apiItem('soon', 'Spinach, bagged', 1)])
+    const router = renderAt('/app/meals/check-in')
+
+    await screen.findByRole('dialog', { name: 'Did you finish the spinach?' })
+    await userEvent.click(screen.getByRole('button', { name: button }))
+
+    const post = fetchMock.mock.calls.find(([, options]) => options?.method === 'POST')
+    expect(post[0]).toBe('/api/pantry/soon/log')
+    expect(JSON.parse(post[1].body)).toEqual({ outcome })
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/meals'))
+  })
+
+  it('stays open and says so when a check-in fails to save', async () => {
+    stubApi([apiItem('soon', 'Spinach', 1)], { failWrites: true })
+    const router = renderAt('/app/meals/check-in')
+
+    await screen.findByRole('dialog', { name: /did you finish/i })
+    await userEvent.click(screen.getByRole('button', { name: 'Tossed it' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/didn't save/i)
+    expect(router.state.location.pathname).toBe('/app/meals/check-in')
+  })
+})

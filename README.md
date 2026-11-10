@@ -80,14 +80,14 @@ This is a scaffold. The screens and endpoints exist, but most of the AI pieces a
 | Piece | Status | Where |
 |---|---|---|
 | Landing page (desktop + mobile) | ✅ Built from the Figma "Landing page" frames | `web/src/landing/` |
-| All 8 wireframe screens, tab bar, routing | ✅ Built, using mock data | `web/src/screens/` |
+| All 8 wireframe screens, tab bar, routing | ✅ Built. Home, Pantry and Check-in use the API, the rest use mock data | `web/src/screens/` |
 | Logos, app icons, UI icons | ✅ Exported from Figma | `web/public/brand/`, `web/public/icons/` |
 | PWA (installable, offline, update prompt) | ✅ Working | `web/vite.config.js` |
 | Design tokens from Figma | ✅ Exact values from the Figma file | `web/src/index.css` |
 | API server, endpoints, CORS, config | ✅ Working | `api/app/main.py` |
 | Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts` | `api/app/services/openfoodfacts.py` |
 | Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
-| LangGraph planner → critic loop | 🟡 Graph is wired up; planner returns a fixed plan, critic has no rules yet | `api/app/agents/graph.py` |
+| LangGraph planner → critic loop | 🟡 Critic checks ingredients and allergens against the real pantry; planner still returns a fixed plan | `api/app/agents/` |
 | LLM router (Groq → Gemini → Ollama) | 🟡 Written, not yet used by the planner | `api/app/llm/router.py` |
 | FoodKeeper expiry estimates | 🟡 Placeholder shelf lives | `api/app/services/foodkeeper.py` |
 | `/receipts` | 🟡 Returns fixed stub data | `api/app/routers/receipts.py` |
@@ -336,7 +336,8 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 ### Data: mock data and the API client
 - [src/data/mock.js](web/src/data/mock.js) has the fake pantry, receipt, detections and meal plan, with text copied from the wireframes. Mock dates are relative to today, so the chips always look right.
 - [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.addPantryItem(item)`, `api.updatePantryItem(id, changes)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
-- So far only the Scan screen calls the API (`uploadReceipt`). The other screens import from `mock.js` directly. See [Connect a screen to the API](#connect-a-screen-to-the-api).
+- Scan, Home, Pantry and Check-in call the API. The other screens import from `mock.js` directly. See [Connect a screen to the API](#connect-a-screen-to-the-api).
+- Home and Pantry take a `demo` prop that keeps the mock data, so the landing page mockups never show someone's real pantry. Pantry data is loaded by the `usePantry` hook in `src/lib/usePantry.js`.
 - In development, Vite forwards any request to `/api/...` to `http://localhost:8000/...` (see `server.proxy` in `vite.config.js`). The `/api` prefix is removed, so `/api/plan` reaches the API's `/plan`.
 
 ### PWA
@@ -380,7 +381,7 @@ START → planner → critic ─┬─ no problems ─────────�
                           └─ problems (max 3 tries) → planner
 ```
 - `planner()`: TODO. Rank items by days to expiry, call `get_llm()`, pick recipes.
-- `critic()`: TODO. Check ingredients and allergens with plain Python rules. Return a list of `problems` to send the plan back.
+- `critic()`: runs `check_plan` in [app/agents/critic_rules.py](api/app/agents/critic_rules.py), which checks every meal's `ingredients` against the pantry and shopping list and looks for allergens with plain Python rules. Any `problems` send the plan back. If they remain after the last try, the plan's `critic` text says it could not be confirmed.
 - `run_planner(pantry, restrictions)` is what `/plan` calls.
 
 ### The LLM router ([app/llm/router.py](api/app/llm/router.py))
@@ -444,7 +445,7 @@ import { api } from '../api/client'
 const [items, setItems] = useState([])
 useEffect(() => { api.getPantry().then(setItems) }, [])
 ```
-Dates come from the API as text (`"2026-11-06"`). `daysUntil()` accepts that, but convert them with `new Date(...)` before you sort or compare dates.
+The API sends dates as text (`"2026-11-06"`). `api.getPantry()` turns them into local `Date` objects for you. Don't use `new Date("2026-11-06")` on API dates yourself, because it reads them as UTC and shows the previous day in Canadian timezones.
 
 ### Change a colour or spacing token
 Edit the `@theme` block in [web/src/index.css](web/src/index.css). Every class that uses the token updates automatically.
@@ -521,8 +522,8 @@ Rough order, following the proposal:
 
 1. **FoodKeeper data.** Load the USDA JSON into `api/data/` and map Open Food Facts categories to FoodKeeper products.
 2. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_receipt_code`, and save the confirmed items to the pantry.
-3. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()`, pass the real pantry to `run_planner`, store dietary restrictions, and write the critic's ingredient and allergen rules.
-4. **Connect the screens to the API,** one screen at a time (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
+3. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()` so each meal lists its `ingredients`, and store dietary restrictions. The critic's rules and the real pantry are already wired in.
+4. **Connect the remaining screens to the API.** Home, Pantry and Check-in are done, so that leaves Review receipt, Add loose items and Meal plan (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
 5. **Grocery detector.** Train YOLO, add a `/detections` endpoint, and hook it up to the Add loose items screen.
 6. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
 7. **Stretch goal:** a produce freshness classifier.

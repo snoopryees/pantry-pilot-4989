@@ -255,7 +255,7 @@ function HeroVisual() {
         />
         <div className="absolute top-6 left-1/2 -translate-x-1/2">
           <PhoneMockup scale={0.5}>
-            <Home />
+            <Home demo />
             <TabBar active="home" />
           </PhoneMockup>
         </div>
@@ -271,7 +271,7 @@ function HeroVisual() {
         />
         <div className="absolute top-9 left-1/2 -translate-x-1/2">
           <PhoneMockup scale={0.651}>
-            <Home />
+            <Home demo />
             <TabBar active="home" />
           </PhoneMockup>
         </div>
@@ -347,7 +347,7 @@ const STEPS = [
     body: 'Each item gets a best-before estimate. For fast-spoiling food, we ask for the package date.',
     screen: (
       <>
-        <Pantry />
+        <Pantry demo />
         <TabBar active="pantry" />
       </>
     ),

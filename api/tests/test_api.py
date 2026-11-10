@@ -16,11 +16,23 @@ def test_health():
 
 
 def test_plan_runs_through_graph():
+    for name in ("Spinach, bagged", "Chicken thighs"):
+        client.post("/pantry", json={"name": name, "storage": "fridge"})
+
     res = client.get("/plan")
+
     assert res.status_code == 200
     body = res.json()
     assert body["meals"]
     assert body["critic"].startswith("Checked")
+
+
+def test_plan_is_not_marked_checked_when_food_is_missing():
+    res = client.get("/plan")
+
+    assert res.status_code == 200
+    assert res.json()["critic"].startswith("Could not confirm")
+    assert "spinach" in res.json()["critic"]
 
 
 def test_receipt_rejects_non_images():

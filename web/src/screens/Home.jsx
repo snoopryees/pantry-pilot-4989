@@ -4,13 +4,19 @@ import { LockupCompact } from '../components/Brand'
 import Button from '../components/Button'
 import ItemRow from '../components/ItemRow'
 import { Screen, SectionTitle } from '../components/Screen'
-import { pantryItems, pantryStats } from '../data/mock'
-import { daysUntil, expiryLabel, expiryVariant, formatLongDate } from '../lib/expiry'
+import { pantryStats } from '../data/mock'
+import { expiryLabel, expiryVariant, formatLongDate } from '../lib/expiry'
+import { byBestBefore, daysLeft, summarize, usePantry } from '../lib/usePantry'
 
 // 01 Home
-export default function Home() {
+export default function Home({ demo = false }) {
   const [today] = useState(() => new Date())
-  const useSoon = [...pantryItems].sort((a, b) => a.bestBefore - b.bestBefore).slice(0, 3)
+  const pantry = usePantry({ demo })
+  const items = pantry ?? []
+  const stats = demo ? pantryStats : summarize(items)
+  const useSoon = [...items].sort(byBestBefore).slice(0, 3)
+  const expiring =
+    stats.expiringSoon === 1 ? '1 item expires' : `${stats.expiringSoon} items expire`
 
   return (
     <Screen withTabBar>
@@ -21,20 +27,18 @@ export default function Home() {
       </header>
 
       <section className="flex flex-col gap-2.5 rounded-card bg-primary-soft p-4">
-        <h2 className="text-[17px] font-semibold">
-          {pantryStats.expiringSoon} items expire in the next 3 days
-        </h2>
+        <h2 className="text-[17px] font-semibold">{expiring} in the next 3 days</h2>
         <p className="text-sm text-ink-muted">
-          Tonight&apos;s plan uses the spinach and chicken first.
+          {demo ? "Tonight's plan uses the spinach and chicken first." : 'Plan to use these first.'}
         </p>
         <Button to="/app/meals">See this week&apos;s meals</Button>
       </section>
 
       <dl className="mt-4 grid grid-cols-3 gap-2">
         {[
-          [pantryStats.items, 'items'],
-          [pantryStats.expiringSoon, 'expiring soon'],
-          [pantryStats.toCheck, 'to check'],
+          [stats.items, 'items'],
+          [stats.expiringSoon, 'expiring soon'],
+          [stats.toCheck, 'to check'],
         ].map(([value, label]) => (
           <div
             key={label}
@@ -56,14 +60,17 @@ export default function Home() {
       >
         Use soon
       </SectionTitle>
+      {pantry !== null && items.length === 0 && (
+        <p className="text-sm text-ink-muted">Your pantry is empty. Scan a receipt to add food.</p>
+      )}
       <ul className="flex flex-col gap-2">
         {useSoon.map((item) => {
-          const days = daysUntil(item.bestBefore)
+          const days = daysLeft(item)
           return (
             <li key={item.id}>
               <ItemRow
                 name={item.name}
-                note={`${capitalize(item.storage)} · ${item.note}`}
+                note={[capitalize(item.storage), item.note].filter(Boolean).join(' · ')}
                 chip={{ variant: expiryVariant(days), label: expiryLabel(days) }}
               />
             </li>

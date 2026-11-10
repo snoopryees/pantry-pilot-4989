@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import ItemRow from '../components/ItemRow'
 import { PageHeader, Screen, SectionTitle } from '../components/Screen'
-import { pantryItems, pantryStats } from '../data/mock'
-import { daysUntil, expiryLabel, expiryVariant } from '../lib/expiry'
+import { pantryStats } from '../data/mock'
+import { expiryLabel, expiryVariant } from '../lib/expiry'
+import { byBestBefore, daysLeft, summarize, usePantry } from '../lib/usePantry'
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -12,25 +13,31 @@ const FILTERS = [
 ]
 
 const GROUPS = [
-  { title: 'Expiring in 3 days', test: (d) => d <= 3 },
-  { title: 'This week', test: (d) => d > 3 && d <= 7 },
-  { title: 'Later', test: (d) => d > 7 },
+  { title: 'Expiring in 3 days', test: (d) => d != null && d <= 3 },
+  { title: 'This week', test: (d) => d != null && d > 3 && d <= 7 },
+  { title: 'Later', test: (d) => d != null && d > 7 },
+  { title: 'No date yet', test: (d) => d == null },
 ]
 
 // 05 Pantry
-export default function Pantry() {
+export default function Pantry({ demo = false }) {
   const [filter, setFilter] = useState('all')
+  const pantry = usePantry({ demo })
+  const loading = pantry === null
+  const total = demo ? pantryStats.items : summarize(pantry ?? []).items
 
-  const items = pantryItems
+  const items = (pantry ?? [])
     .filter((i) => filter === 'all' || i.storage === filter)
-    .map((i) => ({ ...i, days: daysUntil(i.bestBefore) }))
-    .sort((a, b) => a.days - b.days)
+    .sort(byBestBefore)
+    .map((i) => ({ ...i, days: daysLeft(i) }))
 
   return (
     <Screen withTabBar>
       <PageHeader
         title="Pantry"
-        subtitle={`${pantryStats.items} items · best-before estimates from USDA FoodKeeper`}
+        subtitle={
+          loading ? 'Loading…' : `${total} items · best-before estimates from USDA FoodKeeper`
+        }
       />
 
       <div role="tablist" aria-label="Storage" className="flex gap-2">
@@ -50,6 +57,10 @@ export default function Pantry() {
           </button>
         ))}
       </div>
+
+      {!loading && items.length === 0 && (
+        <p className="mt-6 text-sm text-ink-muted">Nothing here yet. Scan a receipt to add food.</p>
+      )}
 
       {GROUPS.map(({ title, test }) => {
         const group = items.filter((i) => test(i.days))

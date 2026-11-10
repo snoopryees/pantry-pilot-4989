@@ -48,9 +48,9 @@ describe('app routes', () => {
     expect(screen.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument()
   })
 
-  it('shows the check-in sheet over the meal plan', () => {
+  it('shows the check-in sheet over the meal plan', async () => {
     renderAt('/app/meals/check-in')
-    expect(screen.getByRole('dialog', { name: /did you finish/i })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: /did you finish/i })).toBeInTheDocument()
   })
 
   it('shows the tab bar with the active Figma icon', () => {

@@ -176,9 +176,3 @@ export const mealPlan = {
   extras: ['soy sauce', 'oats'],
   critic: 'Checked: every ingredient is in your pantry or list, no allergens.',
 }
-
-export const checkIn = {
-  itemId: 'spinach',
-  question: 'Did you finish the spinach?',
-  detail: 'It reaches its best-before date tomorrow. Your answer keeps the pantry accurate.',
-}

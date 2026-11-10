@@ -8,6 +8,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from app.agents.critic_rules import check_plan
 from app.models import Meal, MealPlan, MealUse
 
 MAX_REVISIONS = 3
@@ -35,6 +36,7 @@ def planner(state: PlanState) -> PlanState:
                     MealUse(label="Spinach · 1 day", variant="urgent"),
                     MealUse(label="Chicken · 2 days", variant="urgent"),
                 ],
+                ingredients=["spinach", "chicken thigh", "soy sauce"],
             ),
         ],
         more_days=6,
@@ -44,11 +46,13 @@ def planner(state: PlanState) -> PlanState:
 
 
 def critic(state: PlanState) -> PlanState:
-    """TODO: verify every ingredient is in the pantry or on the shopping list and that no meal
-    contains the household's allergens. Return problems to send the plan back."""
-    problems: list[str] = []
+    """Check ingredients and allergens in code. Any problems send the plan back to the planner."""
     plan = state["plan"]
-    if plan is not None and not problems:
+    names = [item["name"] for item in state.get("pantry", [])]
+    problems = check_plan(plan, names, state.get("restrictions", []))
+    if problems:
+        plan.critic = f"Could not confirm this plan: {'; '.join(problems[:3])}"
+    else:
         plan.critic = "Checked: every ingredient is in your pantry or list, no allergens."
     return {"problems": problems, "plan": plan}
 

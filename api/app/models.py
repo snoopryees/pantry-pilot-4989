@@ -93,6 +93,7 @@ class Meal(ApiModel):
     when: str
     title: str
     uses: list[MealUse]
+    ingredients: list[str] = []
 
 
 class MealPlan(ApiModel):
