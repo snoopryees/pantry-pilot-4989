@@ -132,6 +132,7 @@ pantry-pilot-4989/
 │
 ├── api/                       ── the backend (Python) ──
 │   ├── pyproject.toml         dependencies + ruff/pytest settings
+│   ├── README.md              backend setup guide
 │   ├── .env.example           template for API keys and settings (copy to .env)
 │   ├── app/
 │   │   ├── main.py            creates the FastAPI app, adds CORS, registers routers, /health
@@ -182,6 +183,7 @@ npm install
 This installs the root helper scripts and then runs `npm install` inside `web/` for you. Running `npm install` inside `web/` yourself also works.
 
 ### 4. Set up the API
+[api/README.md](api/README.md) has the full guide, with settings and troubleshooting. The short version:
 ```bash
 cd api
 python -m venv .venv
