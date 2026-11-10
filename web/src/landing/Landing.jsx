@@ -195,8 +195,8 @@ function Hero({ onInstall }) {
     <section
       className={`${container} flex flex-col gap-5 py-8 lg:flex-row lg:items-center lg:justify-between lg:gap-16 lg:py-18`}
     >
-      <div className="flex flex-col items-start gap-5 lg:max-w-[656px] lg:gap-6">
-        <p className="rounded-full bg-primary-soft px-3 py-[5px] text-[13px] font-semibold text-primary lg:px-3.5 lg:py-1.5 lg:text-sm">
+      <div className="flex flex-col items-start gap-5 lg:max-w-164 lg:gap-6">
+        <p className="rounded-full bg-primary-soft px-3 py-1.25 text-[13px] font-semibold text-primary lg:px-3.5 lg:py-1.5 lg:text-sm">
           AI meal planning for real grocery hauls
         </p>
         <h1 className="font-display text-[38px] leading-[1.12] font-semibold lg:text-[64px] lg:leading-[1.1]">
@@ -247,35 +247,27 @@ function HeroVisual() {
   return (
     <>
       {/* Mobile (Figma 350×460) */}
-      <div className="relative h-[460px] w-full overflow-hidden rounded-[28px] bg-primary lg:hidden">
-        <LogoMarkReversed
-          faded
-          width={360}
-          className="absolute top-[170px] -left-[90px] max-w-none"
-        />
+      <div className="relative h-115 w-full overflow-hidden rounded-[28px] bg-primary lg:hidden">
+        <LogoMarkReversed faded width={360} className="absolute top-42.5 -left-22.5 max-w-none" />
         <div className="absolute top-6 left-1/2 -translate-x-1/2">
           <PhoneMockup scale={0.5}>
             <Home demo />
             <TabBar active="home" />
           </PhoneMockup>
         </div>
-        <FloatingCard className="top-[360px] left-3.5" />
+        <FloatingCard className="top-90 left-3.5" />
       </div>
 
       {/* Desktop (Figma 560×640) */}
-      <div className="relative hidden h-[640px] w-[560px] shrink-0 overflow-hidden rounded-[32px] bg-primary lg:block">
-        <LogoMarkReversed
-          faded
-          width={520}
-          className="absolute top-[230px] -left-[120px] max-w-none"
-        />
+      <div className="relative hidden h-160 w-140 shrink-0 overflow-hidden rounded-4xl bg-primary lg:block">
+        <LogoMarkReversed faded width={520} className="absolute top-57.5 -left-30 max-w-none" />
         <div className="absolute top-9 left-1/2 -translate-x-1/2">
           <PhoneMockup scale={0.651}>
             <Home demo />
             <TabBar active="home" />
           </PhoneMockup>
         </div>
-        <FloatingCard large className="top-[470px] left-6" />
+        <FloatingCard large className="top-117.5 left-6" />
       </div>
     </>
   )
@@ -284,7 +276,7 @@ function HeroVisual() {
 function FloatingCard({ large = false, className = '' }) {
   return (
     <div
-      className={`absolute flex items-center rounded-[14px] bg-surface shadow-[0_6px_18px_rgba(0,0,0,0.18)] ${
+      className={`absolute flex items-center rounded-row bg-surface shadow-[0_6px_18px_rgba(0,0,0,0.18)] ${
         large ? 'gap-3 px-4 py-3.5' : 'gap-2.5 px-3 py-2.5'
       } ${className}`}
     >
@@ -378,13 +370,13 @@ function HowItWorks() {
               key={step.title}
               className="flex flex-col gap-3 rounded-[20px] border border-line bg-surface p-5"
             >
-              <div className="flex justify-center rounded-[14px] bg-primary-soft py-[18px]">
+              <div className="flex justify-center rounded-row bg-primary-soft py-4.5">
                 <PhoneMockup scale={0.42} dark={step.dark}>
                   {step.screen}
                 </PhoneMockup>
               </div>
               <div className="flex items-center gap-2.5">
-                <span className="grid size-[30px] shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-white">
+                <span className="grid size-7.5 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold text-white">
                   {i + 1}
                 </span>
                 <h3 className="font-display text-[22px] leading-[1.12] font-semibold">
@@ -426,10 +418,10 @@ function Install() {
     <section id="install" className="scroll-mt-20 bg-primary-soft">
       <div className={`${container} flex flex-col gap-4 py-12 lg:gap-5 lg:py-22`}>
         <Eyebrow>No app store needed</Eyebrow>
-        <h2 className="font-display text-[30px] leading-[1.12] font-semibold lg:max-w-[836px] lg:text-[40px]">
+        <h2 className="font-display text-[30px] leading-[1.12] font-semibold lg:max-w-209 lg:text-[40px]">
           Install in seconds, right from your browser
         </h2>
-        <p className="text-base leading-normal text-ink-soft lg:max-w-[836px] lg:text-lg">
+        <p className="text-base leading-normal text-ink-soft lg:max-w-209 lg:text-lg">
           Pantry Pilot is a progressive web app. Add it to your home screen and it opens full-screen
           like any other app.
         </p>
@@ -462,13 +454,13 @@ function Install() {
           <div className="hidden flex-col items-center gap-3.5 rounded-[20px] border border-line bg-surface p-5 text-center lg:flex">
             <h3 className="font-display text-xl leading-[1.12] font-semibold">On a computer?</h3>
             <QrCode size={132} className="border border-line" />
-            <p className="max-w-[220px] text-[13px] leading-normal text-ink-soft">
+            <p className="max-w-55 text-[13px] leading-normal text-ink-soft">
               Scan with your phone camera to open Pantry Pilot, then add it to your home screen.
             </p>
           </div>
         </div>
 
-        <div className="flex items-start gap-3 rounded-[14px] bg-surface px-4 py-3.5 lg:items-center">
+        <div className="flex items-start gap-3 rounded-row bg-surface px-4 py-3.5 lg:items-center">
           <AppIconSmall size={32} />
           <p className="text-sm leading-normal">
             <span className="lg:hidden">
@@ -572,7 +564,7 @@ function MeetCopilot() {
 function Cta({ onInstall }) {
   return (
     <section className={`${container} py-2 lg:py-6`}>
-      <div className="flex flex-col gap-3.5 rounded-[24px] bg-primary px-6 py-7 text-white lg:flex-row lg:items-center lg:justify-between lg:rounded-[32px] lg:px-16 lg:py-14">
+      <div className="flex flex-col gap-3.5 rounded-3xl bg-primary px-6 py-7 text-white lg:flex-row lg:items-center lg:justify-between lg:rounded-4xl lg:px-16 lg:py-14">
         <div className="flex flex-col items-start gap-3.5 lg:gap-4">
           <span className="lg:hidden">
             <LockupCompact size={32} reversed />
@@ -583,7 +575,7 @@ function Cta({ onInstall }) {
           <h2 className="font-display text-[32px] leading-[1.12] font-semibold lg:text-[48px] lg:leading-[1.1]">
             Ready for takeoff?
           </h2>
-          <p className="text-[15px] leading-normal text-on-primary-muted lg:max-w-[460px] lg:text-lg">
+          <p className="text-[15px] leading-normal text-on-primary-muted lg:max-w-115 lg:text-lg">
             <span className="lg:hidden">
               Add Pantry Pilot to your home screen. Free, three taps, no app store.
             </span>
@@ -651,7 +643,7 @@ const FAQS = [
 function Faq() {
   return (
     <section id="faq" className="scroll-mt-20">
-      <div className={`${container} flex flex-col gap-3 py-12 lg:max-w-[1040px] lg:gap-4 lg:py-24`}>
+      <div className={`${container} flex flex-col gap-3 py-12 lg:max-w-260 lg:gap-4 lg:py-24`}>
         <h2 className="font-display text-[30px] leading-[1.12] font-semibold lg:mb-4 lg:text-center lg:text-[40px]">
           Questions, answered
         </h2>
@@ -666,7 +658,7 @@ function Faq() {
 function FaqItem({ question, answer }) {
   const [open, setOpen] = useState(true)
   return (
-    <div className="rounded-[14px] border border-line bg-surface px-[18px] py-4">
+    <div className="rounded-row border border-line bg-surface px-4.5 py-4">
       <button
         type="button"
         aria-expanded={open}
@@ -697,7 +689,7 @@ function Footer() {
         <span className="hidden lg:inline">
           <LockupCompact size={40} reversed />
         </span>
-        <p className="order-last text-[13px] font-medium text-on-primary-footer lg:order-none lg:text-sm">
+        <p className="order-last text-[13px] font-medium text-on-primary-footer lg:order-0 lg:text-sm">
           COMP 4989 · Group 2 · BCIT · 2026
         </p>
         <nav aria-label="Footer" className="flex gap-6 text-sm font-medium">
