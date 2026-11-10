@@ -12,7 +12,7 @@ async def upload_receipt(image: UploadFile = File(...)) -> ReceiptResult:
     TODO (ingestion pipeline):
       1. Donut receipt reader (ml/receipt_reader) -> UPC, name, weight, purchase date per line
       2. services.privacy.strip_sensitive() before anything reaches an LLM
-      3. services.openfoodfacts.lookup_upc() per UPC, LLM name decoding as fallback
+      3. services.openfoodfacts.lookup_receipt_code() per code, LLM name decoding as fallback
       4. services.foodkeeper.estimate_best_before() per item
     """
     if not (image.content_type or "").startswith("image/"):

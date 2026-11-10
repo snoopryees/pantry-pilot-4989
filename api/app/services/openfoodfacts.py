@@ -6,6 +6,7 @@ Docs: https://openfoodfacts.github.io/documentation/docs/Product-Opener/api/tuto
 import httpx
 
 from app.config import get_settings
+from app.services.receipt_codes import parse_receipt_code
 
 OFF_URL = "https://world.openfoodfacts.org/api/v2/product/{code}.json"
 FIELDS = "code,product_name,brands,quantity,categories_tags"
@@ -28,3 +29,11 @@ async def lookup_upc(upc: str, client: httpx.AsyncClient | None = None) -> dict 
     finally:
         if own_client:
             await client.aclose()
+
+
+async def lookup_receipt_code(printed: str, client: httpx.AsyncClient | None = None) -> dict | None:
+    """Look up a code as printed on a receipt. Returns None for codes that aren't barcodes."""
+    code = parse_receipt_code(printed)
+    if code.kind != "barcode":
+        return None
+    return await lookup_upc(code.value, client)

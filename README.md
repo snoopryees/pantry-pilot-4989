@@ -142,7 +142,7 @@ pantry-pilot-4989/
 │   │   ├── routers/           HTTP endpoints: receipts.py, pantry.py, plan.py
 │   │   ├── agents/graph.py    LangGraph planning loop (planner → critic → maybe replan)
 │   │   ├── llm/router.py      get_llm(): picks Groq / Gemini / Ollama with fallback
-│   │   └── services/          openfoodfacts.py, foodkeeper.py, privacy.py
+│   │   └── services/          openfoodfacts.py, receipt_codes.py, foodkeeper.py, privacy.py
 │   └── tests/                 pytest tests (each test gets its own empty in-memory database)
 │
 └── ml/                        ── model training (Python, separate venv) ──
@@ -393,7 +393,8 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 ### Services ([app/services/](api/app/services/))
 | File | Does |
 |---|---|
-| `openfoodfacts.py` | `await lookup_upc("0055872004004")` returns product info, or `None` if not found |
+| `openfoodfacts.py` | `await lookup_upc("0055872004004")` returns product info for a full barcode, or `None` if not found. For codes read off a receipt, use `await lookup_receipt_code("007874235191 F")` |
+| `receipt_codes.py` | `parse_receipt_code(printed)` strips tax-flag letters, rebuilds the check digit that receipts leave off, and identifies produce, store-weighed and coupon codes |
 | `foodkeeper.py` | `estimate_best_before(purchased, storage, opened, package_date)`. A package date always wins. Shelf lives are placeholders until the FoodKeeper data is loaded |
 | `privacy.py` | `strip_sensitive(text)` replaces card numbers, auth codes, terminal IDs and phone numbers with `[removed]`. **Call it before sending receipt text to any LLM** |
 
@@ -519,7 +520,7 @@ Tell the group chat when you're about to change something shared, such as `route
 Rough order, following the proposal:
 
 1. **FoodKeeper data.** Load the USDA JSON into `api/data/` and map Open Food Facts categories to FoodKeeper products.
-2. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_upc`, and save the confirmed items to the pantry.
+2. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_receipt_code`, and save the confirmed items to the pantry.
 3. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()`, pass the real pantry to `run_planner`, store dietary restrictions, and write the critic's ingredient and allergen rules.
 4. **Connect the screens to the API,** one screen at a time (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
 5. **Grocery detector.** Train YOLO, add a `/detections` endpoint, and hook it up to the Add loose items screen.
