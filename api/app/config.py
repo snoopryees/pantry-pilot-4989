@@ -10,10 +10,10 @@ DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[1] / "pantry.db"
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    gemini_api_key: str = ""
+    gemini_model: str = "gemma-4-26b-a4b-it"
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
-    gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
     llm_local_only: bool = False

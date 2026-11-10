@@ -1,4 +1,4 @@
-"""LLM router: Groq first, then Gemini, then local Ollama.
+"""LLM router: Gemini (Gemma 4 26B by default) first, then Groq, then local Ollama.
 
 Cloud providers are skipped when their key is missing or LLM_LOCAL_ONLY=true, so development and
 tests use no API quota. Imports are lazy so the API starts without every provider installed.
@@ -39,5 +39,5 @@ def get_llm() -> BaseChatModel:
 
     TODO: add response caching and request batching (proposal: free-tier rate limits).
     """
-    primary, *fallbacks = [m for m in (_groq(), _gemini()) if m is not None] + [_ollama()]
+    primary, *fallbacks = [m for m in (_gemini(), _groq()) if m is not None] + [_ollama()]
     return primary.with_fallbacks(fallbacks) if fallbacks else primary

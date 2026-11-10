@@ -38,7 +38,7 @@ flowchart LR
     P["GET /pantry"]
     M["GET /plan"]
     G["LangGraph agent<br/>planner → critic"]
-    LLM["LLM router<br/>Groq → Gemini → Ollama"]
+    LLM["LLM router<br/>Gemma 4 → Groq → Ollama"]
     S["Services<br/>Open Food Facts · FoodKeeper · privacy"]
   end
 
@@ -69,7 +69,7 @@ flowchart LR
 2. The **critic** (plain Python rules, no LLM) checks that every ingredient is in the pantry or on the shopping list and that no meal contains an allergen. If a check fails, the plan goes back to the planner.
 3. The user logs each item as *used* or *tossed* in the **Check-in** sheet. Those logs trigger a replan, and "tossed" logs shorten that household's future expiry estimates.
 
-**The LLM router** tries Groq first, then Gemini, then a local Ollama model. Without API keys it only uses Ollama, so development and tests use no API quota.
+**The LLM router** tries Gemma 4 26B (through the Gemini API) first, then Groq, then a local Ollama model. Without API keys it only uses Ollama, so development and tests use no API quota.
 
 ---
 
@@ -88,7 +88,7 @@ This is a scaffold. The screens and endpoints exist, but most of the AI pieces a
 | Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts` | `api/app/services/openfoodfacts.py` |
 | Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
 | LangGraph planner → critic loop | 🟡 Critic checks ingredients and allergens against the real pantry; planner still returns a fixed plan | `api/app/agents/` |
-| LLM router (Groq → Gemini → Ollama) | 🟡 Written, not yet used by the planner | `api/app/llm/router.py` |
+| LLM router (Gemma 4 → Groq → Ollama) | 🟡 Written, not yet used by the planner | `api/app/llm/router.py` |
 | FoodKeeper expiry estimates | ✅ Uses the USDA data. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
 | `/receipts` | 🟡 Returns fixed stub data | `api/app/routers/receipts.py` |
 | Pantry database and `/pantry` endpoints | ✅ Working (SQLite). Screens still use mock data | `api/app/db.py`, `api/app/routers/pantry.py` |
@@ -389,7 +389,7 @@ START → planner → critic ─┬─ no problems ─────────�
 - `run_planner(pantry, restrictions)` is what `/plan` calls.
 
 ### The LLM router ([app/llm/router.py](api/app/llm/router.py))
-`get_llm()` returns a chat model that tries **Groq → Gemini → Ollama** in order and falls back to the next one on errors such as rate limits. A provider is skipped when its key in `.env` is empty, or for every cloud provider when `LLM_LOCAL_ONLY=true`. Use it like any LangChain model:
+`get_llm()` returns a chat model that tries **Gemini (Gemma 4 26B) → Groq → Ollama** in order and falls back to the next one on errors such as rate limits. A provider is skipped when its key in `.env` is empty, or for every cloud provider when `LLM_LOCAL_ONLY=true`. Use it like any LangChain model:
 ```python
 from app.llm.router import get_llm
 reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
@@ -406,8 +406,8 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 ### Settings (`api/.env`)
 | Variable | Meaning |
 |---|---|
-| `GROQ_API_KEY`, `GROQ_MODEL` | Groq key and model (first choice) |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Gemini key and model (second choice) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Google AI Studio key and model, Gemma 4 26B by default (first choice) |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Groq key and model (second choice) |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Local Ollama (last resort, always available) |
 | `LLM_LOCAL_ONLY` | `true` = never call cloud providers |
 | `ALLOWED_ORIGINS` | Which web addresses may call the API directly (CORS) |
