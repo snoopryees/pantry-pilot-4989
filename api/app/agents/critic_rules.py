@@ -5,11 +5,8 @@ Allergen matching looks for known ingredient words. A restriction not in ALLERGE
 literal word, so it only catches ingredients named that way.
 """
 
-import re
-
 from app.models import MealPlan
-
-_WORD = re.compile(r"[^\W\d_]+")
+from app.services.foodtext import words
 
 _TREE_NUTS = {
     "almond",
@@ -68,18 +65,8 @@ _NOT_DAIRY = (
 )
 
 
-def _singular(word: str) -> str:
-    if len(word) > 3 and word.endswith("ies"):
-        return word[:-3] + "y"
-    if len(word) > 3 and word.endswith("oes"):
-        return word[:-2]
-    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
-        return word[:-1]
-    return word
-
-
 def _normalize(text: str) -> str:
-    return " ".join(_singular(word) for word in _WORD.findall(text.lower()))
+    return " ".join(words(text))
 
 
 def _normalized_set(words: set[str]) -> set[str]:

@@ -89,7 +89,7 @@ This is a scaffold. The screens and endpoints exist, but most of the AI pieces a
 | Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
 | LangGraph planner → critic loop | 🟡 Critic checks ingredients and allergens against the real pantry; planner still returns a fixed plan | `api/app/agents/` |
 | LLM router (Groq → Gemini → Ollama) | 🟡 Written, not yet used by the planner | `api/app/llm/router.py` |
-| FoodKeeper expiry estimates | 🟡 Placeholder shelf lives | `api/app/services/foodkeeper.py` |
+| FoodKeeper expiry estimates | ✅ Uses the USDA data. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
 | `/receipts` | 🟡 Returns fixed stub data | `api/app/routers/receipts.py` |
 | Pantry database and `/pantry` endpoints | ✅ Working (SQLite). Screens still use mock data | `api/app/db.py`, `api/app/routers/pantry.py` |
 | Donut receipt reader | 🟡 Baseline script only; fine-tuning not started | `ml/receipt_reader/` |
@@ -368,7 +368,7 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 | `GET /health` | Returns `{"status": "ok"}` | Same |
 | `POST /receipts` | Takes an image (form field `image`), returns a stub receipt | Run Donut → scrub → Open Food Facts → FoodKeeper |
 | `GET /pantry` | Lists items still in the pantry, soonest best-before first | Same |
-| `POST /pantry` | Adds an item (`name` and `storage` are required) | Same, and `/receipts` will add items too |
+| `POST /pantry` | Adds an item (`name` and `storage` are required). If you send `purchasedOn` without `bestBefore`, the date is estimated from FoodKeeper | Same, and `/receipts` will add items too |
 | `PATCH /pantry/{id}` | Changes only the fields you send | Same |
 | `POST /pantry/{id}/log` | Records `{"outcome": "used" \| "tossed" \| "kept"}`. Used and tossed items leave the list but stay in the database | Trigger replanning and shorten expiry estimates |
 | `GET /plan` | Runs the LangGraph loop, which currently returns a fixed plan | Plan meals from the real pantry with the LLM |
@@ -396,7 +396,7 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 |---|---|
 | `openfoodfacts.py` | `await lookup_upc("0055872004004")` returns product info for a full barcode, or `None` if not found. For codes read off a receipt, use `await lookup_receipt_code("007874235191 F")` |
 | `receipt_codes.py` | `parse_receipt_code(printed)` strips tax-flag letters, rebuilds the check digit that receipts leave off, and identifies produce, store-weighed and coupon codes |
-| `foodkeeper.py` | `estimate_best_before(purchased, storage, opened, package_date)`. A package date always wins. Shelf lives are placeholders until the FoodKeeper data is loaded |
+| `foodkeeper.py` | `estimate_best_before(purchased, storage, opened, package_date, name, categories)`. A package date always wins. Otherwise it matches `name`, then Open Food Facts `categories`, to USDA FoodKeeper and uses the middle of the range. Foods it can't match use a default for that storage. `lookup_shelf_life(...)` also says when FoodKeeper wants the package date, as with milk |
 | `privacy.py` | `strip_sensitive(text)` replaces card numbers, auth codes, terminal IDs and phone numbers with `[removed]`. **Call it before sending receipt text to any LLM** |
 
 ### Settings (`api/.env`)
@@ -520,10 +520,9 @@ Tell the group chat when you're about to change something shared, such as `route
 
 Rough order, following the proposal:
 
-1. **FoodKeeper data.** Load the USDA JSON into `api/data/` and map Open Food Facts categories to FoodKeeper products.
-2. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_receipt_code`, and save the confirmed items to the pantry.
-3. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()` so each meal lists its `ingredients`, and store dietary restrictions. The critic's rules and the real pantry are already wired in.
-4. **Connect the remaining screens to the API.** Home, Pantry and Check-in are done, so that leaves Review receipt, Add loose items and Meal plan (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
-5. **Grocery detector.** Train YOLO, add a `/detections` endpoint, and hook it up to the Add loose items screen.
-6. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
-7. **Stretch goal:** a produce freshness classifier.
+1. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_receipt_code`, and save the confirmed items to the pantry.
+2. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()` so each meal lists its `ingredients`, and store dietary restrictions. The critic's rules and the real pantry are already wired in.
+3. **Connect the remaining screens to the API.** Home, Pantry and Check-in are done, so that leaves Review receipt, Add loose items and Meal plan (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
+4. **Grocery detector.** Train YOLO, add a `/detections` endpoint, and hook it up to the Add loose items screen.
+5. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
+6. **Stretch goal:** a produce freshness classifier.

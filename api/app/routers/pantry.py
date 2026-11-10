@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db import ItemLogRow, PantryItemRow, get_session
 from app.models import ItemLogCreate, PantryItem, PantryItemCreate, PantryItemUpdate
+from app.services.foodkeeper import estimate_best_before
 
 router = APIRouter(prefix="/pantry", tags=["pantry"])
 
@@ -33,7 +34,13 @@ def list_pantry(session: SessionDep) -> list[PantryItemRow]:
 
 @router.post("", response_model=PantryItem, status_code=status.HTTP_201_CREATED)
 def add_item(body: PantryItemCreate, session: SessionDep) -> PantryItemRow:
-    item = PantryItemRow(**body.model_dump())
+    """Add an item. With a purchase date but no best-before, the date is estimated."""
+    values = body.model_dump()
+    if values["best_before"] is None and values["purchased_on"] is not None:
+        values["best_before"] = estimate_best_before(
+            values["purchased_on"], values["storage"], name=values["name"]
+        )
+    item = PantryItemRow(**values)
     session.add(item)
     session.commit()
     return item
