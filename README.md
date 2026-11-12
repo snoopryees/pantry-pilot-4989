@@ -75,24 +75,25 @@ flowchart LR
 
 ## What's built and what's a stub
 
-This is a scaffold. The screens and endpoints exist, but most of the AI pieces are placeholders marked `TODO` in the code.
+The screens, login, pantry and meal planner work. The receipt reader and grocery detector are still placeholders, marked `TODO` in the code.
 
 | Piece | Status | Where |
 |---|---|---|
 | Landing page (desktop + mobile) | ✅ Built from the Figma "Landing page" frames | `web/src/landing/` |
-| All 8 wireframe screens, tab bar, routing | ✅ Built. Home, Pantry and Check-in use the API, the rest use mock data | `web/src/screens/` |
+| All 8 wireframe screens, tab bar, routing | ✅ Built. Home, Pantry, Scan and Check-in use the API. Review receipt, Add loose items and Meal plan still use mock data | `web/src/screens/` |
+| Login (Supabase email + password) | ✅ Every `/app` screen needs a signed-in user, and the API checks the token on each request | `web/src/lib/auth.jsx`, `api/app/auth.py` |
 | Logos, app icons, UI icons | ✅ Exported from Figma | `web/public/brand/`, `web/public/icons/` |
 | PWA (installable, offline, update prompt) | ✅ Working | `web/vite.config.js` |
 | Design tokens from Figma | ✅ Exact values from the Figma file | `web/src/index.css` |
 | API server, endpoints, CORS, config | ✅ Working | `api/app/main.py` |
 | Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts` | `api/app/services/openfoodfacts.py` |
 | Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
-| LangGraph planner → critic loop | ✅ The LLM plans 7 days of dinners, soonest-expiring food first; the critic checks ingredients, allergens and diets against the real pantry and the user's saved preferences | `api/app/agents/` |
-| Food preferences (first sign-in prompt + settings) | ✅ Allergies, diets and cuisines saved per user. Cuisines are passed to the planner but unused until the LLM planner lands | `api/app/routers/me.py`, `web/src/screens/Onboarding.jsx` |
-| LLM router (Gemma 4 → Groq → Ollama) | ✅ Used by the planner | `api/app/llm/router.py` |
-| FoodKeeper expiry estimates | ✅ Uses the USDA data. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
+| LangGraph planner → critic loop | ✅ The LLM plans 7 days of dinners, soonest-expiring food first; the critic checks ingredients, allergens and diets against the real pantry and the user's saved preferences. Replanning after a check-in isn't built yet | `api/app/agents/` |
+| Food preferences (first sign-in prompt + settings) | ✅ Allergies, diets and cuisines saved per user. Allergies and diets are hard rules for the critic, cuisines a hint for the planner | `api/app/routers/me.py`, `web/src/screens/Onboarding.jsx`, `web/src/screens/PreferencesSettings.jsx` |
+| LLM router (Gemma 4 → Groq → Ollama) | ✅ Used by the planner. Response caching and request batching aren't built yet | `api/app/llm/router.py` |
+| FoodKeeper expiry estimates | ✅ Uses the USDA data, including freeze suggestions and after-thawing dates. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
 | `/receipts` | 🟡 Returns fixed stub data | `api/app/routers/receipts.py` |
-| Pantry database and `/pantry` endpoints | ✅ Working (SQLite). Screens still use mock data | `api/app/db.py`, `api/app/routers/pantry.py` |
+| Pantry database and `/pantry` endpoints | ✅ Working on the team's Supabase Postgres (Alembic migrations, RLS on). Add, edit, freeze, thaw, refreeze and used/tossed logs. Home, Pantry and Check-in share one cached pantry | `api/app/db.py`, `api/app/routers/pantry.py`, `web/src/lib/usePantry.js` |
 | Donut receipt reader | 🟡 Baseline script only; fine-tuning not started | `ml/receipt_reader/` |
 | YOLO grocery detector | 🟡 Training script and config template only | `ml/grocery_detector/` |
 | Recipes (TheMealDB / RecipeNLG) | 🟡 TheMealDB recipe ideas go into the planner prompt (free test key). RecipeNLG not started | `api/app/services/mealdb.py` |
