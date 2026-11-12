@@ -127,7 +127,8 @@ pantry-pilot-4989/
 │       ├── components/        shared UI: Brand (logos), Button, Chip, ItemRow, TabBar, PhoneMockup, …
 │       ├── data/mock.js       fake data copied from the wireframes
 │       ├── api/client.js      functions that call the backend (fall back to mock data)
-│       ├── lib/               expiry.js (days left → chip), install.js ("Add to Home Screen")
+│       ├── lib/               expiry.js (days left → chip), install.js ("Add to Home Screen"),
+│       │                      supabase.js + auth.jsx (login, RequireAuth)
 │       └── test/              Vitest tests
 │
 ├── api/                       ── the backend (Python) ──
@@ -139,11 +140,13 @@ pantry-pilot-4989/
 │   │   ├── config.py          reads settings from .env
 │   │   ├── models.py          request/response shapes (Pydantic); sent to the app as camelCase JSON
 │   │   ├── db.py              pantry database: engine, session dependency, tables
-│   │   ├── seed.py            `python -m app.seed` fills an empty pantry with demo items
+│   │   ├── auth.py            checks the Supabase login token on each request
+│   │   ├── seed.py            `python -m app.seed --user <email>` fills a pantry with demo items
 │   │   ├── routers/           HTTP endpoints: receipts.py, pantry.py, plan.py
 │   │   ├── agents/graph.py    LangGraph planning loop (planner → critic → maybe replan)
 │   │   ├── llm/router.py      get_llm(): picks Groq / Gemini / Ollama with fallback
 │   │   └── services/          openfoodfacts.py, receipt_codes.py, foodkeeper.py, privacy.py
+│   ├── migrations/            Alembic database migrations (`alembic upgrade head`)
 │   └── tests/                 pytest tests (each test gets its own empty in-memory database)
 │
 └── ml/                        ── model training (Python, separate venv) ──
@@ -201,9 +204,17 @@ Then:
 ```bash
 pip install -e ".[dev]"
 ```
-Copy the settings file: `copy .env.example .env` on Windows, or `cp .env.example .env` on macOS/Linux. You can leave the keys blank to start. Free keys come from [Groq](https://console.groq.com/keys) and [Google AI Studio](https://aistudio.google.com/apikey). **Never commit `.env`.**
+Copy the settings file: `copy .env.example .env` on Windows, or `cp .env.example .env` on macOS/Linux. Fill in `SUPABASE_URL` and `DATABASE_URL` (ask a teammate for the database password, privately). The LLM keys can stay blank to start. Free keys come from [Groq](https://console.groq.com/keys) and [Google AI Studio](https://aistudio.google.com/apikey). **Never commit `.env`.**
 
-### 5. ML (only if you're working on the models)
+Then bring the database up to date (safe to run any time; it only applies changes that are missing):
+```bash
+alembic upgrade head
+```
+
+### 5. Set up login for the web app
+Copy `web/.env.example` to `web/.env.local` and fill in the Supabase project URL and publishable key. Open http://localhost:5173/app, create an account, and optionally fill your pantry with demo food: `python -m app.seed --user you@example.com` (inside `api/`).
+
+### 6. ML (only if you're working on the models)
 See [ml/README.md](ml/README.md). It uses its own venv because PyTorch is several GB.
 
 ---
@@ -362,9 +373,21 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 | `pytest` | Runs the tests |
 | `ruff check .` | Checks for code problems (`ruff check --fix .` fixes most of them) |
 | `ruff format .` | Formats the code |
-| `python -m app.seed` | Fills an empty pantry with the demo items from `mock.js` |
+| `python -m app.seed --user <email>` | Fills that user's empty pantry with the demo items from `mock.js` |
+| `alembic upgrade head` | Applies any database changes you don't have yet |
+| `alembic revision --autogenerate -m "add x"` | After changing a table in `db.py`: writes a migration in `migrations/versions/`. Read it, then `alembic upgrade head` |
+
+### Login and the shared database
+The team shares one [Supabase](https://supabase.com/) project for **login** and the **Postgres database**.
+- The web app signs in with Supabase (email + password) and sends the access token to the API as `Authorization: Bearer <token>`. [app/auth.py](api/app/auth.py) checks it against Supabase's public keys, and every pantry query is filtered by that user's id. Someone else's item is a 404.
+- The browser never reads the database directly. The Data API is switched off and the tables have row-level security on, so the publishable key can't reach them.
+- **Everyone uses the same database, so never delete or recreate tables.** Change a table in [app/db.py](api/app/db.py), generate a migration, check it, then push it together with the code. Whoever pulls runs `alembic upgrade head`.
+- Alembic is the only thing that changes the schema. Don't edit tables in the Supabase dashboard or add a `supabase/migrations/` folder (the Supabase GitHub integration would apply it), or the two will drift apart.
+- The free plan pauses the project after 7 days without use. Unpause it from the Supabase dashboard (check before a demo).
 
 ### Endpoints
+Everything except `/health` needs a signed-in user and only sees that user's food.
+
 | Method and path | What it does now | What it will do |
 |---|---|---|
 | `GET /health` | Returns `{"status": "ok"}` | Same |
@@ -412,7 +435,8 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 | `LLM_LOCAL_ONLY` | `true` = never call cloud providers |
 | `ALLOWED_ORIGINS` | Which web addresses may call the API directly (CORS) |
 | `OFF_USER_AGENT` | How we identify ourselves to Open Food Facts (they ask for this) |
-| `DATABASE_URL` | Where the pantry is stored. Defaults to `api/pantry.db`, created when the API starts. There are no migrations yet, so after a column is added, delete that file and run `python -m app.seed` |
+| `SUPABASE_URL` | The team's Supabase project. Used to check login tokens. Without it, pantry requests get a 503 |
+| `DATABASE_URL` | The shared Supabase Postgres (Session pooler string, `postgresql+psycopg://...`). Without it, `api/pantry.db` (SQLite). Either way, run `alembic upgrade head` to create or update the tables |
 
 ---
 

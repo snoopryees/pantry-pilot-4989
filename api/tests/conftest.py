@@ -5,13 +5,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.auth import get_current_user_id
 from app.db import Base, get_session
 from app.main import app
+
+TEST_USER = "test-user"
 
 
 @pytest.fixture(autouse=True)
 def session_factory() -> Iterator[sessionmaker[Session]]:
-    """Give every test its own empty in-memory database, so pantry.db is never touched."""
+    """Give every test its own empty in-memory database, so the real one is never touched."""
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -26,3 +29,20 @@ def session_factory() -> Iterator[sessionmaker[Session]]:
     yield factory
     app.dependency_overrides.pop(get_session, None)
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def signed_in() -> Iterator[None]:
+    """Every request is from TEST_USER, unless a test calls `sign_in_as` or `sign_out`."""
+    sign_in_as(TEST_USER)
+    yield
+    app.dependency_overrides.pop(get_current_user_id, None)
+
+
+def sign_in_as(user_id: str) -> None:
+    app.dependency_overrides[get_current_user_id] = lambda: user_id
+
+
+def sign_out() -> None:
+    """Use the real token check, so requests need a genuine Supabase token."""
+    app.dependency_overrides.pop(get_current_user_id, None)

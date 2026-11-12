@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth import UserDep
 from app.db import ItemLogRow, PantryItemRow, get_session
 from app.models import ItemLogCreate, PantryItem, PantryItemCreate, PantryItemUpdate
 from app.services.foodkeeper import estimate_best_before, thawed_days
@@ -14,48 +15,51 @@ router = APIRouter(prefix="/pantry", tags=["pantry"])
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
-def _get_item(session: Session, item_id: str) -> PantryItemRow:
+def _get_item(session: Session, item_id: str, user_id: str) -> PantryItemRow:
+    """The user's item. Someone else's item is a 404 too, so ids don't reveal other pantries."""
     item = session.get(PantryItemRow, item_id)
-    if item is None:
+    if item is None or item.user_id != user_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Pantry item not found")
     return item
 
 
-def _get_active_item(session: Session, item_id: str) -> PantryItemRow:
-    item = _get_item(session, item_id)
+def _get_active_item(session: Session, item_id: str, user_id: str) -> PantryItemRow:
+    item = _get_item(session, item_id, user_id)
     if item.removed_at is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="Item was already used or tossed")
     return item
 
 
 @router.get("", response_model=list[PantryItem])
-def list_pantry(session: SessionDep) -> list[PantryItemRow]:
-    """Items still in the pantry, soonest best-before first and unknown dates last."""
+def list_pantry(session: SessionDep, user_id: UserDep) -> list[PantryItemRow]:
+    """Items still in the user's pantry, soonest best-before first and unknown dates last."""
     query = (
         select(PantryItemRow)
-        .where(PantryItemRow.removed_at.is_(None))
+        .where(PantryItemRow.user_id == user_id, PantryItemRow.removed_at.is_(None))
         .order_by(PantryItemRow.best_before.asc().nulls_last(), PantryItemRow.name)
     )
     return list(session.scalars(query))
 
 
 @router.post("", response_model=PantryItem, status_code=status.HTTP_201_CREATED)
-def add_item(body: PantryItemCreate, session: SessionDep) -> PantryItemRow:
+def add_item(body: PantryItemCreate, session: SessionDep, user_id: UserDep) -> PantryItemRow:
     """Add an item. With a purchase date but no best-before, the date is estimated."""
     values = body.model_dump()
     if values["best_before"] is None and values["purchased_on"] is not None:
         values["best_before"] = estimate_best_before(
             values["purchased_on"], values["storage"], name=values["name"]
         )
-    item = PantryItemRow(**values)
+    item = PantryItemRow(**values, user_id=user_id)
     session.add(item)
     session.commit()
     return item
 
 
 @router.patch("/{item_id}", response_model=PantryItem)
-def update_item(item_id: str, body: PantryItemUpdate, session: SessionDep) -> PantryItemRow:
-    item = _get_item(session, item_id)
+def update_item(
+    item_id: str, body: PantryItemUpdate, session: SessionDep, user_id: UserDep
+) -> PantryItemRow:
+    item = _get_item(session, item_id, user_id)
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(item, field, value)
     session.commit()
@@ -63,9 +67,9 @@ def update_item(item_id: str, body: PantryItemUpdate, session: SessionDep) -> Pa
 
 
 @router.post("/{item_id}/freeze", response_model=PantryItem)
-def freeze_item(item_id: str, session: SessionDep) -> PantryItemRow:
+def freeze_item(item_id: str, session: SessionDep, user_id: UserDep) -> PantryItemRow:
     """Move an item to the freezer. Its new best-before counts from today."""
-    item = _get_active_item(session, item_id)
+    item = _get_active_item(session, item_id, user_id)
     days = item.freezer_days
     if days is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="This item can't be frozen")
@@ -76,9 +80,9 @@ def freeze_item(item_id: str, session: SessionDep) -> PantryItemRow:
 
 
 @router.post("/{item_id}/thaw", response_model=PantryItem)
-def thaw_item(item_id: str, session: SessionDep) -> PantryItemRow:
+def thaw_item(item_id: str, session: SessionDep, user_id: UserDep) -> PantryItemRow:
     """Move a frozen item to the fridge. Its new best-before counts from today."""
-    item = _get_active_item(session, item_id)
+    item = _get_active_item(session, item_id, user_id)
     if item.storage != "freezer":
         raise HTTPException(status.HTTP_409_CONFLICT, detail="This item isn't in the freezer")
     item.storage = "fridge"
@@ -89,9 +93,11 @@ def thaw_item(item_id: str, session: SessionDep) -> PantryItemRow:
 
 
 @router.post("/{item_id}/log", response_model=PantryItem)
-def log_item(item_id: str, body: ItemLogCreate, session: SessionDep) -> PantryItemRow:
+def log_item(
+    item_id: str, body: ItemLogCreate, session: SessionDep, user_id: UserDep
+) -> PantryItemRow:
     """Record a check-in answer. "used" and "tossed" take the item out of the pantry."""
-    item = _get_active_item(session, item_id)
+    item = _get_active_item(session, item_id, user_id)
 
     now = datetime.now(UTC)
     session.add(ItemLogRow(item_id=item.id, outcome=body.outcome, logged_at=now))

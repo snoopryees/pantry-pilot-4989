@@ -7,6 +7,7 @@ import { Screen, SectionTitle } from '../components/Screen'
 import { pantryStats } from '../data/mock'
 import { expiryLabel, expiryVariant, formatLongDate } from '../lib/expiry'
 import { api } from '../api/client'
+import { signOut, useAuth } from '../lib/authContext'
 import { byBestBefore, daysLeft, keepsFor, summarize, usePantry } from '../lib/usePantry'
 
 const FREEZE_WITHIN_DAYS = 2
@@ -52,6 +53,7 @@ function FreezeSuggestion({ item, onFrozen }) {
 
 // 01 Home
 export default function Home({ demo = false }) {
+  const { session } = useAuth()
   const [today] = useState(() => new Date())
   const [pantry, setPantry] = usePantry({ demo })
   const items = pantry ?? []
@@ -72,7 +74,19 @@ export default function Home({ demo = false }) {
   return (
     <Screen withTabBar>
       <header className="mb-4 flex flex-col items-start gap-1.5">
-        <LockupCompact size={28} />
+        <div className="flex w-full items-center justify-between">
+          <LockupCompact size={28} />
+          {!demo && (
+            <button
+              type="button"
+              onClick={signOut}
+              className="text-sm font-medium text-primary"
+              title={session?.user.email}
+            >
+              Sign out
+            </button>
+          )}
+        </div>
         <p className="text-[13px] font-medium text-ink-muted">{formatLongDate(today)}</p>
         <h1 className="text-[26px] leading-tight font-bold">Your pantry</h1>
       </header>

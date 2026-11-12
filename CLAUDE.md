@@ -19,7 +19,8 @@ In `api/` (venv at `api/.venv`; on Windows use `.venv/Scripts/python -m <tool>` 
 - `uvicorn app.main:app --reload`
 - `pytest`. One test: `pytest tests/test_pantry.py::test_name`
 - `ruff check .` (`--fix`), `ruff format .` (line length 100, py311)
-- `python -m app.seed`: adds demo items to an empty pantry
+- `python -m app.seed --user <email>`: adds demo items to that user's empty pantry
+- `alembic upgrade head` / `alembic revision --autogenerate -m "..."`: apply / write migrations
 
 Before pushing, `npm run lint && npm test` (web) and `ruff check . && pytest` (api) must pass. Commits use Conventional Commits with a scope, e.g. `feat(api): ...`, `style(web): ...`. Everyone works on `main`.
 
@@ -36,7 +37,9 @@ Before pushing, `npm run lint && npm test` (web) and `ruff check . && pytest` (a
 
 **Styling.** Tailwind v4. The Figma design tokens (colours, radii, fonts) are defined once in the `@theme` block of `web/src/index.css`. Use token classes (`bg-primary`, `rounded-card`); don't hard-code hex values. Brand SVGs in `web/public/brand` and `web/public/icons` are exported from Figma. Don't redraw them, and use the `Brand.jsx` components rather than `<img>`.
 
-**API.** `app/main.py` creates the tables on startup (`Base.metadata.create_all`) and registers routers from `app/routers/`. `app/db.py` holds the SQLAlchemy engine, the `get_session` dependency and the tables. Used and tossed pantry items keep their row with `removed_at` set, and each check-in is an `ItemLogRow`. There are **no migrations**, so after adding a column, delete `api/pantry.db` and re-seed. `tests/conftest.py` autouse-overrides `get_session` with a fresh in-memory SQLite database for every test.
+**Login (Supabase).** The web app signs in with supabase-js (email + password) and uses Supabase only for auth. `web/src/lib/auth.jsx` has `AuthProvider` (the root route element) and `RequireAuth` (a layout route around every `/app/*` screen except `/app/welcome` and `/app/login`). `client.js` sends `Authorization: Bearer <access token>`. On a 401 it signs out locally and throws `AuthError`, which `withMock` rethrows, so a logged-out user is sent to login instead of seeing mock food. Web tests mock `src/lib/supabase.js` with `src/test/fakeSupabase.js` (starts signed in, `signOutForTest()`), so protected screens render after a tick: use `findBy*`.
+
+**API.** `app/main.py` registers routers from `app/routers/`. `app/auth.py` verifies the Supabase JWT against the project's JWKS (`SUPABASE_URL`, ES256/RS256, audience `authenticated`) and gives routes `UserDep` (the user id). Every pantry query filters on `PantryItemRow.user_id`. Another user's item is a 404, not a 403. Without `SUPABASE_URL`, protected routes return 503 (fail closed). `app/db.py` holds the SQLAlchemy engine, the `get_session` dependency and the tables. Used and tossed pantry items keep their row with `removed_at` set, and each check-in is an `ItemLogRow`. **The team shares one Supabase Postgres** (`DATABASE_URL`, Session pooler, `postgresql+psycopg://`), so never drop or recreate tables. Schema changes go through Alembic (`api/migrations/`, env reads `app.db.engine`), and Postgres tables get RLS enabled in the migration because Supabase's Data API must not expose them. `tests/conftest.py` autouse-overrides `get_session` with a fresh in-memory SQLite database (via `create_all`) and `get_current_user_id` with `TEST_USER` for every test. Use `sign_in_as(id)` / `sign_out()` from conftest to test other users or the real token check.
 
 **Expiry estimates.** `app/services/foodkeeper.py` uses `api/data/foodkeeper.json` (USDA FoodKeeper). A package date always wins. Otherwise it matches the item name, then the Open Food Facts categories, and uses the middle of the range, with a per-storage default when nothing matches. It also drives the freeze suggestion (`freezer_days`) and the thaw reset. A thawed item can't be frozen again.
 
@@ -49,5 +52,5 @@ Before pushing, `npm run lint && npm test` (web) and `ruff check . && pytest` (a
 ## Project rules
 
 - UI text says *best-before guidance*, never "safe to eat".
-- Never commit `.env`, `pantry.db`, receipt or haul photos, or `ml/` data and weights (all gitignored).
+- Never commit `.env`, `web/.env.local`, the database password, `pantry.db`, receipt or haul photos, or `ml/` data and weights (all gitignored).
 - `.editorconfig`: LF endings, 2-space indent (4 for Python).
