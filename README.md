@@ -166,7 +166,7 @@ pantry-pilot-4989/
 ### 1. Install the tools
 | Tool | Version | Check with |
 |---|---|---|
-| [Node.js](https://nodejs.org/) (includes npm) | 20.19 or newer (we use 24) | `node --version` |
+| [Node.js](https://nodejs.org/) (includes npm) | 24 LTS (22.22+ also works; odd versions like 23 do not) | `node --version` |
 | [Python](https://www.python.org/downloads/) | 3.11 or newer (we use 3.13) | `python --version` |
 | [Git](https://git-scm.com/) | any recent | `git --version` |
 | [Ollama](https://ollama.com/) *(optional)* | any | `ollama --version` |

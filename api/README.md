@@ -4,7 +4,7 @@ How to get the PantryPilot API (FastAPI and SQLite) running on your machine. For
 
 ## You need
 - [Python](https://www.python.org/downloads/) 3.11 or newer. Check with `python --version`.
-- [Node.js](https://nodejs.org/) 20.19 or newer, only if you want to start the API with `npm run`.
+- [Node.js](https://nodejs.org/) 24 LTS (or 22.22+), only if you want to start the API with `npm run`.
 
 You don't need any API keys. The pantry, barcode lookup and best-before estimates all work without them.
 
