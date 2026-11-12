@@ -349,7 +349,7 @@ const STEPS = [
     body: 'Your weekly plan uses the soonest-expiring food first, and replans when plans change.',
     screen: (
       <>
-        <MealPlan />
+        <MealPlan demo />
         <TabBar active="meals" />
       </>
     ),

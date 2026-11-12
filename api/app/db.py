@@ -127,3 +127,23 @@ class UserPreferencesRow(Base):
     diets: Mapped[list[str]] = mapped_column(JSON, default=list)
     cuisines: Mapped[list[str]] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ShoppingSettingsRow(Base):
+    """How the user shops: their usual weekday, a date that overrides it, and whether meals may
+    count on what they'll buy. See app/services/shopping.py for how the next trip is worked out.
+
+    Kept apart from user_preferences: saving preferences replaces them all, and a row there means
+    onboarding is done.
+    """
+
+    __tablename__ = "shopping_settings"
+
+    # Supabase auth user id, like PantryItemRow.user_id.
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    shopping_weekday: Mapped[int | None]  # 0 is Monday, like date.weekday()
+    shopping_on: Mapped[date | None]  # a date the user picked for the next trip
+    shopping_on_saved: Mapped[date | None]  # when they picked it
+    last_shopped_on: Mapped[date | None]  # the last "I went shopping" (receipts count too)
+    plan_with_groceries: Mapped[bool] = mapped_column(default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

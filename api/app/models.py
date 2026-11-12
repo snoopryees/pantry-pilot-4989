@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
+from app.services.shopping import TripStatus
+
 Storage = Literal["fridge", "freezer", "pantry"]
 Source = Literal["upc", "plu", "detector", "manual"]
 ChipVariant = Literal["urgent", "soon", "fresh", "neutral"]
@@ -121,6 +123,15 @@ class Meal(ApiModel):
     title: str
     uses: list[MealUse]
     ingredients: list[str] = []
+    day: int = 0  # 0 is tonight, 1 tomorrow, and so on
+    after_shopping: bool = False  # on or after the next shopping trip
+
+
+class GroceryItem(ApiModel):
+    """Something to buy on the next trip, and the pantry food it helps use up."""
+
+    name: str
+    helps_use: list[MealUse] = []
 
 
 class Preferences(ApiModel):
@@ -142,6 +153,28 @@ class Preferences(ApiModel):
         return list(dict.fromkeys(values))
 
 
+class ShoppingSettings(ApiModel):
+    """How the user shops. `shopping_weekday` is their usual day (0 is Monday). `shopping_on` is
+    a date that overrides it for the next trip. With plan_with_groceries off, every meal uses only
+    the pantry."""
+
+    shopping_weekday: Annotated[int, Field(ge=0, le=6)] | None = None
+    shopping_on: date | None = None
+    plan_with_groceries: bool = True
+
+
+class ShoppingStatus(ShoppingSettings):
+    """The settings plus the next trip worked out from them and the receipts.
+
+    trip_status: "scheduled" (the usual day), "override" (a picked date), "overdue" (the usual day
+    passed with no receipt, so the next trip is assumed to be tomorrow), or "none" (no usual day).
+    """
+
+    next_trip: date | None = None
+    trip_status: TripStatus = "none"
+    last_trip: date | None = None
+
+
 class Me(ApiModel):
     """The signed-in user. `onboarded` is False until they save or skip the first-sign-in prompt."""
 
@@ -153,5 +186,9 @@ class MealPlan(ApiModel):
     summary: str
     meals: list[Meal]
     more_days: int = 0
-    extras: list[str] = []
+    extras: list[str] = []  # grocery_list names, in the same order
     critic: str = ""
+    # What to buy on the next trip, ranked by how soon the food it helps use expires.
+    grocery_list: list[GroceryItem] = []
+    shopping_on: date | None = None
+    plan_with_groceries: bool = True

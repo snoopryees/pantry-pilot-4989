@@ -141,6 +141,10 @@ export const looseItems = [
   },
 ]
 
+/**
+ * GET /plan. `day` 0 is tonight. `groceryList` is ranked by how soon the food each item helps use
+ * expires, and `extras` holds the same names. `shoppingOn` is a Date (or null) after the client.
+ */
 export const mealPlan = {
   summary: 'Uses 9 of the 11 items expiring this week',
   meals: [
@@ -152,6 +156,9 @@ export const mealPlan = {
         { label: 'Spinach · 1 day', variant: 'urgent' },
         { label: 'Chicken · 2 days', variant: 'urgent' },
       ],
+      ingredients: ['spinach', 'chicken', 'soy sauce'],
+      day: 0,
+      afterShopping: false,
     },
     {
       id: 'meal2',
@@ -161,21 +168,48 @@ export const mealPlan = {
         { label: 'Milk · 4 days', variant: 'soon' },
         { label: 'Tomatoes · 5 days', variant: 'fresh' },
       ],
+      ingredients: ['milk', 'tomatoes', 'pasta'],
+      day: 1,
+      afterShopping: false,
     },
     {
       id: 'meal3',
-      when: 'Thu · Breakfast',
+      when: 'Thu · Dinner',
       title: 'Banana oat pancakes',
       uses: [
         { label: 'Bananas · 4 days', variant: 'soon' },
         { label: 'Milk · 4 days', variant: 'soon' },
       ],
+      ingredients: ['bananas', 'milk', 'oats'],
+      day: 2,
+      afterShopping: false,
     },
   ],
   moreDays: 4,
   extras: ['soy sauce', 'oats'],
+  groceryList: [
+    { name: 'soy sauce', helpsUse: [{ label: 'Spinach · 1 day', variant: 'urgent' }] },
+    { name: 'oats', helpsUse: [{ label: 'Bananas · 4 days', variant: 'soon' }] },
+  ],
+  shoppingOn: null,
+  planWithGroceries: true,
   critic:
     'Checked: every ingredient is in your pantry or list, and none match your allergies or diet.',
+}
+
+/**
+ * GET /me/shopping, before a usual day is picked. `shoppingWeekday` is 0 for Monday, `shoppingOn`
+ * a picked date that overrides it. `tripStatus` is 'scheduled', 'override', 'overdue' (the usual
+ * day passed with no receipt, so the next trip is assumed tomorrow) or 'none'. The client turns
+ * the dates into Dates.
+ */
+export const shopping = {
+  shoppingWeekday: null,
+  shoppingOn: null,
+  planWithGroceries: true,
+  nextTrip: null,
+  tripStatus: 'none',
+  lastTrip: null,
 }
 
 /**

@@ -1,14 +1,17 @@
-"""The signed-in user's food preferences, asked for on first sign-in and editable later."""
+"""The signed-in user's food preferences (asked for on first sign-in and editable later) and their
+next shopping trip."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import UserDep
-from app.db import UserPreferencesRow
-from app.models import Me, Preferences
+from app.db import PantryItemRow, ShoppingSettingsRow, UserPreferencesRow
+from app.models import Me, Preferences, ShoppingSettings, ShoppingStatus
 from app.routers.pantry import SessionDep
+from app.services.shopping import next_trip
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -40,3 +43,89 @@ def save_preferences(body: Preferences, session: SessionDep, user_id: UserDep) -
     row.updated_at = datetime.now(UTC)
     session.commit()
     return Me(onboarded=True, preferences=Preferences.model_validate(row))
+
+
+# Pantry items with these sources came from a receipt or a haul photo, so each one is a trip.
+RECEIPT_SOURCES = ("upc", "plu", "detector")
+
+
+def last_receipt_on(session: Session, user_id: str, today: date) -> date | None:
+    """The latest purchase date of anything added from a receipt, used or tossed ones included."""
+    rows = session.execute(
+        select(PantryItemRow.purchased_on, PantryItemRow.created_at).where(
+            PantryItemRow.user_id == user_id, PantryItemRow.source.in_(RECEIPT_SOURCES)
+        )
+    )
+    days = [purchased or created.date() for purchased, created in rows]
+    return max((day for day in days if day <= today), default=None)
+
+
+def load_shopping(session: Session, user_id: str) -> ShoppingStatus:
+    """The user's shopping settings and their next trip (see app/services/shopping.py)."""
+    today = date.today()
+    row = session.get(ShoppingSettingsRow, user_id)
+    receipt = last_receipt_on(session, user_id, today)
+    manual = row.last_shopped_on if row else None
+    last_trip = max((d for d in (receipt, manual) if d is not None), default=None)
+    weekday = row.shopping_weekday if row else None
+    trip = next_trip(
+        today,
+        weekday,
+        last_trip,
+        override=row.shopping_on if row else None,
+        override_saved_on=row.shopping_on_saved if row else None,
+    )
+    return ShoppingStatus(
+        shopping_weekday=weekday,
+        # Only while the picked date is still in charge, so the app shows what's being used.
+        shopping_on=trip.next_trip if trip.status == "override" else None,
+        plan_with_groceries=row.plan_with_groceries if row else True,
+        next_trip=trip.next_trip,
+        trip_status=trip.status,
+        last_trip=last_trip,
+    )
+
+
+def _settings_row(session: Session, user_id: str) -> ShoppingSettingsRow:
+    row = session.get(ShoppingSettingsRow, user_id)
+    if row is None:
+        row = ShoppingSettingsRow(user_id=user_id, plan_with_groceries=True)
+        session.add(row)
+    return row
+
+
+@router.get("/shopping", response_model=ShoppingStatus)
+def get_shopping(session: SessionDep, user_id: UserDep) -> ShoppingStatus:
+    return load_shopping(session, user_id)
+
+
+@router.put("/shopping", response_model=ShoppingStatus)
+def save_shopping(body: ShoppingSettings, session: SessionDep, user_id: UserDep) -> ShoppingStatus:
+    """Replace the usual weekday, the date override (null goes back to the usual day) and the
+    plan-with-groceries setting."""
+    today = date.today()
+    if body.shopping_on is not None and body.shopping_on < today:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The shopping date can't be in the past"
+        )
+    row = _settings_row(session, user_id)
+    if body.shopping_on != row.shopping_on:
+        row.shopping_on_saved = today if body.shopping_on is not None else None
+    row.shopping_weekday = body.shopping_weekday
+    row.shopping_on = body.shopping_on
+    row.plan_with_groceries = body.plan_with_groceries
+    row.updated_at = datetime.now(UTC)
+    session.commit()
+    return load_shopping(session, user_id)
+
+
+@router.post("/shopping/done", response_model=ShoppingStatus)
+def record_trip(session: SessionDep, user_id: UserDep) -> ShoppingStatus:
+    """ "I went shopping": a trip today, for when there's no receipt to scan. Ends any override."""
+    row = _settings_row(session, user_id)
+    row.last_shopped_on = date.today()
+    row.shopping_on = None
+    row.shopping_on_saved = None
+    row.updated_at = datetime.now(UTC)
+    session.commit()
+    return load_shopping(session, user_id)
