@@ -16,7 +16,7 @@ function dateDetail(days) {
 // 07 Check-in. Asks about the item closest to its best-before date.
 export default function CheckInSheet() {
   const navigate = useNavigate()
-  const [pantry] = usePantry()
+  const [pantry, setPantry] = usePantry()
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const close = () => navigate('/app/meals')
@@ -29,7 +29,13 @@ export default function CheckInSheet() {
     setSaving(true)
     setFailed(false)
     try {
-      await api.logPantryItem(item.id, outcome)
+      const updated = await api.logPantryItem(item.id, outcome)
+      // "Used" and "tossed" take it out of the pantry; keep the shared copy in step.
+      setPantry((current) =>
+        outcome === 'kept'
+          ? current.map((i) => (i.id === updated.id ? updated : i))
+          : current.filter((i) => i.id !== item.id),
+      )
       close()
     } catch {
       setFailed(true)

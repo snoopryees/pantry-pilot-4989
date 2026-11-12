@@ -1,10 +1,12 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import { addDays } from '../lib/expiry'
+import { loadPantry } from '../lib/usePantry'
 import { routes } from '../routes'
+import { signOutForTest } from './fakeSupabase'
 
 const isoDate = (date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -158,5 +160,47 @@ describe('pantry data from the API', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/didn't save/i)
     expect(router.state.location.pathname).toBe('/app/meals/check-in')
+  })
+})
+
+describe('shared pantry cache', () => {
+  const pantryGets = (fetchMock) =>
+    fetchMock.mock.calls.filter(([url, options]) => url === '/api/pantry' && !options?.method)
+
+  it('loads the pantry once when switching from Home to Pantry', async () => {
+    const fetchMock = stubApi([apiItem('a', 'Spinach', 1)])
+    const router = renderAt('/app')
+    expect(await screen.findByText('Spinach')).toBeInTheDocument()
+
+    await act(() => router.navigate('/app/pantry'))
+
+    expect(await screen.findByText(/^1 items/)).toBeInTheDocument()
+    expect(pantryGets(fetchMock)).toHaveLength(1)
+  })
+
+  it('drops an item from every screen once the check-in says it was used', async () => {
+    stubApi([apiItem('later', 'Rice', 30), apiItem('soon', 'Spinach, bagged', 1)])
+    const router = renderAt('/app/meals/check-in')
+
+    await screen.findByRole('dialog', { name: 'Did you finish the spinach?' })
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, used it' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/meals'))
+    await act(() => router.navigate('/app/pantry'))
+
+    expect(await screen.findByText('Rice')).toBeInTheDocument()
+    expect(screen.queryByText('Spinach, bagged')).not.toBeInTheDocument()
+  })
+
+  it('forgets the pantry on sign-out, so the next user never sees it', async () => {
+    stubApi([apiItem('a', 'Spinach', 1)])
+    renderAt('/app/pantry')
+    expect(await screen.findByText('Spinach')).toBeInTheDocument()
+
+    await act(async () => signOutForTest())
+
+    await waitFor(() => expect(screen.queryByText('Spinach')).not.toBeInTheDocument())
+    // A still-cached copy would come back without fetching; an empty cache asks the API again.
+    stubApi([])
+    expect(await loadPantry()).toEqual([])
   })
 })

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Navigate, Outlet } from 'react-router'
 import { api } from '../api/client'
+import { loadPantry } from './usePantry'
 
 /**
  * Layout route inside RequireAuth: a user who hasn't answered the first-sign-in prompt
@@ -11,6 +12,8 @@ export function RequireOnboarding() {
 
   useEffect(() => {
     let active = true
+    // Start loading the pantry alongside /me, so the first screen doesn't wait for both in turn.
+    loadPantry().catch(() => {})
     api
       .getMe()
       .then((result) => active && setMe(result))

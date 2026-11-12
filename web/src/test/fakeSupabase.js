@@ -1,7 +1,10 @@
 // Stands in for src/lib/supabase.js in every test (see setup.js). Starts signed in.
 import { vi } from 'vitest'
 
-export const TEST_SESSION = { access_token: 'test-token', user: { email: 'cook@example.com' } }
+export const TEST_SESSION = {
+  access_token: 'test-token',
+  user: { id: 'test-user', email: 'cook@example.com' },
+}
 
 let session = TEST_SESSION
 const listeners = new Set()

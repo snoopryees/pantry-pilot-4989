@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { AuthContext, useAuth } from './authContext'
 import { supabase } from './supabase'
+import { setPantryOwner } from './usePantry'
 
 /** Root route element: tracks the Supabase session for every screen below it. */
 export function AuthProvider() {
@@ -10,12 +11,14 @@ export function AuthProvider() {
   useEffect(() => {
     if (!supabase) return undefined
     let active = true
-    supabase.auth.getSession().then(({ data }) => {
-      if (active) setState({ session: data.session, loading: false })
-    })
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (active) setState({ session, loading: false })
-    })
+    const update = (session) => {
+      if (!active) return
+      // Signing out, or in as someone else, drops the cached pantry.
+      setPantryOwner(session?.user?.id ?? null)
+      setState({ session, loading: false })
+    }
+    supabase.auth.getSession().then(({ data }) => update(data.session))
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => update(session))
     return () => {
       active = false
       data.subscription.unsubscribe()
