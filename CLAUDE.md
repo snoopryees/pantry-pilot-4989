@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Pantry Pilot: a receipt photo becomes a pantry with estimated best-before dates, and an agent plans meals that use food before it spoils. It is a monorepo with three parts: `web/` (React PWA), `api/` (FastAPI + LangGraph) and `ml/` (training scripts only, with their own venv). [README.md](README.md) is the full reference. Its "What's built and what's a stub" table shows which pieces are still placeholders (look for `TODO` in the code).
+
+## Commands
+
+From the repo root:
+- `npm install`: installs root scripts and then `web/` (via `postinstall`)
+- `npm run dev:all`: API on :8000 and web on :5173 together. `dev:api` / `dev:web` start one. `dev:api` runs `api/.venv`'s Python directly, so the venv does not need activating.
+
+In `web/`:
+- `npm run dev`, `npm run build`, `npm run preview` (the service worker only runs in build/preview)
+- `npm test` (Vitest, runs once). One file: `npx vitest run src/test/routes.test.jsx`. One test: add `-t "name"`.
+- `npm run lint` (oxlint), `npm run format` (Prettier + Tailwind class sorting)
+
+In `api/` (venv at `api/.venv`; on Windows use `.venv/Scripts/python -m <tool>` if it isn't activated):
+- `uvicorn app.main:app --reload`
+- `pytest`. One test: `pytest tests/test_pantry.py::test_name`
+- `ruff check .` (`--fix`), `ruff format .` (line length 100, py311)
+- `python -m app.seed`: adds demo items to an empty pantry
+
+Before pushing, `npm run lint && npm test` (web) and `ruff check . && pytest` (api) must pass. Commits use Conventional Commits with a scope, e.g. `feat(api): ...`, `style(web): ...`. Everyone works on `main`.
+
+## Architecture
+
+**Web → API wiring.** The web app calls `/api/*`. In dev and preview, Vite proxies that to `localhost:8000` and **strips the `/api` prefix**, so `/api/plan` reaches `/plan` (`web/vite.config.js`). `VITE_API_BASE` overrides the base. All calls go through `web/src/api/client.js`:
+- Reads (`getPantry`, `getPlan`, `uploadReceipt`) fall back to `web/src/data/mock.js` on any failure, so the UI works with no backend running.
+- Writes (add/update/freeze/thaw/log) throw on failure and have **no** mock fallback, so a failed save never looks like it worked.
+- API dates are `"YYYY-MM-DD"` strings. The client turns them into local `Date`s (`localDate`). Never use `new Date("YYYY-MM-DD")` on them, because it parses as UTC and shows the previous day in Canadian timezones.
+
+**Shared data shape.** `api/app/models.py` subclasses `ApiModel`, which turns snake_case fields into camelCase JSON. Keep `models.py` and `web/src/data/mock.js` the same shape, because the mock data stands in for real responses.
+
+**Screens.** `web/src/routes.jsx` maps every URL. The landing page is at `/` and the app is under `/app`. Routes nested under `<App />` get the `TabBar`. The check-in sheet is a child route of `/app/meals`. The landing page's `PhoneMockup` renders the **real** screen components, so a change to a screen also changes the landing page. Home and Pantry take a `demo` prop (passed through `usePantry({ demo })`) so mockups always show mock data, never a real pantry. Adding a route means also adding its path and heading to `web/src/test/routes.test.jsx`.
+
+**Styling.** Tailwind v4. The Figma design tokens (colours, radii, fonts) are defined once in the `@theme` block of `web/src/index.css`. Use token classes (`bg-primary`, `rounded-card`); don't hard-code hex values. Brand SVGs in `web/public/brand` and `web/public/icons` are exported from Figma. Don't redraw them, and use the `Brand.jsx` components rather than `<img>`.
+
+**API.** `app/main.py` creates the tables on startup (`Base.metadata.create_all`) and registers routers from `app/routers/`. `app/db.py` holds the SQLAlchemy engine, the `get_session` dependency and the tables. Used and tossed pantry items keep their row with `removed_at` set, and each check-in is an `ItemLogRow`. There are **no migrations**, so after adding a column, delete `api/pantry.db` and re-seed. `tests/conftest.py` autouse-overrides `get_session` with a fresh in-memory SQLite database for every test.
+
+**Expiry estimates.** `app/services/foodkeeper.py` uses `api/data/foodkeeper.json` (USDA FoodKeeper). A package date always wins. Otherwise it matches the item name, then the Open Food Facts categories, and uses the middle of the range, with a per-storage default when nothing matches. It also drives the freeze suggestion (`freezer_days`) and the thaw reset. A thawed item can't be frozen again.
+
+**Agent.** `app/agents/graph.py` is a LangGraph loop: planner → critic → back to the planner if there are problems (max 3 tries). The planner is the only LLM step and is still a stub that returns a fixed plan. The critic is plain Python (`critic_rules.check_plan`, no LLM): it checks that every meal ingredient is in the pantry or shopping list and that no meal has an allergen. `/plan` calls `run_planner(pantry, restrictions)`.
+
+**LLM router.** `app/llm/router.get_llm()` returns a LangChain chat model with fallback Gemini (Gemma 4 26B) → Groq → Ollama. A provider without a key is skipped, and `LLM_LOCAL_ONLY=true` skips all cloud providers. Settings come from `api/.env` through `app/config.py` (`get_settings()` is cached). Every setting is optional, and the tests need no keys.
+
+**Receipt pipeline (mostly a stub).** `POST /receipts` returns fixed data. The planned flow is Donut (ml/) → `privacy.strip_sensitive` → `openfoodfacts.lookup_receipt_code` (which uses `receipt_codes.parse_receipt_code` to rebuild check digits and flag PLU, weighed and coupon codes) → FoodKeeper. **Always run `strip_sensitive` on receipt text before it goes to any LLM.**
+
+## Project rules
+
+- UI text says *best-before guidance*, never "safe to eat".
+- Never commit `.env`, `pantry.db`, receipt or haul photos, or `ml/` data and weights (all gitignored).
+- `.editorconfig`: LF endings, 2-space indent (4 for Python).
