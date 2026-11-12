@@ -1,5 +1,10 @@
-from fastapi.testclient import TestClient
+import json
 
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.language_models import FakeListChatModel
+
+from app.agents import graph
 from app.main import app
 from tests.conftest import sign_in_as
 
@@ -64,8 +69,28 @@ def test_users_have_their_own_preferences():
     assert client.get("/me").json() == {"onboarded": False, "preferences": EMPTY}
 
 
+STIR_FRY_PLAN = {
+    "meals": [
+        {
+            "when": "Tonight · Dinner",
+            "title": "Spinach & chicken stir-fry",
+            "ingredients": ["spinach", "chicken thigh", "soy sauce"],
+            "uses": ["Spinach, bagged", "Chicken thighs"],
+        }
+    ],
+    "extras": ["soy sauce", "oats"],
+}
+
+
+@pytest.fixture(autouse=True)
+def stir_fry_llm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The planner's LLM always suggests the stir-fry, so these tests check the critic only."""
+    fake = FakeListChatModel(responses=[json.dumps(STIR_FRY_PLAN)])
+    monkeypatch.setattr(graph, "get_llm", lambda: fake)
+
+
 def stock_stub_plan_ingredients() -> None:
-    # The stub planner's meal uses spinach, chicken thigh and soy sauce (soy sauce is an extra).
+    # The fake LLM's meal uses spinach, chicken thigh and soy sauce (soy sauce is an extra).
     for name in ("Spinach, bagged", "Chicken thighs"):
         client.post("/pantry", json={"name": name, "storage": "fridge"})
 

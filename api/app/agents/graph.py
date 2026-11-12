@@ -4,50 +4,248 @@ See the architecture diagram in the proposal. The planner is the only LLM step h
 checks ingredients and allergens in code, not in the prompt.
 """
 
+import json
+from datetime import date
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, ValidationError
 
 from app.agents.critic_rules import check_plan
-from app.models import Meal, MealPlan, MealUse
+from app.llm.router import get_llm
+from app.models import ChipVariant, Meal, MealPlan, MealUse
+from app.services.mealdb import Recipe, find_recipes
 
 MAX_REVISIONS = 3
+PLAN_DAYS = 7
+MAX_PROMPT_ITEMS = 40  # keeps the prompt small for the local Ollama model
+MAX_RECIPE_INGREDIENTS = 12  # per recipe in the prompt
+
+
+class LLMUnavailableError(RuntimeError):
+    """No LLM provider could be reached (no usable key, rate limited, Ollama not running)."""
 
 
 class PlanState(TypedDict, total=False):
     pantry: list[dict]
     restrictions: list[str]
     cuisines: list[str]
+    recipes: list[Recipe]
     plan: MealPlan | None
     problems: list[str]
     revisions: int
 
 
-def planner(state: PlanState) -> PlanState:
-    """TODO: rank items by days to expiry, then ask the LLM (app.llm.router.get_llm) for a 7-day
-    plan that uses the soonest-expiring items first, with recipes from TheMealDB / RecipeNLG.
+# --- What the LLM must return. The app-facing MealPlan is built from this in code. ---
 
-    The prompt should list state["restrictions"] (allergies and diets) as foods to never use, and
-    state["cuisines"] as styles to prefer when they still use up expiring food. The critic, not the
-    prompt, is what enforces the restrictions."""
-    plan = MealPlan(
-        summary="Uses 9 of the 11 items expiring this week",
-        meals=[
+
+class DraftMeal(BaseModel):
+    when: str
+    title: str
+    ingredients: list[str]
+    uses: list[str] = []  # pantry item names this meal uses up
+
+
+class DraftPlan(BaseModel):
+    meals: list[DraftMeal]
+    extras: list[str] = []
+
+
+# --- Helpers ---
+
+
+def days_left(item: dict, today: date) -> int | None:
+    best_before = item.get("best_before")
+    if best_before is None:
+        return None
+    if isinstance(best_before, str):
+        best_before = date.fromisoformat(best_before)
+    return (best_before - today).days
+
+
+def chip_variant(days: int | None) -> ChipVariant:
+    """Same thresholds as web/src/lib/expiry.js."""
+    if days is None:
+        return "neutral"
+    if days <= 2:
+        return "urgent"
+    if days <= 4:
+        return "soon"
+    return "fresh"
+
+
+def rank_by_expiry(pantry: list[dict], today: date) -> list[dict]:
+    """Soonest best-before first; items with no date go last."""
+
+    def key(item: dict) -> tuple[bool, int]:
+        days = days_left(item, today)
+        return (days is None, days or 0)
+
+    return sorted(pantry, key=key)
+
+
+def _short_name(name: str) -> str:
+    """'Spinach, bagged' -> 'Spinach' for the chip label."""
+    return name.split(",")[0].strip()
+
+
+def _use_chip(item: dict, today: date) -> MealUse:
+    days = days_left(item, today)
+    label = _short_name(item["name"])
+    if days is not None:
+        label += f" · {days} day{'' if days == 1 else 's'}"
+    return MealUse(label=label, variant=chip_variant(days))
+
+
+def _find_item(name: str, pantry: list[dict]) -> dict | None:
+    wanted = name.strip().lower()
+    return next((item for item in pantry if item["name"].strip().lower() == wanted), None)
+
+
+def _reply_text(content: str | list) -> str:
+    """The text of an LLM reply.
+
+    Groq and Ollama send a plain string. Gemini sends a list of blocks, such as
+    [{"type": "text", "text": "..."}], and may add "thinking" blocks we don't want.
+    """
+    if isinstance(content, str):
+        return content
+    parts = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") == "text":
+            parts.append(block.get("text", ""))
+    return "".join(parts)
+
+
+def _parse_json(text: str) -> dict:
+    """Pull the JSON object out of a reply, even if the model wrapped it in ``` or chatter."""
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end <= start:
+        raise ValueError("reply contained no JSON object")
+    return json.loads(text[start : end + 1])
+
+
+def build_prompt(
+    ranked: list[dict],
+    restrictions: list[str],
+    problems: list[str],
+    today: date,
+    recipes: list[Recipe] | None = None,
+    cuisines: list[str] | None = None,
+) -> str:
+    lines = []
+    for item in ranked[:MAX_PROMPT_ITEMS]:
+        days = days_left(item, today)
+        when = "no date" if days is None else f"{days} days left"
+        lines.append(f"- {item['name']} ({item['storage']}, {when})")
+    pantry_list = "\n".join(lines)
+
+    prompt = f"""You are a meal planner that helps a household waste less food.
+Plan {PLAN_DAYS} days of dinners, starting tonight. Use the items with the fewest days left first.
+
+Pantry, soonest-expiring first:
+{pantry_list}
+
+Rules:
+- Every ingredient must be either a pantry item (use its exact name) or listed in "extras".
+- Keep "extras" short: only things the household must buy.
+- "uses" lists the pantry item names (exact) that the meal uses up.
+- "when" looks like "Tonight · Dinner" or "Thu · Dinner".
+"""
+    if restrictions:
+        prompt += f"- Never use anything containing: {', '.join(restrictions)}.\n"
+    if cuisines:
+        prompt += (
+            f"- The household likes {', '.join(cuisines)} food. Prefer those styles when they "
+            "still use up the expiring items.\n"
+        )
+    if recipes:
+        prompt += "\nRecipe ideas from TheMealDB. Prefer these, and adapt them to the pantry:\n"
+        for rec in recipes:
+            shown = ", ".join(rec.ingredients[:MAX_RECIPE_INGREDIENTS])
+            prompt += f"- {rec.title}: {shown}\n"
+    if problems:
+        prompt += "\nYour last plan was rejected. Fix these problems:\n"
+        prompt += "\n".join(f"- {p}" for p in problems) + "\n"
+
+    prompt += """
+Reply with JSON only, no other text, in exactly this shape:
+{"meals": [{"when": "...", "title": "...", "ingredients": ["..."], "uses": ["..."]}],
+ "extras": ["..."]}"""
+    return prompt
+
+
+def to_meal_plan(draft: DraftPlan, pantry: list[dict], today: date) -> MealPlan:
+    """Turn the LLM's draft into the app's MealPlan.
+
+    Day counts and chip colours come from the pantry data, never from the LLM.
+    """
+    meals = []
+    used_ids: set[str] = set()
+    for i, draft_meal in enumerate(draft.meals, start=1):
+        uses = []
+        for name in draft_meal.uses:
+            item = _find_item(name, pantry)
+            if item is not None:
+                uses.append(_use_chip(item, today))
+                used_ids.add(item["id"])
+        meals.append(
             Meal(
-                id="meal1",
-                when="Tonight · Dinner",
-                title="Spinach & chicken stir-fry",
-                uses=[
-                    MealUse(label="Spinach · 1 day", variant="urgent"),
-                    MealUse(label="Chicken · 2 days", variant="urgent"),
-                ],
-                ingredients=["spinach", "chicken thigh", "soy sauce"],
-            ),
-        ],
-        more_days=6,
-        extras=["soy sauce", "oats"],
+                id=f"meal{i}",
+                when=draft_meal.when,
+                title=draft_meal.title,
+                uses=uses,
+                ingredients=draft_meal.ingredients,
+            )
+        )
+
+    expiring = [i for i in pantry if (d := days_left(i, today)) is not None and d <= PLAN_DAYS]
+    used_expiring = sum(1 for item in expiring if item["id"] in used_ids)
+    if expiring:
+        summary = f"Uses {used_expiring} of the {len(expiring)} items expiring this week"
+    else:
+        summary = f"{len(meals)} meals from what you have"
+    return MealPlan(summary=summary, meals=meals, extras=draft.extras)
+
+
+# --- Graph nodes ---
+
+
+def planner(state: PlanState) -> PlanState:
+    """Rank items by days to expiry, then ask the LLM for a plan that uses the soonest first.
+
+    TheMealDB recipes (found once in run_planner) are offered as ideas, the user's cuisines as
+    styles to prefer. Restrictions are listed in the prompt, but the critic is what enforces them.
+    """
+    today = date.today()
+    pantry = state.get("pantry", [])
+    ranked = rank_by_expiry(pantry, today)
+    prompt = build_prompt(
+        ranked,
+        state.get("restrictions", []),
+        state.get("problems", []),
+        today,
+        state.get("recipes", []),
+        state.get("cuisines", []),
     )
-    return {"plan": plan, "revisions": state.get("revisions", 0) + 1}
+    revisions = state.get("revisions", 0) + 1
+
+    llm = get_llm()
+    try:
+        reply = llm.invoke(prompt)
+    except Exception as err:  # every provider failed; the router already tried the fallbacks
+        raise LLMUnavailableError(f"{type(err).__name__}: {err}") from err
+
+    try:
+        draft = DraftPlan.model_validate(_parse_json(_reply_text(reply.content)))
+    except (ValueError, ValidationError) as err:
+        # Bad JSON or the wrong shape: hand back an empty plan so the critic sends it round again.
+        empty = MealPlan(summary="Couldn't make a plan this time", meals=[])
+        return {"plan": empty, "revisions": revisions, "problems": [f"invalid reply: {err}"]}
+
+    return {"plan": to_meal_plan(draft, pantry, today), "revisions": revisions}
 
 
 def critic(state: PlanState) -> PlanState:
@@ -55,6 +253,8 @@ def critic(state: PlanState) -> PlanState:
     plan = state["plan"]
     names = [item["name"] for item in state.get("pantry", [])]
     problems = check_plan(plan, names, state.get("restrictions", []))
+    if not plan.meals:
+        problems.insert(0, "the plan has no meals")
     if problems:
         plan.critic = f"Could not confirm this plan: {'; '.join(problems[:3])}"
     elif state.get("restrictions"):
@@ -91,11 +291,17 @@ def run_planner(
     restrictions: list[str] | None = None,
     cuisines: list[str] | None = None,
 ) -> MealPlan:
+    if not pantry:  # nothing to plan with, so don't spend an LLM call
+        return MealPlan(summary="Add food to your pantry to get a meal plan", meals=[])
+    # Fetch recipes once, not on every retry. No internet means no recipes, not an error.
+    ranked_names = [item["name"] for item in rank_by_expiry(pantry, date.today())]
+    recipes = find_recipes(ranked_names)
     result = _graph.invoke(
         {
             "pantry": pantry,
             "restrictions": restrictions or [],
             "cuisines": cuisines or [],
+            "recipes": recipes,
             "revisions": 0,
         }
     )

@@ -46,3 +46,19 @@ def sign_in_as(user_id: str) -> None:
 def sign_out() -> None:
     """Use the real token check, so requests need a genuine Supabase token."""
     app.dependency_overrides.pop(get_current_user_id, None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail loudly if a test reaches a real LLM. Tests that need one patch in a fake."""
+
+    def refuse():
+        raise RuntimeError("Tests must not call a real LLM. Patch app.agents.graph.get_llm.")
+
+    monkeypatch.setattr("app.agents.graph.get_llm", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_recipes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep TheMealDB off the network in tests. Tests that need recipes patch in their own."""
+    monkeypatch.setattr("app.agents.graph.find_recipes", lambda *args, **kwargs: [])
