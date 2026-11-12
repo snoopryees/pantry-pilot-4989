@@ -123,15 +123,22 @@ export const api = {
 
   /**
    * How the user shops and when the next trip is (see mock.shopping). Dates are Dates or null.
-   * `shoppingWeekday` is 0 for Monday. `shoppingOn` is a picked date that overrides it.
+   * `shoppingWeekday` is 0 for Monday, every `shoppingEveryWeeks` weeks (1 to 4). `shoppingOn`
+   * is a picked date that overrides it.
    */
   getShopping: () => withMock(() => request('/me/shopping').then(toShopping), mock.shopping),
 
-  /** Replaces the usual day, the picked date (null goes back to the usual day) and the setting. */
-  saveShopping: ({ shoppingWeekday, shoppingOn, planWithGroceries }) =>
+  /** Replaces the usual day and how often, the picked date (null goes back to the usual day) and
+   * the setting. */
+  saveShopping: ({ shoppingWeekday, shoppingEveryWeeks, shoppingOn, planWithGroceries }) =>
     request('/me/shopping', {
       method: 'PUT',
-      body: JSON.stringify({ shoppingWeekday, shoppingOn: isoDate(shoppingOn), planWithGroceries }),
+      body: JSON.stringify({
+        shoppingWeekday,
+        shoppingEveryWeeks: shoppingEveryWeeks ?? 1,
+        shoppingOn: isoDate(shoppingOn),
+        planWithGroceries,
+      }),
     }).then(toShopping),
 
   /** "I went shopping" today, for a trip with no receipt to scan. Resolves like getShopping. */

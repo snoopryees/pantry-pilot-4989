@@ -113,6 +113,13 @@ export default function MealPlan({ demo = false }) {
 
 // Python's date.weekday() order, which the API uses: 0 is Monday.
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+// shoppingEveryWeeks options. 4 weeks stands in for "once a month".
+const HOW_OFTEN = [
+  [1, 'Every week'],
+  [2, 'Every 2 weeks'],
+  [3, 'Every 3 weeks'],
+  [4, 'Every 4 weeks (monthly)'],
+]
 
 /** "Next trip: Wed, Nov 18" and why, from GET /me/shopping. */
 function tripSummary(shopping) {
@@ -128,6 +135,8 @@ function tripSummary(shopping) {
   }
   return `Next trip: ${when}.`
 }
+
+const selectClass = 'rounded-button border border-line bg-canvas px-2.5 py-1.5 text-sm'
 
 function ShoppingTrip({ shopping, onChange, onShopped, saveFailed }) {
   const [today] = useState(() => isoDate(new Date()))
@@ -149,7 +158,7 @@ function ShoppingTrip({ shopping, onChange, onShopped, saveFailed }) {
           onChange={(e) =>
             onChange({ shoppingWeekday: e.target.value === '' ? null : Number(e.target.value) })
           }
-          className="rounded-button border border-line bg-canvas px-2.5 py-1.5 text-sm"
+          className={selectClass}
         >
           <option value="">No usual day</option>
           {WEEKDAYS.map((name, i) => (
@@ -159,6 +168,26 @@ function ShoppingTrip({ shopping, onChange, onShopped, saveFailed }) {
           ))}
         </select>
       </div>
+
+      {shopping?.shoppingWeekday != null && (
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="shopping-every" className="text-sm font-semibold">
+            How often
+          </label>
+          <select
+            id="shopping-every"
+            value={shopping.shoppingEveryWeeks ?? 1}
+            onChange={(e) => onChange({ shoppingEveryWeeks: Number(e.target.value) })}
+            className={selectClass}
+          >
+            {HOW_OFTEN.map(([weeks, label]) => (
+              <option key={weeks} value={weeks}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       <p role="status" className={`text-sm ${overdue ? 'font-medium text-soon-fg' : 'text-ink'}`}>
         {tripSummary(shopping)}
@@ -192,7 +221,9 @@ function ShoppingTrip({ shopping, onChange, onShopped, saveFailed }) {
       </div>
 
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-ink-muted">Scanning a receipt counts as a trip.</p>
+        <p className="text-xs text-ink-muted">
+          A receipt near your shopping day counts as the trip. Top-ups in between don&apos;t.
+        </p>
         <button
           type="button"
           disabled={loading}

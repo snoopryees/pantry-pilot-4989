@@ -49,40 +49,40 @@ def save_preferences(body: Preferences, session: SessionDep, user_id: UserDep) -
 RECEIPT_SOURCES = ("upc", "plu", "detector")
 
 
-def last_receipt_on(session: Session, user_id: str, today: date) -> date | None:
-    """The latest purchase date of anything added from a receipt, used or tossed ones included."""
+def receipt_days(session: Session, user_id: str) -> set[date]:
+    """Every purchase date of food added from a receipt, used or tossed food included."""
     rows = session.execute(
         select(PantryItemRow.purchased_on, PantryItemRow.created_at).where(
             PantryItemRow.user_id == user_id, PantryItemRow.source.in_(RECEIPT_SOURCES)
         )
     )
-    days = [purchased or created.date() for purchased, created in rows]
-    return max((day for day in days if day <= today), default=None)
+    return {purchased or created.date() for purchased, created in rows}
 
 
 def load_shopping(session: Session, user_id: str) -> ShoppingStatus:
     """The user's shopping settings and their next trip (see app/services/shopping.py)."""
     today = date.today()
     row = session.get(ShoppingSettingsRow, user_id)
-    receipt = last_receipt_on(session, user_id, today)
-    manual = row.last_shopped_on if row else None
-    last_trip = max((d for d in (receipt, manual) if d is not None), default=None)
     weekday = row.shopping_weekday if row else None
+    every_weeks = row.shopping_every_weeks if row else 1
     trip = next_trip(
         today,
         weekday,
-        last_trip,
+        receipt_days(session, user_id),
+        every_weeks=every_weeks,
+        manual_trip=row.last_shopped_on if row else None,
         override=row.shopping_on if row else None,
         override_saved_on=row.shopping_on_saved if row else None,
     )
     return ShoppingStatus(
         shopping_weekday=weekday,
+        shopping_every_weeks=every_weeks,
         # Only while the picked date is still in charge, so the app shows what's being used.
         shopping_on=trip.next_trip if trip.status == "override" else None,
         plan_with_groceries=row.plan_with_groceries if row else True,
         next_trip=trip.next_trip,
         trip_status=trip.status,
-        last_trip=last_trip,
+        last_trip=trip.last_trip,
     )
 
 
@@ -101,8 +101,8 @@ def get_shopping(session: SessionDep, user_id: UserDep) -> ShoppingStatus:
 
 @router.put("/shopping", response_model=ShoppingStatus)
 def save_shopping(body: ShoppingSettings, session: SessionDep, user_id: UserDep) -> ShoppingStatus:
-    """Replace the usual weekday, the date override (null goes back to the usual day) and the
-    plan-with-groceries setting."""
+    """Replace the usual weekday, how many weeks apart trips are, the date override (null goes
+    back to the usual day) and the plan-with-groceries setting."""
     today = date.today()
     if body.shopping_on is not None and body.shopping_on < today:
         raise HTTPException(
@@ -112,6 +112,7 @@ def save_shopping(body: ShoppingSettings, session: SessionDep, user_id: UserDep)
     if body.shopping_on != row.shopping_on:
         row.shopping_on_saved = today if body.shopping_on is not None else None
     row.shopping_weekday = body.shopping_weekday
+    row.shopping_every_weeks = body.shopping_every_weeks
     row.shopping_on = body.shopping_on
     row.plan_with_groceries = body.plan_with_groceries
     row.updated_at = datetime.now(UTC)

@@ -205,6 +205,7 @@ export const mealPlan = {
  */
 export const shopping = {
   shoppingWeekday: null,
+  shoppingEveryWeeks: 1,
   shoppingOn: null,
   planWithGroceries: true,
   nextTrip: null,

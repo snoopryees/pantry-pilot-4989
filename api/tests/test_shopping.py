@@ -75,6 +75,7 @@ def add_receipt_item(name: str, purchased: date, source: str = "upc") -> None:
 def test_no_trip_until_a_usual_day_is_picked():
     assert trip() == {
         "shoppingWeekday": None,
+        "shoppingEveryWeeks": 1,
         "shoppingOn": None,
         "planWithGroceries": True,
         "nextTrip": None,
@@ -120,6 +121,28 @@ def test_shopping_a_few_days_early_moves_the_next_trip_to_next_week():
     add_receipt_item("Milk", TODAY)  # two days before the usual day
 
     assert trip()["nextTrip"] == in_days(9).isoformat()
+
+
+def test_shopping_every_two_weeks_puts_the_next_trip_two_weeks_out():
+    save(shoppingWeekday=TODAY.weekday(), shoppingEveryWeeks=2)
+    add_receipt_item("Milk", TODAY)
+
+    assert trip()["shoppingEveryWeeks"] == 2
+    assert trip()["nextTrip"] == in_days(14).isoformat()
+
+
+def test_a_top_up_between_big_shops_doesnt_move_the_schedule():
+    save(shoppingWeekday=TODAY.weekday(), shoppingEveryWeeks=2)
+    add_receipt_item("Big shop", in_days(-7))  # next big shop is due a week from today
+    add_receipt_item("Milk run", TODAY)
+
+    assert trip()["nextTrip"] == in_days(7).isoformat()
+    assert trip()["lastTrip"] == in_days(-7).isoformat()
+
+
+def test_rejects_shopping_more_than_four_weeks_apart():
+    assert save(shoppingWeekday=2, shoppingEveryWeeks=5).status_code == 422
+    assert save(shoppingWeekday=2, shoppingEveryWeeks=0).status_code == 422
 
 
 def test_food_added_by_hand_is_not_a_trip():

@@ -58,7 +58,12 @@ function status(settings, extra = {}) {
 function stubApi({ failSave = false, shopping: initial = {} } = {}) {
   const saved = []
   const posted = []
-  let shopping = status({ shoppingWeekday: usualDay, shoppingOn: null, planWithGroceries: true })
+  let shopping = status({
+    shoppingWeekday: usualDay,
+    shoppingEveryWeeks: 1,
+    shoppingOn: null,
+    planWithGroceries: true,
+  })
   shopping = { ...shopping, ...initial }
   const fetchMock = vi.fn(async (url, options = {}) => {
     const json = (body, code = 200) => new Response(JSON.stringify(body), { status: code })
@@ -117,6 +122,39 @@ describe('Meal plan screen', () => {
     expect(screen.getByLabelText('Different date this time')).toHaveValue('')
   })
 
+  it('saves how often you shop, from every week to every 4 weeks', async () => {
+    const { saved, planCalls } = stubApi()
+    renderMeals()
+    await screen.findByText('Spinach rice')
+
+    const howOften = screen.getByLabelText('How often')
+    expect([...howOften.options].map((o) => o.textContent)).toEqual([
+      'Every week',
+      'Every 2 weeks',
+      'Every 3 weeks',
+      'Every 4 weeks (monthly)',
+    ])
+    await userEvent.selectOptions(howOften, 'Every 2 weeks')
+
+    await waitFor(() => expect(planCalls()).toBe(2))
+    expect(saved).toEqual([
+      {
+        shoppingWeekday: usualDay,
+        shoppingEveryWeeks: 2,
+        shoppingOn: null,
+        planWithGroceries: true,
+      },
+    ])
+  })
+
+  it('hides how often until a usual day is picked', async () => {
+    stubApi({ shopping: { shoppingWeekday: null, nextTrip: null, tripStatus: 'none' } })
+    renderMeals()
+    await screen.findByText('Spinach rice')
+
+    expect(screen.queryByLabelText('How often')).not.toBeInTheDocument()
+  })
+
   it('saves a new usual day and replans', async () => {
     const { saved, planCalls } = stubApi()
     renderMeals()
@@ -125,7 +163,9 @@ describe('Meal plan screen', () => {
     await userEvent.selectOptions(screen.getByLabelText('I usually shop on'), 'Thursday')
 
     await waitFor(() => expect(planCalls()).toBe(2))
-    expect(saved).toEqual([{ shoppingWeekday: 3, shoppingOn: null, planWithGroceries: true }])
+    expect(saved).toEqual([
+      { shoppingWeekday: 3, shoppingEveryWeeks: 1, shoppingOn: null, planWithGroceries: true },
+    ])
   })
 
   it('overrides the usual day with a picked date, and goes back to it', async () => {
@@ -172,7 +212,12 @@ describe('Meal plan screen', () => {
 
     await waitFor(() =>
       expect(saved).toEqual([
-        { shoppingWeekday: usualDay, shoppingOn: null, planWithGroceries: false },
+        {
+          shoppingWeekday: usualDay,
+          shoppingEveryWeeks: 1,
+          shoppingOn: null,
+          planWithGroceries: false,
+        },
       ]),
     )
     expect(screen.getByText(/every meal uses only what you have now/i)).toBeInTheDocument()

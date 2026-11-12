@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
-from app.services.shopping import TripStatus
+from app.services.shopping import MAX_EVERY_WEEKS, TripStatus
 
 Storage = Literal["fridge", "freezer", "pantry"]
 Source = Literal["upc", "plu", "detector", "manual"]
@@ -154,11 +154,13 @@ class Preferences(ApiModel):
 
 
 class ShoppingSettings(ApiModel):
-    """How the user shops. `shopping_weekday` is their usual day (0 is Monday). `shopping_on` is
-    a date that overrides it for the next trip. With plan_with_groceries off, every meal uses only
-    the pantry."""
+    """How the user shops. `shopping_weekday` is their usual day (0 is Monday), every
+    `shopping_every_weeks` weeks (1 to 4; 4 is about once a month). `shopping_on` is a date that
+    overrides it for the next trip. With plan_with_groceries off, every meal uses only the
+    pantry."""
 
     shopping_weekday: Annotated[int, Field(ge=0, le=6)] | None = None
+    shopping_every_weeks: Annotated[int, Field(ge=1, le=MAX_EVERY_WEEKS)] = 1
     shopping_on: date | None = None
     plan_with_groceries: bool = True
 

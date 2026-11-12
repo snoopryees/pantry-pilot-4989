@@ -142,6 +142,7 @@ class ShoppingSettingsRow(Base):
     # Supabase auth user id, like PantryItemRow.user_id.
     user_id: Mapped[str] = mapped_column(primary_key=True)
     shopping_weekday: Mapped[int | None]  # 0 is Monday, like date.weekday()
+    shopping_every_weeks: Mapped[int] = mapped_column(default=1)  # 1 to 4
     shopping_on: Mapped[date | None]  # a date the user picked for the next trip
     shopping_on_saved: Mapped[date | None]  # when they picked it
     last_shopped_on: Mapped[date | None]  # the last "I went shopping" (receipts count too)
