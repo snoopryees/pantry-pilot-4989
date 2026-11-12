@@ -69,6 +69,17 @@ def test_chips_come_from_pantry_dates_not_llm(monkeypatch):
     ]
 
 
+def test_chips_say_today_and_past_date_like_the_web_app(monkeypatch):
+    plan = {**GOOD_PLAN, "meals": [{**GOOD_PLAN["meals"][0], "uses": ["Spinach, bagged", "Milk"]}]}
+    use_fake_llm(monkeypatch, json.dumps(plan))
+    add("Spinach, bagged", 0)
+    add("Milk", -2)
+
+    uses = client.get("/plan").json()["meals"][0]["uses"]
+
+    assert [u["label"] for u in uses] == ["Spinach · Today", "Milk · Past date"]
+
+
 def test_reply_wrapped_in_code_fence_is_accepted(monkeypatch):
     use_fake_llm(monkeypatch, f"Here you go:\n```json\n{json.dumps(GOOD_PLAN)}\n```")
     add("Spinach, bagged", 1)
@@ -86,6 +97,23 @@ def test_bad_reply_is_retried(monkeypatch):
 
     assert body["critic"].startswith("Checked")
     assert fake.i == 0  # both replies were used (the fake wraps back to the start)
+
+
+def test_retry_prompt_says_why_the_reply_was_unreadable(monkeypatch):
+    prompts: list[str] = []
+    replies = iter(["sorry, I can't do JSON", json.dumps(GOOD_PLAN)])
+
+    class RecordingLLM:
+        def invoke(self, prompt):
+            prompts.append(prompt)
+            return AIMessage(content=next(replies))
+
+    monkeypatch.setattr(graph, "get_llm", RecordingLLM)
+    add("Spinach, bagged", 1)
+    add("Chicken thighs", 2)
+
+    assert client.get("/plan").json()["critic"].startswith("Checked")
+    assert "wasn't JSON in the required shape" in prompts[1]
 
 
 def test_missing_ingredient_is_sent_back_then_reported(monkeypatch):
@@ -216,7 +244,7 @@ def test_cuisines_are_offered_in_the_prompt(monkeypatch):
     assert "likes thai, korean food" in prompts[0]
 
 
-def test_unreachable_llm_gives_a_clear_503(monkeypatch):
+def test_unreachable_llm_gives_a_friendly_503_and_logs_the_cause(monkeypatch, caplog):
     class DownLLM:
         def invoke(self, prompt):
             raise httpx.ConnectError("No connection could be made")
@@ -227,5 +255,7 @@ def test_unreachable_llm_gives_a_clear_503(monkeypatch):
     res = client.get("/plan")
 
     assert res.status_code == 503
-    assert "api/.env" in res.json()["detail"]
-    assert "ConnectError" in res.json()["detail"]
+    assert res.json()["detail"] == "Couldn't make a meal plan right now. Try again in a minute."
+    # Setup hints and the raw error go to the server log, not to the person using the app.
+    assert "api/.env" in caplog.text
+    assert "ConnectError" in caplog.text

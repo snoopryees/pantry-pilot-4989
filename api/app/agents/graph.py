@@ -33,6 +33,7 @@ class PlanState(TypedDict, total=False):
     recipes: list[Recipe]
     plan: MealPlan | None
     problems: list[str]
+    reply_error: str | None  # why the last LLM reply couldn't be read, so the retry can fix it
     revisions: int
 
 
@@ -93,30 +94,22 @@ def _use_chip(item: dict, today: date) -> MealUse:
     days = days_left(item, today)
     label = _short_name(item["name"])
     if days is not None:
-        label += f" · {days} day{'' if days == 1 else 's'}"
+        label += f" · {_days_label(days)}"
     return MealUse(label=label, variant=chip_variant(days))
+
+
+def _days_label(days: int) -> str:
+    """Same wording as expiryLabel in web/src/lib/expiry.js."""
+    if days < 0:
+        return "Past date"
+    if days == 0:
+        return "Today"
+    return "1 day" if days == 1 else f"{days} days"
 
 
 def _find_item(name: str, pantry: list[dict]) -> dict | None:
     wanted = name.strip().lower()
     return next((item for item in pantry if item["name"].strip().lower() == wanted), None)
-
-
-def _reply_text(content: str | list) -> str:
-    """The text of an LLM reply.
-
-    Groq and Ollama send a plain string. Gemini sends a list of blocks, such as
-    [{"type": "text", "text": "..."}], and may add "thinking" blocks we don't want.
-    """
-    if isinstance(content, str):
-        return content
-    parts = []
-    for block in content:
-        if isinstance(block, str):
-            parts.append(block)
-        elif isinstance(block, dict) and block.get("type") == "text":
-            parts.append(block.get("text", ""))
-    return "".join(parts)
 
 
 def _parse_json(text: str) -> dict:
@@ -239,13 +232,20 @@ def planner(state: PlanState) -> PlanState:
         raise LLMUnavailableError(f"{type(err).__name__}: {err}") from err
 
     try:
-        draft = DraftPlan.model_validate(_parse_json(_reply_text(reply.content)))
+        # .text joins the text blocks and skips Gemma's reasoning ("thinking") blocks.
+        draft = DraftPlan.model_validate(_parse_json(reply.text))
     except (ValueError, ValidationError) as err:
-        # Bad JSON or the wrong shape: hand back an empty plan so the critic sends it round again.
+        # Bad JSON or the wrong shape: hand back an empty plan so the critic sends it round again,
+        # with the reason, so the next prompt can tell the model what to fix.
         empty = MealPlan(summary="Couldn't make a plan this time", meals=[])
-        return {"plan": empty, "revisions": revisions, "problems": [f"invalid reply: {err}"]}
+        reason = " ".join(str(err).split())[:300]
+        return {
+            "plan": empty,
+            "revisions": revisions,
+            "reply_error": f"your reply wasn't JSON in the required shape ({reason})",
+        }
 
-    return {"plan": to_meal_plan(draft, pantry, today), "revisions": revisions}
+    return {"plan": to_meal_plan(draft, pantry, today), "revisions": revisions, "reply_error": None}
 
 
 def critic(state: PlanState) -> PlanState:
@@ -254,7 +254,7 @@ def critic(state: PlanState) -> PlanState:
     names = [item["name"] for item in state.get("pantry", [])]
     problems = check_plan(plan, names, state.get("restrictions", []))
     if not plan.meals:
-        problems.insert(0, "the plan has no meals")
+        problems.insert(0, state.get("reply_error") or "the plan has no meals")
     if problems:
         plan.critic = f"Could not confirm this plan: {'; '.join(problems[:3])}"
     elif state.get("restrictions"):

@@ -1,5 +1,6 @@
 """TheMealDB service tests. _get is replaced with canned responses, so no network is used."""
 
+import httpx
 import pytest
 
 from app.services import mealdb
@@ -106,9 +107,35 @@ def test_results_are_cached(requests):
     assert len(requests) == count
 
 
-def test_network_failure_means_no_recipes(monkeypatch):
-    monkeypatch.setattr(mealdb, "_get", lambda path, params: None)
-    mealdb.recipe_ids_for.cache_clear()
-    mealdb.recipe.cache_clear()
+def offline(path, params):
+    raise httpx.ConnectError("No connection could be made")
+
+
+def test_network_failure_means_no_recipes(requests, monkeypatch):
+    monkeypatch.setattr(mealdb, "_get", offline)
 
     assert mealdb.find_recipes(["Spinach, bagged"]) == []
+
+
+def test_network_failure_is_not_cached(requests, monkeypatch):
+    real_get = mealdb._get
+    monkeypatch.setattr(mealdb, "_get", offline)
+    assert mealdb.find_recipes(["Spinach, bagged"]) == []
+
+    monkeypatch.setattr(mealdb, "_get", real_get)  # the network is back
+
+    assert [r.title for r in mealdb.find_recipes(["Spinach, bagged"])] == ["Spinach pie"]
+
+
+def test_stops_searching_once_the_network_is_down(requests, monkeypatch):
+    calls = []
+
+    def count_and_fail(path, params):
+        calls.append(path)
+        raise httpx.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(mealdb, "_get", count_and_fail)
+
+    mealdb.find_recipes(["Spinach, bagged", "Chicken thighs", "Milk"])
+
+    assert len(calls) == 1  # not one slow timeout per pantry item

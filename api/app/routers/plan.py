@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, HTTPException, status
 
 from app.agents.critic_rules import restrictions_for
@@ -8,6 +10,7 @@ from app.routers.me import load_preferences
 from app.routers.pantry import SessionDep, list_pantry
 
 router = APIRouter(prefix="/plan", tags=["plan"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("", response_model=MealPlan)
@@ -23,10 +26,13 @@ def get_plan(session: SessionDep, user_id: UserDep) -> MealPlan:
             cuisines=list(preferences.cuisines),
         )
     except LLMUnavailableError as err:
+        # The cause is for whoever runs the server, not for the person asking for a plan.
+        logger.warning(
+            "No LLM provider could be reached. Check the keys in api/.env (and start the API "
+            "from inside api/), or start Ollama. Cause: %s",
+            err,
+        )
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "No AI provider could be reached. Check the keys in api/.env "
-                f"(and start the API from inside api/), or start Ollama. Cause: {err}"
-            ),
+            detail="Couldn't make a meal plan right now. Try again in a minute.",
         ) from err

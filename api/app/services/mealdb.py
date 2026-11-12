@@ -5,8 +5,8 @@ The free test key "1" allows filtering by one main ingredient (filter.php?i=chic
 looking up a recipe by id (lookup.php?i=52772). It's for development and education; a public
 release needs a supporter key.
 
-Every call is cached for the life of the server, and any network problem returns no recipes, so
-the planner still works offline.
+Successful calls are cached for the life of the server. A network problem returns no recipes, so
+the planner still works offline, and isn't cached, so recipes come back once the network does.
 """
 
 from dataclasses import dataclass
@@ -30,14 +30,19 @@ class Recipe:
     area: str = ""
 
 
-def _get(path: str, params: dict) -> dict | None:
-    """GET one TheMealDB endpoint. Returns None on any network or HTTP error."""
-    try:
-        res = httpx.get(f"{BASE_URL}/{path}", params=params, timeout=TIMEOUT)
-        res.raise_for_status()
-        return res.json()
-    except (httpx.HTTPError, ValueError):
-        return None
+# What a failed TheMealDB call raises (ValueError covers a reply that isn't JSON).
+FETCH_ERRORS = (httpx.HTTPError, ValueError)
+
+
+def _get(path: str, params: dict) -> dict:
+    """GET one TheMealDB endpoint. Raises one of FETCH_ERRORS on a network or HTTP error.
+
+    Raising, rather than returning None, keeps the @lru_cache functions below from remembering a
+    failure: lru_cache only caches values that are returned.
+    """
+    res = httpx.get(f"{BASE_URL}/{path}", params=params, timeout=TIMEOUT)
+    res.raise_for_status()
+    return res.json()
 
 
 def ingredient_queries(pantry_name: str) -> list[str]:
@@ -98,15 +103,18 @@ def find_recipes(
     searched, to keep the number of requests small.
     """
     found: dict[str, Recipe] = {}
-    for name in ranked_names[:items_to_search]:
-        for query in ingredient_queries(name):
-            ids = recipe_ids_for(query)
-            if ids:
-                for recipe_id in ids[:per_item]:
-                    rec = recipe(recipe_id)
-                    if rec is not None:
-                        found[rec.id] = rec
-                break  # the most specific query that worked is enough
+    try:
+        for name in ranked_names[:items_to_search]:
+            for query in ingredient_queries(name):
+                ids = recipe_ids_for(query)
+                if ids:
+                    for recipe_id in ids[:per_item]:
+                        rec = recipe(recipe_id)
+                        if rec is not None:
+                            found[rec.id] = rec
+                    break  # the most specific query that worked is enough
+    except FETCH_ERRORS:
+        pass  # TheMealDB is unreachable: plan with the recipes found so far, maybe none
 
     pantry_words = [set(words(name)) for name in ranked_names]
     ranked = sorted(found.values(), key=lambda r: _pantry_overlap(r, pantry_words), reverse=True)
