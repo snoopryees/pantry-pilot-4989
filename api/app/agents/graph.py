@@ -22,6 +22,10 @@ MAX_PROMPT_ITEMS = 40  # keeps the prompt small for the local Ollama model
 MAX_RECIPE_INGREDIENTS = 12  # per recipe in the prompt
 
 
+class LLMUnavailableError(RuntimeError):
+    """No LLM provider could be reached (no usable key, rate limited, Ollama not running)."""
+
+
 class PlanState(TypedDict, total=False):
     pantry: list[dict]
     restrictions: list[str]
@@ -202,8 +206,13 @@ def planner(state: PlanState) -> PlanState:
     )
     revisions = state.get("revisions", 0) + 1
 
+    llm = get_llm()
     try:
-        reply = get_llm().invoke(prompt)
+        reply = llm.invoke(prompt)
+    except Exception as err:  # every provider failed; the router already tried the fallbacks
+        raise LLMUnavailableError(f"{type(err).__name__}: {err}") from err
+
+    try:
         draft = DraftPlan.model_validate(_parse_json(_reply_text(reply.content)))
     except (ValueError, ValidationError) as err:
         # Bad JSON or the wrong shape: hand back an empty plan so the critic sends it round again.

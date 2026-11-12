@@ -14,6 +14,7 @@ def test_health():
     assert res.status_code == 200
     assert res.json() == {"status": "ok"}
 
+
 def test_receipt_rejects_non_images():
     res = client.post("/receipts", files={"image": ("r.txt", b"hello", "text/plain")})
     assert res.status_code == 415
