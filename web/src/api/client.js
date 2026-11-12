@@ -93,4 +93,11 @@ export const api = {
     }).then(toPantryItem),
 
   getPlan: () => withMock(() => request('/plan'), mock.mealPlan),
+
+  /** { onboarded, preferences }. `onboarded` is false until the first-sign-in prompt is saved. */
+  getMe: () => withMock(() => request('/me'), mock.me),
+
+  /** Replaces all of the user's food preferences (and finishes onboarding). Resolves to `me`. */
+  savePreferences: (preferences) =>
+    request('/me/preferences', { method: 'PUT', body: JSON.stringify(preferences) }),
 }

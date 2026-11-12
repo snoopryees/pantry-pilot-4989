@@ -44,6 +44,8 @@ describe('app routes', () => {
     ['/app/scan/loose', 'Add loose items'],
     ['/app/pantry', 'Pantry'],
     ['/app/meals', 'This week'],
+    ['/app/onboarding', 'Any food allergies?'],
+    ['/app/settings/preferences', 'Food preferences'],
   ])('%s renders "%s"', async (path, heading) => {
     renderAt(path)
     // Signed-in screens appear once the login session has loaded.

@@ -4,6 +4,7 @@ Ollama is needed and no quota is used."""
 import json
 from datetime import date, timedelta
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models import FakeListChatModel
@@ -197,3 +198,34 @@ def test_gemini_style_block_reply_is_accepted(monkeypatch):
 
     assert body["meals"][0]["title"] == "Spinach & chicken stir-fry"
     assert body["critic"].startswith("Checked")
+
+
+def test_cuisines_are_offered_in_the_prompt(monkeypatch):
+    prompts: list[str] = []
+
+    class RecordingLLM:
+        def invoke(self, prompt):
+            prompts.append(prompt)
+            return AIMessage(content=json.dumps(GOOD_PLAN))
+
+    monkeypatch.setattr(graph, "get_llm", RecordingLLM)
+    pantry = [{"id": "1", "name": "Spinach, bagged", "storage": "fridge", "best_before": None}]
+
+    graph.run_planner(pantry, cuisines=["thai", "korean"])
+
+    assert "likes thai, korean food" in prompts[0]
+
+
+def test_unreachable_llm_gives_a_clear_503(monkeypatch):
+    class DownLLM:
+        def invoke(self, prompt):
+            raise httpx.ConnectError("No connection could be made")
+
+    monkeypatch.setattr(graph, "get_llm", DownLLM)
+    add("Spinach, bagged", 1)
+
+    res = client.get("/plan")
+
+    assert res.status_code == 503
+    assert "api/.env" in res.json()["detail"]
+    assert "ConnectError" in res.json()["detail"]

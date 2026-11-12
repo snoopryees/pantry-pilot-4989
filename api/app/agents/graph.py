@@ -29,6 +29,7 @@ class LLMUnavailableError(RuntimeError):
 class PlanState(TypedDict, total=False):
     pantry: list[dict]
     restrictions: list[str]
+    cuisines: list[str]
     recipes: list[Recipe]
     plan: MealPlan | None
     problems: list[str]
@@ -101,6 +102,23 @@ def _find_item(name: str, pantry: list[dict]) -> dict | None:
     return next((item for item in pantry if item["name"].strip().lower() == wanted), None)
 
 
+def _reply_text(content: str | list) -> str:
+    """The text of an LLM reply.
+
+    Groq and Ollama send a plain string. Gemini sends a list of blocks, such as
+    [{"type": "text", "text": "..."}], and may add "thinking" blocks we don't want.
+    """
+    if isinstance(content, str):
+        return content
+    parts = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") == "text":
+            parts.append(block.get("text", ""))
+    return "".join(parts)
+
+
 def _parse_json(text: str) -> dict:
     """Pull the JSON object out of a reply, even if the model wrapped it in ``` or chatter."""
     start, end = text.find("{"), text.rfind("}")
@@ -115,6 +133,7 @@ def build_prompt(
     problems: list[str],
     today: date,
     recipes: list[Recipe] | None = None,
+    cuisines: list[str] | None = None,
 ) -> str:
     lines = []
     for item in ranked[:MAX_PROMPT_ITEMS]:
@@ -137,6 +156,11 @@ Rules:
 """
     if restrictions:
         prompt += f"- Never use anything containing: {', '.join(restrictions)}.\n"
+    if cuisines:
+        prompt += (
+            f"- The household likes {', '.join(cuisines)} food. Prefer those styles when they "
+            "still use up the expiring items.\n"
+        )
     if recipes:
         prompt += "\nRecipe ideas from TheMealDB. Prefer these, and adapt them to the pantry:\n"
         for rec in recipes:
@@ -192,7 +216,8 @@ def to_meal_plan(draft: DraftPlan, pantry: list[dict], today: date) -> MealPlan:
 def planner(state: PlanState) -> PlanState:
     """Rank items by days to expiry, then ask the LLM for a plan that uses the soonest first.
 
-    TheMealDB recipes (found once in run_planner) are offered to the LLM as ideas.
+    TheMealDB recipes (found once in run_planner) are offered as ideas, the user's cuisines as
+    styles to prefer. Restrictions are listed in the prompt, but the critic is what enforces them.
     """
     today = date.today()
     pantry = state.get("pantry", [])
@@ -203,6 +228,7 @@ def planner(state: PlanState) -> PlanState:
         state.get("problems", []),
         today,
         state.get("recipes", []),
+        state.get("cuisines", []),
     )
     revisions = state.get("revisions", 0) + 1
 
@@ -231,8 +257,13 @@ def critic(state: PlanState) -> PlanState:
         problems.insert(0, "the plan has no meals")
     if problems:
         plan.critic = f"Could not confirm this plan: {'; '.join(problems[:3])}"
+    elif state.get("restrictions"):
+        plan.critic = (
+            "Checked: every ingredient is in your pantry or list, "
+            "and none match your allergies or diet."
+        )
     else:
-        plan.critic = "Checked: every ingredient is in your pantry or list, no allergens."
+        plan.critic = "Checked: every ingredient is in your pantry or list."
     return {"problems": problems, "plan": plan}
 
 
@@ -255,7 +286,11 @@ def build_graph():
 _graph = build_graph()
 
 
-def run_planner(pantry: list[dict], restrictions: list[str] | None = None) -> MealPlan:
+def run_planner(
+    pantry: list[dict],
+    restrictions: list[str] | None = None,
+    cuisines: list[str] | None = None,
+) -> MealPlan:
     if not pantry:  # nothing to plan with, so don't spend an LLM call
         return MealPlan(summary="Add food to your pantry to get a meal plan", meals=[])
     # Fetch recipes once, not on every retry. No internet means no recipes, not an error.
@@ -265,25 +300,9 @@ def run_planner(pantry: list[dict], restrictions: list[str] | None = None) -> Me
         {
             "pantry": pantry,
             "restrictions": restrictions or [],
+            "cuisines": cuisines or [],
             "recipes": recipes,
             "revisions": 0,
         }
     )
     return result["plan"]
-
-
-def _reply_text(content: str | list) -> str:
-    """The text of an LLM reply.
-
-    Groq and Ollama send a plain string. Gemini sends a list of blocks, such as
-    [{"type": "text", "text": "..."}], and may add "thinking" blocks we don't want.
-    """
-    if isinstance(content, str):
-        return content
-    parts = []
-    for block in content:
-        if isinstance(block, str):
-            parts.append(block)
-        elif isinstance(block, dict) and block.get("type") == "text":
-            parts.append(block.get("text", ""))
-    return "".join(parts)

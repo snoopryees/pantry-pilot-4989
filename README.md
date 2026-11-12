@@ -87,7 +87,8 @@ This is a scaffold. The screens and endpoints exist, but most of the AI pieces a
 | API server, endpoints, CORS, config | ✅ Working | `api/app/main.py` |
 | Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts` | `api/app/services/openfoodfacts.py` |
 | Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
-| LangGraph planner → critic loop | 🟡 Critic checks ingredients and allergens against the real pantry; planner still returns a fixed plan | `api/app/agents/` |
+| LangGraph planner → critic loop | 🟡 Critic checks ingredients, allergens and diets against the real pantry and the user's saved preferences; planner still returns a fixed plan | `api/app/agents/` |
+| Food preferences (first sign-in prompt + settings) | ✅ Allergies, diets and cuisines saved per user. Cuisines are passed to the planner but unused until the LLM planner lands | `api/app/routers/me.py`, `web/src/screens/Onboarding.jsx` |
 | LLM router (Gemma 4 → Groq → Ollama) | 🟡 Written, not yet used by the planner | `api/app/llm/router.py` |
 | FoodKeeper expiry estimates | ✅ Uses the USDA data. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
 | `/receipts` | 🟡 Returns fixed stub data | `api/app/routers/receipts.py` |
@@ -128,7 +129,8 @@ pantry-pilot-4989/
 │       ├── data/mock.js       fake data copied from the wireframes
 │       ├── api/client.js      functions that call the backend (fall back to mock data)
 │       ├── lib/               expiry.js (days left → chip), install.js ("Add to Home Screen"),
-│       │                      supabase.js + auth.jsx (login, RequireAuth)
+│       │                      supabase.js + auth.jsx (login, RequireAuth),
+│       │                      onboarding.jsx (RequireOnboarding: first sign-in prompt)
 │       └── test/              Vitest tests
 │
 ├── api/                       ── the backend (Python) ──
@@ -142,7 +144,7 @@ pantry-pilot-4989/
 │   │   ├── db.py              pantry database: engine, session dependency, tables
 │   │   ├── auth.py            checks the Supabase login token on each request
 │   │   ├── seed.py            `python -m app.seed --user <email>` fills a pantry with demo items
-│   │   ├── routers/           HTTP endpoints: receipts.py, pantry.py, plan.py
+│   │   ├── routers/           HTTP endpoints: receipts.py, pantry.py, plan.py, me.py
 │   │   ├── agents/graph.py    LangGraph planning loop (planner → critic → maybe replan)
 │   │   ├── llm/router.py      get_llm(): picks Groq / Gemini / Ollama with fallback
 │   │   └── services/          openfoodfacts.py, receipt_codes.py, foodkeeper.py, privacy.py
@@ -398,7 +400,9 @@ Everything except `/health` needs a signed-in user and only sees that user's foo
 | `POST /pantry/{id}/log` | Records `{"outcome": "used" \| "tossed" \| "kept"}`. Used and tossed items leave the list but stay in the database | Trigger replanning and shorten expiry estimates |
 | `POST /pantry/{id}/freeze` | Moves an item to the freezer and restarts its best-before from today. `freezerDays` on each item says how long that would keep it, and is empty when freezing isn't a plain yes | Same |
 | `POST /pantry/{id}/thaw` | Moves a frozen item to the fridge and restarts its best-before from today. A thawed item can't be frozen again, so its date can't keep restarting | Same |
-| `GET /plan` | Runs the LangGraph loop, which currently returns a fixed plan | Plan meals from the real pantry with the LLM |
+| `GET /plan` | Runs the LangGraph loop with the user's allergies, diets and cuisines. The planner still returns a fixed plan | Plan meals from the real pantry with the LLM |
+| `GET /me` | `{onboarded, preferences}`. `onboarded` is false until the user saves or skips the first sign-in prompt | Same |
+| `PUT /me/preferences` | Replaces `{allergies, customAllergies, diets, cuisines}`. Options outside the lists in `models.py` get a 422 | Same |
 
 **JSON naming:** Python uses `snake_case` (`best_before`) and the app gets `camelCase` (`bestBefore`). The `ApiModel` base class in [app/models.py](api/app/models.py) handles the conversion. **Keep `models.py` and `web/src/data/mock.js` in the same shape.**
 
@@ -408,8 +412,8 @@ START → planner → critic ─┬─ no problems ─────────�
                           └─ problems (max 3 tries) → planner
 ```
 - `planner()`: TODO. Rank items by days to expiry, call `get_llm()`, pick recipes.
-- `critic()`: runs `check_plan` in [app/agents/critic_rules.py](api/app/agents/critic_rules.py), which checks every meal's `ingredients` against the pantry and shopping list and looks for allergens with plain Python rules. Any `problems` send the plan back. If they remain after the last try, the plan's `critic` text says it could not be confirmed.
-- `run_planner(pantry, restrictions)` is what `/plan` calls.
+- `critic()`: runs `check_plan` in [app/agents/critic_rules.py](api/app/agents/critic_rules.py), which checks every meal's `ingredients` against the pantry and shopping list and looks for allergens and diet conflicts (`ALLERGENS`, `DIETS`) with plain Python rules. Any `problems` send the plan back. If they remain after the last try, the plan's `critic` text says it could not be confirmed.
+- `run_planner(pantry, restrictions, cuisines)` is what `/plan` calls. `restrictions` (allergies, custom allergies and diets, from `restrictions_for`) are hard rules for the critic. `cuisines` are only a hint for the planner prompt.
 
 ### The LLM router ([app/llm/router.py](api/app/llm/router.py))
 `get_llm()` returns a chat model that tries **Gemini (Gemma 4 26B) → Groq → Ollama** in order and falls back to the next one on errors such as rate limits. A provider is skipped when its key in `.env` is empty, or for every cloud provider when `LLM_LOCAL_ONLY=true`. Use it like any LangChain model:
@@ -549,7 +553,7 @@ Tell the group chat when you're about to change something shared, such as `route
 Rough order, following the proposal:
 
 1. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_receipt_code`, and save the confirmed items to the pantry.
-2. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()` so each meal lists its `ingredients`, and store dietary restrictions. The critic's rules and the real pantry are already wired in.
+2. **Planner and critic.** Fetch recipes from TheMealDB / RecipeNLG, write the planner prompt with `get_llm()` so each meal lists its `ingredients`, avoids `state["restrictions"]` and leans toward `state["cuisines"]`. The critic's rules, the real pantry and the user's saved preferences are already wired in.
 3. **Connect the remaining screens to the API.** Home, Pantry and Check-in are done, so that leaves Review receipt, Add loose items and Meal plan (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
 4. **Grocery detector.** Train YOLO, add a `/detections` endpoint, and hook it up to the Add loose items screen.
 5. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
