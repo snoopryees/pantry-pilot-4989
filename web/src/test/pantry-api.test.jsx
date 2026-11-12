@@ -19,6 +19,7 @@ const apiItem = (id, name, days) => ({
   upc: null,
   purchasedOn: null,
   freezerDays: null,
+  thawed: false,
 })
 
 function stubApi(items, { failWrites = false, postResult = items[0] } = {}) {
@@ -111,6 +112,14 @@ describe('pantry data from the API', () => {
     )
     const post = fetchMock.mock.calls.find(([, options]) => options?.method === 'POST')
     expect(post[0]).toBe('/api/pantry/c/freeze')
+  })
+
+  it('suggests refreezing a thawed item and says it may lose texture', async () => {
+    stubApi([{ ...apiItem('c', 'Chicken thighs', 1), freezerDays: 200, thawed: true }])
+    renderAt('/app')
+
+    const card = await screen.findByRole('region', { name: 'Freeze to save' })
+    expect(card).toHaveTextContent(/keep it about 7 months\. It was thawed in the fridge before/)
   })
 
   it.each([

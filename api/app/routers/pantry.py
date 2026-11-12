@@ -68,26 +68,46 @@ def update_item(
 
 @router.post("/{item_id}/freeze", response_model=PantryItem)
 def freeze_item(item_id: str, session: SessionDep, user_id: UserDep) -> PantryItemRow:
-    """Move an item to the freezer. Its new best-before counts from today."""
+    """Move an item to the freezer.
+
+    A first freeze gets the full freezer time from today. A refrozen (thawed) item keeps the
+    freezer time it had left and remembers how many fridge days it had, for the next thaw.
+    """
     item = _get_active_item(session, item_id, user_id)
     days = item.freezer_days
     if days is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="This item can't be frozen")
+    today = date.today()
+    if item.thawed:
+        item.thawed_days_left = (item.best_before - today).days
+        item.frozen_on = item.frozen_since
+    else:
+        item.frozen_on = today
     item.storage = "freezer"
-    item.best_before = date.today() + timedelta(days=days)
+    item.best_before = today + timedelta(days=days)
     session.commit()
     return item
 
 
 @router.post("/{item_id}/thaw", response_model=PantryItem)
 def thaw_item(item_id: str, session: SessionDep, user_id: UserDep) -> PantryItemRow:
-    """Move a frozen item to the fridge. Its new best-before counts from today."""
+    """Move a frozen item to the fridge.
+
+    The first thaw starts FoodKeeper's after-thawing time from today. Later thaws pick up the
+    fridge days the item had left when it was refrozen.
+    """
     item = _get_active_item(session, item_id, user_id)
     if item.storage != "freezer":
         raise HTTPException(status.HTTP_409_CONFLICT, detail="This item isn't in the freezer")
+    if item.thawed_days_left is not None:
+        days = item.thawed_days_left
+    else:
+        days = thawed_days(item.name)
+    item.frozen_on = item.frozen_since
+    item.thawed_days_left = None
     item.storage = "fridge"
     item.thawed_at = datetime.now(UTC)
-    item.best_before = date.today() + timedelta(days=thawed_days(item.name))
+    item.best_before = date.today() + timedelta(days=days)
     session.commit()
     return item
 

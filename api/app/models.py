@@ -60,6 +60,8 @@ class PantryItem(ApiModel):
     upc: str | None = None
     purchased_on: date | None = None
     freezer_days: int | None = None
+    # Thawed at least once. Refreezing it is allowed but can cost some texture.
+    thawed: bool = False
 
 
 class PantryItemCreate(ApiModel):

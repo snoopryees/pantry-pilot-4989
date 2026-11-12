@@ -38,6 +38,7 @@ function FreezeSuggestion({ item, onFrozen }) {
       <p className="text-[15px] font-semibold">{item.name}</p>
       <p className="text-sm text-ink-muted">
         {bestBeforeText(daysLeft(item))} Freeze it to keep it {keepsFor(item.freezerDays)}.
+        {item.thawed && ' It was thawed in the fridge before, so it may lose some texture.'}
       </p>
       <Button variant="secondary" disabled={saving} onClick={freeze}>
         Freeze it

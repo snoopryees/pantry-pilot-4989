@@ -398,8 +398,8 @@ Everything except `/health` needs a signed-in user and only sees that user's foo
 | `POST /pantry` | Adds an item (`name` and `storage` are required). If you send `purchasedOn` without `bestBefore`, the date is estimated from FoodKeeper | Same, and `/receipts` will add items too |
 | `PATCH /pantry/{id}` | Changes only the fields you send | Same |
 | `POST /pantry/{id}/log` | Records `{"outcome": "used" \| "tossed" \| "kept"}`. Used and tossed items leave the list but stay in the database | Trigger replanning and shorten expiry estimates |
-| `POST /pantry/{id}/freeze` | Moves an item to the freezer and restarts its best-before from today. `freezerDays` on each item says how long that would keep it, and is empty when freezing isn't a plain yes | Same |
-| `POST /pantry/{id}/thaw` | Moves a frozen item to the fridge and restarts its best-before from today. A thawed item can't be frozen again, so its date can't keep restarting | Same |
+| `POST /pantry/{id}/freeze` | Moves an item to the freezer and restarts its best-before from today. `freezerDays` on each item says how long that would keep it, and is empty when freezing isn't a plain yes. A thawed item (`thawed: true`) can be refrozen while it's still within its after-thawing date. It keeps only the freezer time left from its first freeze, and its remaining fridge days are saved for the next thaw | Same |
+| `POST /pantry/{id}/thaw` | Moves a frozen item to the fridge. The first thaw gives FoodKeeper's after-thawing time from today. Later thaws give back the fridge days it had left when refrozen, so freeze/thaw cycles never stretch its dates | Same |
 | `GET /plan` | Plans meals from the user's pantry with the LLM, keeping to their allergies and diets and leaning toward their cuisines. 503 if no LLM provider can be reached | Same; the Meal plan screen still uses mock data |
 | `GET /me` | `{onboarded, preferences}`. `onboarded` is false until the user saves or skips the first sign-in prompt | Same |
 | `PUT /me/preferences` | Replaces `{allergies, customAllergies, diets, cuisines}`. Options outside the lists in `models.py` get a 422 | Same |
