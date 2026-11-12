@@ -19,10 +19,12 @@ In `api/` (venv at `api/.venv`; on Windows use `.venv/Scripts/python -m <tool>` 
 - `uvicorn app.main:app --reload`
 - `pytest`. One test: `pytest tests/test_pantry.py::test_name`
 - `ruff check .` (`--fix`), `ruff format .` (line length 100, py311)
-- `python -m app.seed --user <email>`: adds demo items to that user's empty pantry
-- `alembic upgrade head` / `alembic revision --autogenerate -m "..."`: apply / write migrations
+- `alembic upgrade head` (run after every pull) / `alembic revision --autogenerate -m "..."` (after changing a table in `app/db.py`; read the generated file before upgrading). Must run from `api/`, where `alembic.ini` is.
+- `python -m app.seed --user <email>`: adds demo items to that user's empty pantry (looks the email up in Supabase's `auth.users`, so the user must have signed up)
 
-Before pushing, `npm run lint && npm test` (web) and `ruff check . && pytest` (api) must pass. Commits use Conventional Commits with a scope, e.g. `feat(api): ...`, `style(web): ...`. Everyone works on `main`.
+Env files (gitignored): `api/.env` from `api/.env.example` (fill in the database password in `DATABASE_URL`, no brackets) and `web/.env.local` from `web/.env.example` (complete as committed). Restart the servers after changing them.
+
+Before pushing, `npm run lint && npm test` (web) and `ruff check . && pytest` (api) must pass. Commits use Conventional Commits with a scope, e.g. `feat(api): ...`, `style(web): ...`. Everyone works on `main`. Don't add `Co-Authored-By: Claude` or "Generated with Claude Code" lines to commits or PRs.
 
 ## Architecture
 
@@ -37,7 +39,7 @@ Before pushing, `npm run lint && npm test` (web) and `ruff check . && pytest` (a
 
 **Styling.** Tailwind v4. The Figma design tokens (colours, radii, fonts) are defined once in the `@theme` block of `web/src/index.css`. Use token classes (`bg-primary`, `rounded-card`); don't hard-code hex values. Brand SVGs in `web/public/brand` and `web/public/icons` are exported from Figma. Don't redraw them, and use the `Brand.jsx` components rather than `<img>`.
 
-**Login (Supabase).** The web app signs in with supabase-js (email + password) and uses Supabase only for auth. `web/src/lib/auth.jsx` has `AuthProvider` (the root route element) and `RequireAuth` (a layout route around every `/app/*` screen except `/app/welcome` and `/app/login`). `client.js` sends `Authorization: Bearer <access token>`. On a 401 it signs out locally and throws `AuthError`, which `withMock` rethrows, so a logged-out user is sent to login instead of seeing mock food. Web tests mock `src/lib/supabase.js` with `src/test/fakeSupabase.js` (starts signed in, `signOutForTest()`), so protected screens render after a tick: use `findBy*`.
+**Login (Supabase).** The web app signs in with supabase-js (email + password) and uses Supabase **only for auth**: the project's Data API is switched off, so never query tables from the browser. All data goes through FastAPI. `web/src/lib/auth.jsx` has `AuthProvider` (the root route element) and `RequireAuth` (a layout route around every `/app/*` screen except `/app/welcome` and `/app/login`). `useAuth()` and `signOut()` live in `lib/authContext.js` (kept apart so Fast Refresh works). `client.js` sends `Authorization: Bearer <access token>`. On a 401 it signs out locally and throws `AuthError`, which `withMock` rethrows, so a logged-out user is sent to login instead of seeing mock food. Web tests mock `src/lib/supabase.js` with `src/test/fakeSupabase.js` (starts signed in, `signOutForTest()`), so protected screens render after a tick: use `findBy*`.
 
 **API.** `app/main.py` registers routers from `app/routers/`. `app/auth.py` verifies the Supabase JWT against the project's JWKS (`SUPABASE_URL`, ES256/RS256, audience `authenticated`) and gives routes `UserDep` (the user id). Every pantry query filters on `PantryItemRow.user_id`. Another user's item is a 404, not a 403. Without `SUPABASE_URL`, protected routes return 503 (fail closed). `app/db.py` holds the SQLAlchemy engine, the `get_session` dependency and the tables. Used and tossed pantry items keep their row with `removed_at` set, and each check-in is an `ItemLogRow`. **The team shares one Supabase Postgres** (`DATABASE_URL`, Session pooler, `postgresql+psycopg://`), so never drop or recreate tables. Schema changes go through Alembic (`api/migrations/`, env reads `app.db.engine`), and Postgres tables get RLS enabled in the migration because Supabase's Data API must not expose them. `tests/conftest.py` autouse-overrides `get_session` with a fresh in-memory SQLite database (via `create_all`) and `get_current_user_id` with `TEST_USER` for every test. Use `sign_in_as(id)` / `sign_out()` from conftest to test other users or the real token check.
 
@@ -45,7 +47,7 @@ Before pushing, `npm run lint && npm test` (web) and `ruff check . && pytest` (a
 
 **Agent.** `app/agents/graph.py` is a LangGraph loop: planner → critic → back to the planner if there are problems (max 3 tries). The planner is the only LLM step and is still a stub that returns a fixed plan. The critic is plain Python (`critic_rules.check_plan`, no LLM): it checks that every meal ingredient is in the pantry or shopping list and that no meal has an allergen. `/plan` calls `run_planner(pantry, restrictions)`.
 
-**LLM router.** `app/llm/router.get_llm()` returns a LangChain chat model with fallback Gemini (Gemma 4 26B) → Groq → Ollama. A provider without a key is skipped, and `LLM_LOCAL_ONLY=true` skips all cloud providers. Settings come from `api/.env` through `app/config.py` (`get_settings()` is cached). Every setting is optional, and the tests need no keys.
+**LLM router.** `app/llm/router.get_llm()` returns a LangChain chat model with fallback Gemini (Gemma 4 26B) → Groq → Ollama. A provider without a key is skipped, and `LLM_LOCAL_ONLY=true` skips all cloud providers. Gemma 4 returns its reasoning alongside the answer, so `response.content` is a list: read replies with `response.text`. Settings come from `api/.env` through `app/config.py` (`get_settings()` is cached). LLM keys are optional, but running the app needs `SUPABASE_URL` and `DATABASE_URL`. The tests need no keys and never touch the network or Supabase.
 
 **Receipt pipeline (mostly a stub).** `POST /receipts` returns fixed data. The planned flow is Donut (ml/) → `privacy.strip_sensitive` → `openfoodfacts.lookup_receipt_code` (which uses `receipt_codes.parse_receipt_code` to rebuild check digits and flag PLU, weighed and coupon codes) → FoodKeeper. **Always run `strip_sensitive` on receipt text before it goes to any LLM.**
 
