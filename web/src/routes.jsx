@@ -1,19 +1,22 @@
 import App from './App'
 import Landing from './landing/Landing'
 import { AuthProvider, RequireAuth } from './lib/auth'
+import { RequireOnboarding } from './lib/onboarding'
 import AddLooseItems from './screens/AddLooseItems'
 import CheckInSheet from './screens/CheckInSheet'
 import Home from './screens/Home'
 import Login from './screens/Login'
 import MealPlan from './screens/MealPlan'
+import Onboarding from './screens/Onboarding'
 import Pantry from './screens/Pantry'
+import PreferencesSettings from './screens/PreferencesSettings'
 import ReviewReceipt from './screens/ReviewReceipt'
 import ScanReceipt from './screens/ScanReceipt'
 import Splash from './screens/Splash'
 
 // "/" is the public landing page. The app itself lives under /app.
 // App flow from the Figma wireframes:
-// Splash → (Login) → Home → Scan receipt → Review → Add loose items → Pantry → Meal plan → Check-in
+// Splash → (Login) → (Onboarding, first sign-in only) → Home → Scan receipt → Review → Add loose items → Pantry → Meal plan → Check-in
 // Everything under RequireAuth needs a signed-in user; the rest is public.
 export const routes = [
   {
@@ -25,20 +28,28 @@ export const routes = [
       {
         element: <RequireAuth />,
         children: [
-          { path: '/app/scan', element: <ScanReceipt /> },
-          { path: '/app/scan/review', element: <ReviewReceipt /> },
-          { path: '/app/scan/loose', element: <AddLooseItems /> },
+          // First sign-in prompt (allergies, diet, cuisines). RequireOnboarding sends users here.
+          { path: '/app/onboarding', element: <Onboarding /> },
           {
-            // Screens with the bottom tab bar
-            path: '/app',
-            element: <App />,
+            element: <RequireOnboarding />,
             children: [
-              { index: true, element: <Home /> },
-              { path: 'pantry', element: <Pantry /> },
+              { path: '/app/scan', element: <ScanReceipt /> },
+              { path: '/app/scan/review', element: <ReviewReceipt /> },
+              { path: '/app/scan/loose', element: <AddLooseItems /> },
+              { path: '/app/settings/preferences', element: <PreferencesSettings /> },
               {
-                path: 'meals',
-                element: <MealPlan />,
-                children: [{ path: 'check-in', element: <CheckInSheet /> }],
+                // Screens with the bottom tab bar
+                path: '/app',
+                element: <App />,
+                children: [
+                  { index: true, element: <Home /> },
+                  { path: 'pantry', element: <Pantry /> },
+                  {
+                    path: 'meals',
+                    element: <MealPlan />,
+                    children: [{ path: 'check-in', element: <CheckInSheet /> }],
+                  },
+                ],
               },
             ],
           },

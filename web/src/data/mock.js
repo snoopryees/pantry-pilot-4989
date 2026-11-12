@@ -174,5 +174,19 @@ export const mealPlan = {
   ],
   moreDays: 4,
   extras: ['soy sauce', 'oats'],
-  critic: 'Checked: every ingredient is in your pantry or list, no allergens.',
+  critic:
+    'Checked: every ingredient is in your pantry or list, and none match your allergies or diet.',
+}
+
+/**
+ * GET /me. `onboarded` is true here so the app never gets stuck on the first-sign-in prompt when
+ * the API isn't running.
+ * @typedef {{
+ *   allergies: string[], customAllergies: string[], diets: string[], cuisines: string[]
+ * }} Preferences
+ * @type {{ onboarded: boolean, preferences: Preferences }}
+ */
+export const me = {
+  onboarded: true,
+  preferences: { allergies: [], customAllergies: [], diets: [], cuisines: [] },
 }

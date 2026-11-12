@@ -77,14 +77,19 @@ export default function Home({ demo = false }) {
         <div className="flex w-full items-center justify-between">
           <LockupCompact size={28} />
           {!demo && (
-            <button
-              type="button"
-              onClick={signOut}
-              className="text-sm font-medium text-primary"
-              title={session?.user.email}
-            >
-              Sign out
-            </button>
+            <div className="flex items-center gap-4">
+              <Link to="/app/settings/preferences" className="text-sm font-medium text-primary">
+                Food preferences
+              </Link>
+              <button
+                type="button"
+                onClick={signOut}
+                className="text-sm font-medium text-primary"
+                title={session?.user.email}
+              >
+                Sign out
+              </button>
+            </div>
           )}
         </div>
         <p className="text-[13px] font-medium text-ink-muted">{formatLongDate(today)}</p>

@@ -17,6 +17,7 @@ MAX_REVISIONS = 3
 class PlanState(TypedDict, total=False):
     pantry: list[dict]
     restrictions: list[str]
+    cuisines: list[str]
     plan: MealPlan | None
     problems: list[str]
     revisions: int
@@ -24,7 +25,11 @@ class PlanState(TypedDict, total=False):
 
 def planner(state: PlanState) -> PlanState:
     """TODO: rank items by days to expiry, then ask the LLM (app.llm.router.get_llm) for a 7-day
-    plan that uses the soonest-expiring items first, with recipes from TheMealDB / RecipeNLG."""
+    plan that uses the soonest-expiring items first, with recipes from TheMealDB / RecipeNLG.
+
+    The prompt should list state["restrictions"] (allergies and diets) as foods to never use, and
+    state["cuisines"] as styles to prefer when they still use up expiring food. The critic, not the
+    prompt, is what enforces the restrictions."""
     plan = MealPlan(
         summary="Uses 9 of the 11 items expiring this week",
         meals=[
@@ -52,8 +57,13 @@ def critic(state: PlanState) -> PlanState:
     problems = check_plan(plan, names, state.get("restrictions", []))
     if problems:
         plan.critic = f"Could not confirm this plan: {'; '.join(problems[:3])}"
+    elif state.get("restrictions"):
+        plan.critic = (
+            "Checked: every ingredient is in your pantry or list, "
+            "and none match your allergies or diet."
+        )
     else:
-        plan.critic = "Checked: every ingredient is in your pantry or list, no allergens."
+        plan.critic = "Checked: every ingredient is in your pantry or list."
     return {"problems": problems, "plan": plan}
 
 
@@ -76,6 +86,17 @@ def build_graph():
 _graph = build_graph()
 
 
-def run_planner(pantry: list[dict], restrictions: list[str] | None = None) -> MealPlan:
-    result = _graph.invoke({"pantry": pantry, "restrictions": restrictions or [], "revisions": 0})
+def run_planner(
+    pantry: list[dict],
+    restrictions: list[str] | None = None,
+    cuisines: list[str] | None = None,
+) -> MealPlan:
+    result = _graph.invoke(
+        {
+            "pantry": pantry,
+            "restrictions": restrictions or [],
+            "cuisines": cuisines or [],
+            "revisions": 0,
+        }
+    )
     return result["plan"]

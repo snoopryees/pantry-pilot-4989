@@ -1,7 +1,9 @@
+from typing import get_args
+
 import pytest
 
-from app.agents.critic_rules import check_plan
-from app.models import Meal, MealPlan
+from app.agents.critic_rules import ALLERGENS, DIETS, check_plan, restrictions_for
+from app.models import Allergy, Diet, Meal, MealPlan, Preferences
 
 
 def plan_with(ingredients: list[str], title: str = "Dinner", extras: list[str] | None = None):
@@ -91,3 +93,61 @@ def test_allergen_in_the_title_is_caught():
     problems = check_plan(plan_with(["rice"], "Shrimp fried rice", ["rice"]), [], ["shellfish"])
 
     assert problems == ['"Shrimp fried rice" contains shellfish: Shrimp fried rice']
+
+
+def test_every_preference_option_has_a_rule():
+    assert set(get_args(Allergy)) <= ALLERGENS.keys()
+    assert set(get_args(Diet)) <= DIETS.keys()
+
+
+@pytest.mark.parametrize(
+    ("ingredient", "diet"),
+    [
+        ("chicken thigh", "vegetarian"),
+        ("fish sauce", "vegetarian"),
+        ("gelatin", "vegetarian"),
+        ("butter", "vegan"),
+        ("eggs", "vegan"),
+        ("honey", "vegan"),
+        ("bacon", "pescatarian"),
+        ("bacon", "halal"),
+        ("white wine", "halal"),
+        ("pork chops", "no pork"),
+        ("ground beef", "no beef"),
+    ],
+)
+def test_flags_diet_conflicts(ingredient, diet):
+    plan = plan_with([ingredient], extras=[ingredient])
+
+    assert check_plan(plan, [], [diet]) == [f'"Dinner" doesn\'t fit {diet}: {ingredient}']
+
+
+@pytest.mark.parametrize(
+    ("ingredient", "diet"),
+    [
+        ("salmon", "pescatarian"),
+        ("almond milk", "vegan"),
+        ("peanut butter", "vegan"),
+        ("tofu", "vegan"),
+        ("red wine vinegar", "halal"),
+        ("chicken", "no pork"),
+        ("graham crackers", "no pork"),
+        ("eggplant", "vegan"),
+    ],
+)
+def test_allows_foods_that_fit_the_diet(ingredient, diet):
+    assert check_plan(plan_with([ingredient], extras=[ingredient]), [], [diet]) == []
+
+
+def test_mustard_is_an_allergen():
+    plan = plan_with(["dijon mustard"], extras=["dijon mustard"])
+
+    assert check_plan(plan, [], ["mustard"]) == ['"Dinner" contains mustard: dijon mustard']
+
+
+def test_restrictions_combine_allergies_custom_allergies_and_diets():
+    prefs = Preferences(
+        allergies=["egg"], custom_allergies=["kiwi"], diets=["vegan"], cuisines=["thai"]
+    )
+
+    assert restrictions_for(prefs) == ["egg", "kiwi", "vegan"]

@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
 Storage = Literal["fridge", "freezer", "pantry"]
@@ -11,6 +11,30 @@ Source = Literal["upc", "plu", "detector", "manual"]
 ChipVariant = Literal["urgent", "soon", "fresh", "neutral"]
 Outcome = Literal["used", "tossed", "kept"]  # "kept" is the "Still have some" check-in answer
 ItemName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+# Preference options. Keep in sync with web/src/data/preferences.js. Every Allergy and Diet must be
+# a key of ALLERGENS / DIETS in app/agents/critic_rules.py (a test checks this).
+Allergy = Literal[
+    "peanut", "tree nut", "dairy", "egg", "gluten", "soy", "fish", "shellfish", "sesame", "mustard"
+]
+Diet = Literal["vegetarian", "vegan", "pescatarian", "halal", "no pork", "no beef"]
+Cuisine = Literal[
+    "italian",
+    "mexican",
+    "chinese",
+    "japanese",
+    "korean",
+    "indian",
+    "thai",
+    "vietnamese",
+    "filipino",
+    "mediterranean",
+    "middle eastern",
+    "north american",
+]
+CustomAllergy = Annotated[
+    str, StringConstraints(strip_whitespace=True, to_lower=True, min_length=1, max_length=40)
+]
 
 
 class ApiModel(BaseModel):
@@ -95,6 +119,32 @@ class Meal(ApiModel):
     title: str
     uses: list[MealUse]
     ingredients: list[str] = []
+
+
+class Preferences(ApiModel):
+    """What the meal planner must avoid (allergies, diets) and should lean toward (cuisines).
+
+    Allergies, custom allergies and diets are hard rules the critic enforces. Cuisines are a hint.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    allergies: list[Allergy] = Field(default=[], max_length=20)
+    custom_allergies: list[CustomAllergy] = Field(default=[], max_length=10)
+    diets: list[Diet] = Field(default=[], max_length=20)
+    cuisines: list[Cuisine] = Field(default=[], max_length=20)
+
+    @field_validator("allergies", "custom_allergies", "diets", "cuisines")
+    @classmethod
+    def _drop_repeats(cls, values: list[str]) -> list[str]:
+        return list(dict.fromkeys(values))
+
+
+class Me(ApiModel):
+    """The signed-in user. `onboarded` is False until they save or skip the first-sign-in prompt."""
+
+    onboarded: bool
+    preferences: Preferences
 
 
 class MealPlan(ApiModel):

@@ -1,11 +1,11 @@
 """The critic's checks, in plain Python so the LLM can't talk its way past them.
 
 Ingredient matching is strict on purpose: "chicken breast" is not covered by "Chicken thighs".
-Allergen matching looks for known ingredient words. A restriction not in ALLERGENS is matched as a
-literal word, so it only catches ingredients named that way.
+Allergen and diet matching looks for known ingredient words (ALLERGENS, DIETS). A restriction in
+neither is matched as a literal word, so it only catches ingredients named that way.
 """
 
-from app.models import MealPlan
+from app.models import MealPlan, Preferences
 from app.services.foodtext import words
 
 _TREE_NUTS = {
@@ -50,6 +50,47 @@ _GLUTEN = {
 }
 _SHELLFISH = {"clam", "crab", "lobster", "mussel", "oyster", "prawn", "scallop", "shrimp"}
 _FISH = {"anchovy", "cod", "fish", "halibut", "salmon", "sardine", "tilapia", "trout", "tuna"}
+_PORK = {
+    "bacon",
+    "chorizo",
+    "ham",
+    "lard",
+    "pancetta",
+    "pepperoni",
+    "pork",
+    "prosciutto",
+    "salami",
+}
+_BEEF = {"beef", "brisket", "oxtail", "sirloin", "veal"}
+_MEAT = (
+    _PORK
+    | _BEEF
+    | {
+        "chicken",
+        "duck",
+        "goat",
+        "hot dog",
+        "lamb",
+        "meat",
+        "meatball",
+        "sausage",
+        "steak",
+        "turkey",
+        "venison",
+    }
+)
+_ALCOHOL = {
+    "beer",
+    "bourbon",
+    "brandy",
+    "mirin",
+    "rum",
+    "sake",
+    "sherry",
+    "vodka",
+    "whiskey",
+    "wine",
+}
 
 # Plant-based names that contain a dairy word but aren't dairy.
 _NOT_DAIRY = (
@@ -87,9 +128,30 @@ ALLERGENS: dict[str, set[str]] = {
     "fish": _normalized_set(_FISH),
     "shellfish": _normalized_set(_SHELLFISH),
     "sesame": _normalized_set({"sesame", "tahini"}),
+    "mustard": _normalized_set({"dijon", "mustard"}),
 }
-_NOT_DAIRY_NORMALIZED = tuple(_normalize(name) for name in _NOT_DAIRY)
-_DAIRY_KEYS = {"dairy", "milk", "lactose"}
+
+_VEGETARIAN = _MEAT | _FISH | _SHELLFISH | {"gelatin", "fish sauce", "oyster sauce"}
+DIETS: dict[str, set[str]] = {
+    "vegetarian": _normalized_set(_VEGETARIAN),
+    "vegan": _normalized_set(_VEGETARIAN | _DAIRY | {"egg", "honey", "mayo", "mayonnaise"}),
+    "pescatarian": _normalized_set(_MEAT),
+    # Word matching can spot pork and alcohol, not how meat was slaughtered.
+    "halal": _normalized_set(_PORK | _ALCOHOL | {"gelatin"}),
+    "no pork": _normalized_set(_PORK),
+    "no beef": _normalized_set(_BEEF),
+}
+
+# Removed from the text before matching these keys, because they only look like a match.
+_NOT_ALCOHOL = ("wine vinegar",)
+_EXCEPTIONS: dict[str, tuple[str, ...]] = {
+    **dict.fromkeys(("dairy", "milk", "lactose", "vegan"), _NOT_DAIRY),
+    "halal": _NOT_ALCOHOL,
+}
+_EXCEPTIONS_NORMALIZED = {
+    key: tuple(_normalize(name) for name in names) for key, names in _EXCEPTIONS.items()
+}
+_RULES = {**ALLERGENS, **DIETS}
 
 
 def _contains(text: str, phrase: str) -> bool:
@@ -99,15 +161,19 @@ def _contains(text: str, phrase: str) -> bool:
 def _has_allergen(ingredient: str, restriction: str) -> bool:
     text = _normalize(ingredient)
     key = _normalize(restriction)
-    if key in _DAIRY_KEYS:
-        for name in _NOT_DAIRY_NORMALIZED:
-            text = f" {text} ".replace(f" {name} ", " ").strip()
-    return any(_contains(text, word) for word in ALLERGENS.get(key, {key}))
+    for name in _EXCEPTIONS_NORMALIZED.get(key, ()):
+        text = f" {text} ".replace(f" {name} ", " ").strip()
+    return any(_contains(text, word) for word in _RULES.get(key, {key}))
 
 
 def _is_stocked(ingredient: str, stock: list[set[str]]) -> bool:
     needed = set(_normalize(ingredient).split())
     return bool(needed) and any(needed <= available for available in stock)
+
+
+def restrictions_for(preferences: Preferences) -> list[str]:
+    """Everything the critic must keep out of a plan: allergies, custom allergies and diets."""
+    return [*preferences.allergies, *preferences.custom_allergies, *preferences.diets]
 
 
 def check_plan(plan: MealPlan, pantry_names: list[str], restrictions: list[str]) -> list[str]:
@@ -121,7 +187,8 @@ def check_plan(plan: MealPlan, pantry_names: list[str], restrictions: list[str])
         for restriction in restrictions:
             for food in [meal.title, *meal.ingredients]:
                 if _has_allergen(food, restriction):
-                    problems.append(f'"{meal.title}" contains {restriction}: {food}')
+                    clash = "doesn't fit" if _normalize(restriction) in DIETS else "contains"
+                    problems.append(f'"{meal.title}" {clash} {restriction}: {food}')
                     break
         for ingredient in meal.ingredients:
             if not _is_stocked(ingredient, stock):

@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, create_engine, event
+from sqlalchemy import JSON, DateTime, ForeignKey, create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -86,3 +86,17 @@ class ItemLogRow(Base):
     item_id: Mapped[str] = mapped_column(ForeignKey("pantry_items.id"), index=True)
     outcome: Mapped[str]
     logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class UserPreferencesRow(Base):
+    """A user's allergies, diets and favourite cuisines. No row yet means first sign-in."""
+
+    __tablename__ = "user_preferences"
+
+    # Supabase auth user id, like PantryItemRow.user_id.
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    allergies: Mapped[list[str]] = mapped_column(JSON, default=list)
+    custom_allergies: Mapped[list[str]] = mapped_column(JSON, default=list)
+    diets: Mapped[list[str]] = mapped_column(JSON, default=list)
+    cuisines: Mapped[list[str]] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
