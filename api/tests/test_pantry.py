@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.db import ItemLogRow
 from app.main import app
 from app.seed import DEMO_ITEMS, seed
+from tests.conftest import TEST_USER
 
 client = TestClient(app)
 
@@ -197,8 +198,8 @@ def test_freeze_on_removed_item_is_409():
 
 def test_seed_fills_an_empty_pantry_once(session_factory):
     with session_factory() as session:
-        assert seed(session) == len(DEMO_ITEMS)
-        assert seed(session) == 0
+        assert seed(session, TEST_USER) == len(DEMO_ITEMS)
+        assert seed(session, TEST_USER) == 0
 
     assert len(names()) == len(DEMO_ITEMS)
     assert names()[0] == "Spinach, bagged"

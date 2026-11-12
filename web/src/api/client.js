@@ -1,14 +1,33 @@
 // Thin wrapper around the FastAPI backend (see /api). In dev, Vite proxies /api to localhost:8000.
 // Calls that the backend doesn't support yet fall back to mock data so the UI keeps working.
+// Every call sends the Supabase access token, so the API knows whose pantry it is.
 import * as mock from '../data/mock'
+import { supabase } from '../lib/supabase'
 
 const BASE = import.meta.env.VITE_API_BASE ?? '/api'
 
+/** The API said the login is missing or expired. Never replaced with mock data. */
+export class AuthError extends Error {}
+
+async function authHeader() {
+  const { data } = (await supabase?.auth.getSession()) ?? { data: {} }
+  const token = data.session?.access_token
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
 async function request(path, options = {}) {
   const res = await fetch(`${BASE}${path}`, {
-    headers: options.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
     ...options,
+    headers: {
+      ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(await authHeader()),
+    },
   })
+  if (res.status === 401) {
+    // Signing out makes RequireAuth send the user to the login screen.
+    await supabase?.auth.signOut({ scope: 'local' })
+    throw new AuthError('Your login expired. Sign in again.')
+  }
   if (!res.ok) throw new Error(`${options.method ?? 'GET'} ${path} failed: ${res.status}`)
   return res.json()
 }
@@ -17,6 +36,7 @@ async function withMock(fn, fallback) {
   try {
     return await fn()
   } catch (err) {
+    if (err instanceof AuthError) throw err
     if (import.meta.env.DEV) console.warn('[api] using mock data:', err.message)
     return fallback
   }

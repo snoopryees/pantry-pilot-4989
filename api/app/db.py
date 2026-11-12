@@ -53,6 +53,8 @@ class PantryItemRow(Base):
     __tablename__ = "pantry_items"
 
     id: Mapped[str] = mapped_column(primary_key=True, default=_new_id)
+    # Supabase auth user id (the token's `sub`). Every pantry query filters on it.
+    user_id: Mapped[str] = mapped_column(index=True)
     name: Mapped[str]
     storage: Mapped[str]
     best_before: Mapped[date | None]

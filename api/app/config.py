@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     ollama_model: str = "llama3.2"
     llm_local_only: bool = False
 
+    # https://<project-ref>.supabase.co. Without it every request that needs a user gets a 503.
+    supabase_url: str = ""
+
     allowed_origins: str = "http://localhost:5173,https://localhost:5173"
     off_user_agent: str = "PantryPilot/0.1 (BCIT COMP 4989 student project)"
     database_url: str = f"sqlite:///{DEFAULT_DATABASE_PATH.as_posix()}"

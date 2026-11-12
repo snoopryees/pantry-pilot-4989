@@ -38,26 +38,34 @@ pip install -e ".[dev]"
 | PowerShell or Command Prompt | `copy .env.example .env` |
 | Git Bash, macOS or Linux | `cp .env.example .env` |
 
-You can leave it unchanged. [Settings](#settings) explains when you'd edit it.
+Fill in `SUPABASE_URL` and `DATABASE_URL` (the team's Supabase project; ask a teammate for the database password privately). [Settings](#settings) explains each value.
 
-**5. Add the demo food** (optional, but the app looks empty without it)
+**5. Bring the database up to date**
 ```bash
-python -m app.seed
+alembic upgrade head
 ```
-This creates `api/pantry.db` and adds 8 items. It does nothing if the pantry already has food in it.
+This creates or updates the tables. It's safe to run any time, and you should run it after every pull.
 
-**6. Start the API**
+**6. Add the demo food** (optional, but the app looks empty without it)
+
+Sign up in the web app first (http://localhost:5173/app), then:
+```bash
+python -m app.seed --user you@example.com
+```
+This adds 8 items to that account's pantry. It does nothing if that pantry already has food in it.
+
+**7. Start the API**
 ```bash
 uvicorn app.main:app --reload
 ```
 
-**7. Check that it works.** Open these in a browser:
+**8. Check that it works.** Open these in a browser:
 
 | Address | You should see |
 |---|---|
 | http://localhost:8000/health | `{"status":"ok"}` |
-| http://localhost:8000/pantry | The 8 demo items as JSON |
-| http://localhost:8000/docs | An interactive page where you can try every endpoint |
+| http://localhost:8000/pantry | `{"detail":"Sign in first"}`, because the pantry needs a login. Sign in through the web app to see your food |
+| http://localhost:8000/docs | An interactive page listing every endpoint |
 
 ## Day to day
 Run these inside `api/` with the virtual environment activated.
@@ -68,7 +76,9 @@ Run these inside `api/` with the virtual environment activated.
 | `pytest` | Runs the tests. They use a temporary database, so your pantry isn't touched |
 | `ruff check .` | Checks for code problems. `ruff check --fix .` fixes most of them |
 | `ruff format .` | Formats the code |
-| `python -m app.seed` | Adds the demo food to an empty pantry |
+| `python -m app.seed --user <email>` | Adds the demo food to that user's empty pantry |
+| `alembic upgrade head` | Applies database changes you don't have yet. Run it after every pull |
+| `alembic revision --autogenerate -m "add x"` | After changing a table in `app/db.py`: writes a migration. Read it before running `alembic upgrade head` |
 
 Before you push, `ruff check .` and `pytest` must both pass.
 
@@ -86,16 +96,20 @@ Settings live in `api/.env`, and [.env.example](.env.example) is the template. I
 | `LLM_LOCAL_ONLY` | `true` means only Ollama is used, so no API quota is spent | You want to work offline |
 | `ALLOWED_ORIGINS` | Addresses allowed to call the API directly | You deploy the web app somewhere else |
 | `OFF_USER_AGENT` | How we identify ourselves to Open Food Facts | You rarely need to |
-| `DATABASE_URL` | Where the pantry is stored. Defaults to `api/pantry.db` | You want a separate test database |
+| `SUPABASE_URL` | The team's Supabase project, used to check login tokens | Always set it. Without it pantry requests get a 503 |
+| `DATABASE_URL` | Where the pantry is stored: the shared Supabase Postgres (Session pooler string, starting `postgresql+psycopg://`). Without it, `api/pantry.db` | You want a private SQLite database to experiment with |
 
 No endpoint calls an LLM yet, so the keys do nothing until the meal planner is built. When it is, a provider with no key is skipped. If you have no keys at all, you'll need [Ollama](https://ollama.com/) running, with `ollama pull llama3.2` done once.
 
-**Never commit `.env`, API keys or `pantry.db`.** Git already ignores them. If a key ever gets pushed, revoke it on the provider's site and make a new one.
+**Never commit `.env`, API keys, the database password or `pantry.db`.** Git already ignores them. If a key or password ever gets pushed, reset it on the provider's site.
 
-## Resetting the database
-There are no migrations yet, so a pulled change that adds a database column won't update your existing file. The API will start, but `/pantry` will return `Internal Server Error`, the API terminal will show `no such column`, and the web app will quietly show mock data instead.
+## Changing the database
+The whole team shares one Supabase database, so **never delete or recreate tables**. To change one:
+1. Edit the table in `app/db.py`.
+2. Run `alembic revision --autogenerate -m "describe the change"`, then read the new file in `migrations/versions/`.
+3. Run `alembic upgrade head`, and push the migration together with the code.
 
-To fix it, stop the API, delete `api/pantry.db`, then run `python -m app.seed`. This erases anything you added to your local pantry.
+Alembic is the only thing that changes the schema. Don't edit tables in the Supabase dashboard.
 
 ## Troubleshooting
 | Problem | Fix |
@@ -107,5 +121,7 @@ To fix it, stop the API, delete `api/pantry.db`, then run `python -m app.seed`. 
 | `npm run dev:api` says `API virtualenv not found` | Do steps 1 to 3 above |
 | Your `.env` changes have no effect | Restart the API, and check the file is `api/.env` and that you're starting from `api/` |
 | Port 8000 is already in use | Another API is still running. Close it, or add `--port 8001`, though the web app expects 8000 |
-| `/pantry` shows `Internal Server Error`, and the terminal says `no such column` | See [Resetting the database](#resetting-the-database) |
+| The terminal says `no such column`, `no such table` or `relation does not exist` | Run `alembic upgrade head` |
+| `/pantry` gives a 503 "Login isn't configured" | Set `SUPABASE_URL` in `api/.env` and restart the API |
+| Can't connect to the database, or it times out | Use the **Session pooler** string, not the direct one. If the project was idle for 7 days, unpause it in the Supabase dashboard |
 | The web app shows food you didn't add | The API isn't running or is failing, so it's showing mock data. Check the API terminal for errors |

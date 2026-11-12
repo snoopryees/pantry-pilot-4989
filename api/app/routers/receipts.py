@@ -1,12 +1,13 @@
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
+from app.auth import UserDep
 from app.models import Chip, ReceiptLine, ReceiptResult
 
 router = APIRouter(prefix="/receipts", tags=["receipts"])
 
 
 @router.post("", response_model=ReceiptResult)
-async def upload_receipt(image: UploadFile = File(...)) -> ReceiptResult:
+async def upload_receipt(_user_id: UserDep, image: UploadFile = File(...)) -> ReceiptResult:
     """Receipt photo -> parsed lines.
 
     TODO (ingestion pipeline):

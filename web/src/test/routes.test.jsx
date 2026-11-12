@@ -38,14 +38,16 @@ describe('app routes', () => {
   it.each([
     ['/app', 'Your pantry'],
     ['/app/welcome', 'Pantry Pilot'],
+    ['/app/login', 'Your pantry'], // already signed in, so it goes on to Home
     ['/app/scan', 'Scan receipt'],
     ['/app/scan/review', 'Review receipt'],
     ['/app/scan/loose', 'Add loose items'],
     ['/app/pantry', 'Pantry'],
     ['/app/meals', 'This week'],
-  ])('%s renders "%s"', (path, heading) => {
+  ])('%s renders "%s"', async (path, heading) => {
     renderAt(path)
-    expect(screen.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument()
+    // Signed-in screens appear once the login session has loaded.
+    expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument()
   })
 
   it('shows the check-in sheet over the meal plan', async () => {
@@ -53,9 +55,9 @@ describe('app routes', () => {
     expect(await screen.findByRole('dialog', { name: /did you finish/i })).toBeInTheDocument()
   })
 
-  it('shows the tab bar with the active Figma icon', () => {
+  it('shows the tab bar with the active Figma icon', async () => {
     const { container } = renderAt('/app/pantry')
-    expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument()
+    expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument()
     expect(container.querySelector('img[src="/icons/tab-pantry-active.svg"]')).not.toBeNull()
     expect(container.querySelector('img[src="/icons/tab-home.svg"]')).not.toBeNull()
   })

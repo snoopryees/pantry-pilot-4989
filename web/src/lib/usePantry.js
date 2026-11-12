@@ -39,9 +39,13 @@ export function usePantry({ demo = false } = {}) {
   useEffect(() => {
     if (demo) return undefined
     let active = true
-    api.getPantry().then((result) => {
-      if (active) setItems(result)
-    })
+    api
+      .getPantry()
+      .then((result) => {
+        if (active) setItems(result)
+      })
+      // Only a login error gets here; the app is already on its way to the login screen.
+      .catch(() => {})
     return () => {
       active = false
     }
