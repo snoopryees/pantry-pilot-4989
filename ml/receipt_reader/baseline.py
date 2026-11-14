@@ -1,7 +1,7 @@
 """Read a folder of receipts with Donut and score the item lines against hand-made ground truth.
 
     python receipt_reader/baseline.py data/raw/my_receipts
-    python receipt_reader/baseline.py data/raw/my_receipts --model ../weights/receipt_reader
+    python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader --only walmart
 
 Reads the photos at the top of the folder (not subfolders), saves the model's raw output to
 <folder>/predictions-<model>/<photo>.json and prints a score for every photo with ground truth.
@@ -168,10 +168,15 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path, help="folder of receipt photos")
     parser.add_argument("--model", default=MODEL_ID, help="model id or path to fine-tuned weights")
+    parser.add_argument("--only", default="", help="only photos whose name contains this, e.g. walmart")
     args = parser.parse_args()
 
     truth = load_truth(args.folder)
-    photos = sorted(p for p in args.folder.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
+    photos = sorted(
+        p
+        for p in args.folder.iterdir()
+        if p.suffix.lower() in IMAGE_SUFFIXES and args.only.lower() in p.name.lower()
+    )
     out_dir = args.folder / f"predictions-{Path(args.model).name}"
     out_dir.mkdir(exist_ok=True)
 
