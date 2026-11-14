@@ -1,54 +1,241 @@
-import { useLocation } from 'react-router'
+import { useState } from 'react'
+import { useLocation, useNavigate } from 'react-router'
+import { api } from '../api/client'
+import BottomSheet from '../components/BottomSheet'
 import Button from '../components/Button'
 import ItemRow from '../components/ItemRow'
 import { BackLink, PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { receiptResult } from '../data/mock'
+import { daysUntil, expiryLabel, expiryVariant, formatShortDate } from '../lib/expiry'
+import { setPantryItems } from '../lib/usePantry'
+
+const inputClass =
+  'w-full rounded-button border border-line bg-surface px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:border-primary focus:outline-none'
+
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1)
+const plural = (n, one, many) => (n === 1 ? one : many)
+
+/** A line whose code wasn't found and that the user hasn't named yet. It can't be added. */
+const needsName = (line) => line.review === 'name' && !line.named
+
+function lineDisplay(line, purchasedOn) {
+  if (line.removed)
+    return { note: "Won't be added", chip: { variant: 'neutral', label: 'Left off' } }
+  if (needsName(line)) return { note: line.note, chip: { variant: 'neutral', label: 'Name it' } }
+  if (line.review === 'date')
+    return { note: line.note, chip: { variant: 'urgent', label: 'Add date' } }
+
+  const where = capitalize(line.storage)
+  if (!line.bestBefore) {
+    const when = purchasedOn ? 'best-before estimated when added' : 'no best-before yet'
+    return { note: `${where} · ${when}`, chip: { variant: 'neutral', label: expiryLabel(null) } }
+  }
+  const days = daysUntil(line.bestBefore)
+  return {
+    note: `${where} · est. best-before ${formatShortDate(line.bestBefore)}`,
+    chip: { variant: expiryVariant(days), label: expiryLabel(days) },
+  }
+}
+
+function lookSummary(lines) {
+  const toName = lines.filter((l) => needsName(l) && !l.removed).length
+  const spoilFast = lines.filter((l) => l.review === 'date' && !l.removed).length
+  const parts = []
+  if (toName) {
+    parts.push(
+      plural(toName, "1 product code wasn't", `${toName} product codes weren't`) +
+        ' in Open Food Facts.',
+    )
+  }
+  if (spoilFast)
+    parts.push(plural(spoilFast, '1 item spoils', `${spoilFast} items spoil`) + ' fast.')
+  return { count: toName + spoilFast, detail: parts.join(' ') }
+}
+
+/** Rename a line, or leave it off the pantry. */
+function EditLineSheet({ line, onRename, onToggleRemoved, onClose }) {
+  const [name, setName] = useState(needsName(line) ? '' : line.name)
+
+  function submit(e) {
+    e.preventDefault()
+    if (name.trim()) onRename(name.trim())
+  }
+
+  return (
+    <BottomSheet open onClose={onClose} labelledBy="edit-line-title">
+      <h2 id="edit-line-title" className="text-2xl font-bold">
+        {needsName(line) ? 'Name this item' : 'Edit item'}
+      </h2>
+      {line.upc && <p className="mt-1 text-sm text-ink-muted">Code {line.upc} on the receipt</p>}
+      <form onSubmit={submit} className="mt-4 flex flex-col gap-3">
+        <label className="flex flex-col gap-1.5 text-sm font-medium">
+          Name
+          <input
+            autoFocus
+            value={name}
+            placeholder="e.g. Oat milk"
+            onChange={(e) => setName(e.target.value)}
+            className={inputClass}
+          />
+        </label>
+        <Button type="submit" disabled={!name.trim()}>
+          Save
+        </Button>
+        <Button variant="secondary" onClick={onToggleRemoved}>
+          {line.removed ? 'Add it back' : "Don't add this item"}
+        </Button>
+      </form>
+    </BottomSheet>
+  )
+}
 
 // 03 Review receipt
 export default function ReviewReceipt() {
   const { state } = useLocation()
-  const receipt = state?.receipt ?? receiptResult
+  const navigate = useNavigate()
+  // With no upload to show (opened directly), show the sample receipt, which can't be saved.
+  const receipt = state?.receipt ?? { ...receiptResult, sample: true }
+  const [lines, setLines] = useState(() => [...receipt.needsReview, ...receipt.matched])
+  const [editingId, setEditingId] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  const reviewIds = new Set(receipt.needsReview.map((line) => line.id))
+  const toAdd = lines.filter((line) => !line.removed && !needsName(line))
+  const unnamed = lines.filter((line) => needsName(line) && !line.removed).length
+  const look = lookSummary(lines)
+  const editing = lines.find((line) => line.id === editingId)
+
+  const subtitle = [
+    receipt.store,
+    receipt.purchasedOn && formatShortDate(receipt.purchasedOn),
+    `${receipt.itemsRead} items read`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  function updateLine(id, changes) {
+    setLines((current) => current.map((line) => (line.id === id ? { ...line, ...changes } : line)))
+    setEditingId(null)
+  }
+
+  function rename(line, name) {
+    const changes = { name, named: true, removed: false }
+    // A new name can mean a different food, so let the API estimate its date again.
+    if (name !== line.name && receipt.purchasedOn) changes.bestBefore = null
+    updateLine(line.id, changes)
+  }
+
+  async function addToPantry() {
+    if (saving || receipt.sample || toAdd.length === 0) return
+    setSaving(true)
+    setFailed(false)
+    try {
+      const saved = await api.addPantryItems(
+        toAdd.map((line) => ({
+          name: line.name,
+          storage: line.storage,
+          bestBefore: line.bestBefore,
+          source: line.source,
+          upc: line.upc,
+          purchasedOn: receipt.purchasedOn,
+          note: receipt.purchasedOn ? `bought ${formatShortDate(receipt.purchasedOn)}` : '',
+        })),
+      )
+      // Keep the shared pantry in step. If it hasn't loaded yet, the Pantry screen loads it.
+      setPantryItems((current) => (current ? [...current, ...saved] : current))
+      // Replace this screen so going back can't add the same receipt twice.
+      navigate('/app/pantry', { replace: true })
+    } catch {
+      setFailed(true)
+      setSaving(false)
+    }
+  }
+
+  const row = (line) => {
+    const { note, chip } = lineDisplay(line, receipt.purchasedOn)
+    return (
+      <li key={line.id} className={line.removed ? 'opacity-50' : undefined}>
+        <ItemRow name={line.name} note={note} chip={chip} onClick={() => setEditingId(line.id)} />
+      </li>
+    )
+  }
+  const reviewLines = lines.filter((line) => reviewIds.has(line.id))
+  const matchedLines = lines.filter((line) => !reviewIds.has(line.id))
 
   return (
     <Screen>
       <BackLink to="/app/scan" />
-      <PageHeader
-        title="Review receipt"
-        subtitle={`${receipt.store} · ${receipt.date} · ${receipt.itemsRead} items read`}
-      />
+      <PageHeader title="Review receipt" subtitle={subtitle} />
 
-      <div className="rounded-card bg-soon-bg p-4">
-        <p className="font-semibold">{receipt.needsReview.length} items need a quick look</p>
-        <p className="mt-1 text-sm text-ink-muted">
-          One product code wasn&apos;t in Open Food Facts, and two items spoil fast.
-        </p>
-      </div>
+      {receipt.sample && (
+        <div role="status" className="mb-4 rounded-card bg-neutral-bg p-4 text-sm">
+          <p className="font-semibold">This is a sample receipt</p>
+          <p className="mt-1 text-ink-muted">
+            We couldn&apos;t read a receipt just now, so these items are an example and won&apos;t
+            be added. Try the photo again.
+          </p>
+        </div>
+      )}
 
-      <SectionTitle>Needs a look</SectionTitle>
-      <ul className="flex flex-col gap-2">
-        {receipt.needsReview.map((item) => (
-          <li key={item.id}>
-            <ItemRow {...item} onClick={() => {}} />
-          </li>
-        ))}
-      </ul>
+      {look.count > 0 && (
+        <div className="rounded-card bg-soon-bg p-4">
+          <p className="font-semibold">
+            {look.count} {plural(look.count, 'item needs', 'items need')} a quick look
+          </p>
+          <p className="mt-1 text-sm text-ink-muted">{look.detail}</p>
+        </div>
+      )}
 
-      <SectionTitle>Matched by UPC ({receipt.matched.length + receipt.moreMatched})</SectionTitle>
-      <ul className="flex flex-col gap-2">
-        {receipt.matched.map((item) => (
-          <li key={item.id}>
-            <ItemRow {...item} />
-          </li>
-        ))}
-      </ul>
-      <p className="mt-3 text-sm text-ink-muted">+ {receipt.moreMatched} more items</p>
+      {reviewLines.length > 0 && (
+        <>
+          <SectionTitle>Needs a look</SectionTitle>
+          <ul className="flex flex-col gap-2">{reviewLines.map(row)}</ul>
+        </>
+      )}
+
+      {matchedLines.length > 0 && (
+        <>
+          <SectionTitle>Matched by UPC ({matchedLines.length})</SectionTitle>
+          <ul className="flex flex-col gap-2">{matchedLines.map(row)}</ul>
+        </>
+      )}
 
       <div className="mt-auto flex flex-col gap-3 pt-8">
-        <Button to="/app/pantry">Add {receipt.itemsRead} items to pantry</Button>
+        {unnamed > 0 && !receipt.sample && (
+          <p className="text-sm text-ink-muted">
+            {plural(
+              unnamed,
+              "1 item without a name won't",
+              `${unnamed} items without a name won't`,
+            )}{' '}
+            be added. Tap it to name it.
+          </p>
+        )}
+        {failed && (
+          <p role="alert" className="text-sm text-urgent-fg">
+            That didn&apos;t save. Check your connection and try again.
+          </p>
+        )}
+        <Button onClick={addToPantry} disabled={saving || receipt.sample || toAdd.length === 0}>
+          {saving
+            ? 'Adding…'
+            : `Add ${toAdd.length} ${plural(toAdd.length, 'item', 'items')} to pantry`}
+        </Button>
         <Button to="/app/scan/loose" variant="secondary">
           Add loose items
         </Button>
       </div>
+
+      {editing && (
+        <EditLineSheet
+          key={editing.id}
+          line={editing}
+          onRename={(name) => rename(editing, name)}
+          onToggleRemoved={() => updateLine(editing.id, { removed: !editing.removed })}
+          onClose={() => setEditingId(null)}
+        />
+      )}
     </Screen>
   )
 }

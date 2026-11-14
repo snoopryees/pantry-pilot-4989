@@ -12,6 +12,7 @@ Storage = Literal["fridge", "freezer", "pantry"]
 Source = Literal["upc", "plu", "detector", "manual"]
 ChipVariant = Literal["urgent", "soon", "fresh", "neutral"]
 Outcome = Literal["used", "tossed", "kept"]  # "kept" is the "Still have some" check-in answer
+ReviewReason = Literal["name", "date"]  # what a receipt line needs from the user
 ItemName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 # Preference options. Keep in sync with web/src/data/preferences.js. Every Allergy and Diet must be
@@ -97,19 +98,28 @@ class ItemLogCreate(ApiModel):
 
 
 class ReceiptLine(ApiModel):
+    """One item read from a receipt, with everything needed to add it to the pantry.
+
+    `review` says what the user should check: "name" when the code couldn't be looked up, "date"
+    when the item spoils fast and the package date beats an estimate. `note` says why.
+    """
+
     id: str
     name: str
+    storage: Storage
+    best_before: date | None = None
+    source: Source = "upc"
+    upc: str | None = None
     note: str = ""
-    chip: Chip | None = None
+    review: ReviewReason | None = None
 
 
 class ReceiptResult(ApiModel):
     store: str
-    date: str
+    purchased_on: date | None = None
     items_read: int
     needs_review: list[ReceiptLine]
     matched: list[ReceiptLine]
-    more_matched: int = 0
 
 
 class MealUse(ApiModel):

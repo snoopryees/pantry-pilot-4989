@@ -23,7 +23,18 @@ def test_receipt_rejects_non_images():
 def test_receipt_stub():
     res = client.post("/receipts", files={"image": ("r.jpg", b"\xff\xd8\xff", "image/jpeg")})
     assert res.status_code == 200
-    assert res.json()["store"] == "Walmart"
+    receipt = res.json()
+    assert receipt["store"] == "Walmart"
+    assert receipt["purchasedOn"] == date.today().isoformat()
+    lines = receipt["needsReview"] + receipt["matched"]
+    assert receipt["itemsRead"] == len(lines)
+    # Every line has what the pantry needs, so the review screen can save it as is.
+    for line in lines:
+        assert line["name"] and line["storage"] in ("fridge", "freezer", "pantry")
+    assert {line["review"] for line in receipt["needsReview"]} == {"name", "date"}
+    assert all(line["review"] is None for line in receipt["matched"])
+    unknown = next(line for line in lines if line["review"] == "name")
+    assert unknown["bestBefore"] is None  # estimated once the user names it
 
 
 def test_package_date_overrides_estimate():

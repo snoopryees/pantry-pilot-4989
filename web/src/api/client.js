@@ -62,6 +62,15 @@ const toPantryItem = (item) => ({
   purchasedOn: localDate(item.purchasedOn),
 })
 
+const toReceiptLine = (line) => ({ ...line, bestBefore: localDate(line.bestBefore) })
+
+const toReceipt = (receipt) => ({
+  ...receipt,
+  purchasedOn: localDate(receipt.purchasedOn),
+  needsReview: receipt.needsReview.map(toReceiptLine),
+  matched: receipt.matched.map(toReceiptLine),
+})
+
 const toShopping = (value) => ({
   ...value,
   shoppingOn: localDate(value.shoppingOn),
@@ -84,11 +93,17 @@ function toMealPlan(plan) {
 export const api = {
   health: () => request('/health'),
 
-  /** Upload a receipt photo. Resolves to the parsed receipt for the review screen. */
+  /**
+   * Upload a receipt photo. Resolves to the parsed receipt for the review screen. If the upload
+   * fails it resolves to the mock receipt with `sample: true`, which the review screen won't save.
+   */
   uploadReceipt: (file) => {
     const body = new FormData()
     body.append('image', file)
-    return withMock(() => request('/receipts', { method: 'POST', body }), mock.receiptResult)
+    return withMock(() => request('/receipts', { method: 'POST', body }).then(toReceipt), {
+      ...mock.receiptResult,
+      sample: true,
+    })
   },
 
   getPantry: () =>
@@ -97,6 +112,19 @@ export const api = {
   // Writes have no mock fallback: a failed save must not look like it worked.
   addPantryItem: (item) =>
     request('/pantry', { method: 'POST', body: JSON.stringify(item) }).then(toPantryItem),
+
+  /** Add several items in one go (a whole receipt). All are saved, or none are. */
+  addPantryItems: (items) =>
+    request('/pantry/bulk', {
+      method: 'POST',
+      body: JSON.stringify(
+        items.map((item) => ({
+          ...item,
+          bestBefore: isoDate(item.bestBefore),
+          purchasedOn: isoDate(item.purchasedOn),
+        })),
+      ),
+    }).then((saved) => saved.map(toPantryItem)),
 
   /** Only the fields in `changes` are updated. */
   updatePantryItem: (id, changes) =>

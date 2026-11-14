@@ -6,8 +6,10 @@ from sqlalchemy import select
 
 from app.db import ItemLogRow, PantryItemRow
 from app.main import app
+from app.routers.pantry import MAX_BULK_ITEMS
 from app.seed import DEMO_ITEMS, seed
-from tests.conftest import TEST_USER
+from app.services.foodkeeper import estimate_best_before
+from tests.conftest import TEST_USER, sign_in_as
 
 client = TestClient(app)
 
@@ -57,6 +59,48 @@ def test_list_sorts_soonest_first_with_unknown_dates_last():
 )
 def test_add_rejects_invalid_items(body):
     assert client.post("/pantry", json=body).status_code == 422
+
+
+def test_bulk_add_saves_every_item_and_estimates_missing_dates():
+    bought = date(2026, 11, 9)
+    res = client.post(
+        "/pantry/bulk",
+        json=[
+            {"name": "Milk", "storage": "fridge", "bestBefore": "2026-11-16", "source": "upc"},
+            {"name": "Bananas", "storage": "pantry", "purchasedOn": "2026-11-09", "source": "plu"},
+        ],
+    )
+
+    assert res.status_code == 201
+    milk, bananas = res.json()
+    assert milk["bestBefore"] == "2026-11-16"
+    assert bananas["source"] == "plu"
+    expected = estimate_best_before(bought, "pantry", name="Bananas")
+    assert bananas["bestBefore"] == expected.isoformat()
+    assert sorted(names()) == ["Bananas", "Milk"]
+
+
+def test_bulk_add_saves_nothing_when_one_item_is_invalid():
+    res = client.post(
+        "/pantry/bulk",
+        json=[{"name": "Milk", "storage": "fridge"}, {"name": "Rocks", "storage": "garage"}],
+    )
+
+    assert res.status_code == 422
+    assert names() == []
+
+
+@pytest.mark.parametrize("count", [0, MAX_BULK_ITEMS + 1])
+def test_bulk_add_rejects_empty_and_oversized_lists(count):
+    body = [{"name": "Milk", "storage": "fridge"}] * count
+    assert client.post("/pantry/bulk", json=body).status_code == 422
+
+
+def test_bulk_added_items_belong_to_the_signed_in_user():
+    client.post("/pantry/bulk", json=[{"name": "Milk", "storage": "fridge"}])
+
+    sign_in_as("someone-else")
+    assert names() == []
 
 
 def test_patch_only_changes_fields_sent():

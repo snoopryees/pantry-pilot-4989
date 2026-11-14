@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,6 +14,9 @@ from app.services.foodkeeper import estimate_best_before, thawed_days
 router = APIRouter(prefix="/pantry", tags=["pantry"])
 
 SessionDep = Annotated[Session, Depends(get_session)]
+
+# More lines than any grocery receipt has. Stops one request from adding thousands of rows.
+MAX_BULK_ITEMS = 200
 
 
 def _get_item(session: Session, item_id: str, user_id: str) -> PantryItemRow:
@@ -41,18 +45,36 @@ def list_pantry(session: SessionDep, user_id: UserDep) -> list[PantryItemRow]:
     return list(session.scalars(query))
 
 
-@router.post("", response_model=PantryItem, status_code=status.HTTP_201_CREATED)
-def add_item(body: PantryItemCreate, session: SessionDep, user_id: UserDep) -> PantryItemRow:
-    """Add an item. With a purchase date but no best-before, the date is estimated."""
+def _new_item(body: PantryItemCreate, user_id: str) -> PantryItemRow:
+    """A row for a new item. With a purchase date but no best-before, the date is estimated."""
     values = body.model_dump()
     if values["best_before"] is None and values["purchased_on"] is not None:
         values["best_before"] = estimate_best_before(
             values["purchased_on"], values["storage"], name=values["name"]
         )
-    item = PantryItemRow(**values, user_id=user_id)
+    return PantryItemRow(**values, user_id=user_id)
+
+
+@router.post("", response_model=PantryItem, status_code=status.HTTP_201_CREATED)
+def add_item(body: PantryItemCreate, session: SessionDep, user_id: UserDep) -> PantryItemRow:
+    """Add an item. With a purchase date but no best-before, the date is estimated."""
+    item = _new_item(body, user_id)
     session.add(item)
     session.commit()
     return item
+
+
+@router.post("/bulk", response_model=list[PantryItem], status_code=status.HTTP_201_CREATED)
+def add_items(
+    body: Annotated[list[PantryItemCreate], Field(min_length=1, max_length=MAX_BULK_ITEMS)],
+    session: SessionDep,
+    user_id: UserDep,
+) -> list[PantryItemRow]:
+    """Add several items at once, such as a whole receipt. All are saved, or none are."""
+    items = [_new_item(item, user_id) for item in body]
+    session.add_all(items)
+    session.commit()
+    return items
 
 
 @router.patch("/{item_id}", response_model=PantryItem)

@@ -29,8 +29,8 @@ Before pushing, `npm run lint && npm test` (web) and `ruff check . && pytest` (a
 ## Architecture
 
 **Web → API wiring.** The web app calls `/api/*`. In dev and preview, Vite proxies that to `localhost:8000` and **strips the `/api` prefix**, so `/api/plan` reaches `/plan` (`web/vite.config.js`). `VITE_API_BASE` overrides the base. All calls go through `web/src/api/client.js`:
-- Reads (`getPantry`, `getPlan`, `uploadReceipt`) fall back to `web/src/data/mock.js` on any failure, so the UI works with no backend running.
-- Writes (add/update/freeze/thaw/log) throw on failure and have **no** mock fallback, so a failed save never looks like it worked.
+- Reads (`getPantry`, `getPlan`, `uploadReceipt`) fall back to `web/src/data/mock.js` on any failure, so the UI works with no backend running. A mock receipt is marked `sample: true` and Review receipt refuses to save it, so fake items never reach a real pantry.
+- Writes (add/bulk add/update/freeze/thaw/log) throw on failure and have **no** mock fallback, so a failed save never looks like it worked.
 - API dates are `"YYYY-MM-DD"` strings. The client turns them into local `Date`s (`localDate`). Never use `new Date("YYYY-MM-DD")` on them, because it parses as UTC and shows the previous day in Canadian timezones.
 
 **Shared data shape.** `api/app/models.py` subclasses `ApiModel`, which turns snake_case fields into camelCase JSON. Keep `models.py` and `web/src/data/mock.js` the same shape, because the mock data stands in for real responses.

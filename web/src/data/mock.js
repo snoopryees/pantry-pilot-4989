@@ -85,39 +85,46 @@ export const pantryItems = [
 
 export const pantryStats = { items: 23, expiringSoon: 4, toCheck: 2 }
 
+const SPOILS_FAST = 'Spoils fast. Add the package date?'
+
+/** A receipt line: what POST /receipts reads, ready to add to the pantry. */
+const receiptLine = (id, name, storage, days, extra = {}) => ({
+  id,
+  name,
+  storage,
+  bestBefore: days == null ? null : addDays(days),
+  source: 'upc',
+  upc: null,
+  note: '',
+  review: null,
+  ...extra,
+})
+
+/** Same shape as POST /receipts (`review` is "name", "date" or null). */
 export const receiptResult = {
   store: 'Walmart',
-  date: 'Oct 21',
+  purchasedOn: addDays(0),
   itemsRead: 12,
   needsReview: [
-    {
-      id: 'r1',
-      name: 'Unknown item',
+    receiptLine('r1', 'Unknown item', 'pantry', null, {
+      upc: '0628915004417',
       note: 'UPC 0628915004417 not in Open Food Facts',
-      chip: { variant: 'neutral', label: 'Name it' },
-    },
-    {
-      id: 'r2',
-      name: 'Chicken thighs',
-      note: 'Spoils fast. Add the package date?',
-      chip: { variant: 'urgent', label: 'Add date' },
-    },
-    {
-      id: 'r3',
-      name: 'Spinach, bagged',
-      note: 'Spoils fast. Add the package date?',
-      chip: { variant: 'urgent', label: 'Add date' },
-    },
+      review: 'name',
+    }),
+    receiptLine('r2', 'Chicken thighs', 'fridge', 2, { note: SPOILS_FAST, review: 'date' }),
+    receiptLine('r3', 'Spinach, bagged', 'fridge', 5, { note: SPOILS_FAST, review: 'date' }),
   ],
   matched: [
-    {
-      id: 'm1',
-      name: 'Milk 2%, 4 L',
-      note: 'Fridge · est. best-before Oct 28',
-      chip: { variant: 'fresh', label: '7 days' },
-    },
+    receiptLine('m1', 'Milk 2%, 4 L', 'fridge', 7, { upc: '0055872004004' }),
+    receiptLine('m2', 'Large eggs, 12', 'fridge', 28),
+    receiptLine('m3', 'Whole wheat bread', 'pantry', 5),
+    receiptLine('m4', 'Bananas', 'pantry', 4, { source: 'plu', upc: '4011' }),
+    receiptLine('m5', 'Cheddar cheese', 'fridge', 28),
+    receiptLine('m6', 'Greek yogurt', 'fridge', 10),
+    receiptLine('m7', 'Long grain rice', 'pantry', 365),
+    receiptLine('m8', 'Spaghetti', 'pantry', 365),
+    receiptLine('m9', 'Gala apples', 'fridge', 28, { source: 'plu', upc: '4133' }),
   ],
-  moreMatched: 8,
 }
 
 export const detections = [

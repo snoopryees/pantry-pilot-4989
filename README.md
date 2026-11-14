@@ -80,7 +80,7 @@ The screens, login, pantry and meal planner work. The receipt reader and grocery
 | Piece | Status | Where |
 |---|---|---|
 | Landing page (desktop + mobile) | ✅ Built from the Figma "Landing page" frames | `web/src/landing/` |
-| All 8 wireframe screens, tab bar, routing | ✅ Built. Home, Pantry, Scan, Check-in and Meal plan use the API. Review receipt and Add loose items still use mock data | `web/src/screens/` |
+| All 8 wireframe screens, tab bar, routing | ✅ Built. Home, Pantry, Scan, Review receipt, Check-in and Meal plan use the API. Add loose items still uses mock data | `web/src/screens/` |
 | Login (Supabase email + password) | ✅ Every `/app` screen needs a signed-in user, and the API checks the token on each request | `web/src/lib/auth.jsx`, `api/app/auth.py` |
 | Logos, app icons, UI icons | ✅ Exported from Figma | `web/public/brand/`, `web/public/icons/` |
 | PWA (installable, offline, update prompt) | ✅ Working | `web/vite.config.js` |
@@ -93,7 +93,7 @@ The screens, login, pantry and meal planner work. The receipt reader and grocery
 | Food preferences (first sign-in prompt + settings) | ✅ Allergies, diets and cuisines saved per user. Allergies and diets are hard rules for the critic, cuisines a hint for the planner | `api/app/routers/me.py`, `web/src/screens/Onboarding.jsx`, `web/src/screens/PreferencesSettings.jsx` |
 | LLM router (Gemma 4 → Groq → Ollama) | ✅ Used by the planner. Response caching and request batching aren't built yet | `api/app/llm/router.py` |
 | FoodKeeper expiry estimates | ✅ Uses the USDA data, including freeze suggestions and after-thawing dates. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
-| `/receipts` | 🟡 Returns fixed stub data | `api/app/routers/receipts.py` |
+| `/receipts` | 🟡 Returns a fixed stub receipt in the real shape (today's date, FoodKeeper estimates), so Review receipt can already save it to the pantry | `api/app/routers/receipts.py` |
 | Pantry database and `/pantry` endpoints | ✅ Working on the team's Supabase Postgres (Alembic migrations, RLS on). Add, edit, freeze, thaw, refreeze and used/tossed logs. Home, Pantry and Check-in share one cached pantry | `api/app/db.py`, `api/app/routers/pantry.py`, `web/src/lib/usePantry.js` |
 | Donut receipt reader | 🟡 Baseline script only; fine-tuning not started | `ml/receipt_reader/` |
 | YOLO grocery detector | 🟡 Training script and config template only | `ml/grocery_detector/` |
@@ -352,7 +352,7 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 
 ### Data: mock data and the API client
 - [src/data/mock.js](web/src/data/mock.js) has the fake pantry, receipt, detections and meal plan, with text copied from the wireframes. Mock dates are relative to today, so the chips always look right.
-- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.addPantryItem(item)`, `api.updatePantryItem(id, changes)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`, `api.getShopping()`, `api.saveShopping(settings)`, `api.markShopped()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
+- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.addPantryItem(item)`, `api.addPantryItems(items)`, `api.updatePantryItem(id, changes)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`, `api.getShopping()`, `api.saveShopping(settings)`, `api.markShopped()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. A mock receipt comes back with `sample: true`, and Review receipt won't save it, so fake items never reach a real pantry. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
 - Scan, Home, Pantry and Check-in call the API. The other screens import from `mock.js` directly. See [Connect a screen to the API](#connect-a-screen-to-the-api).
 - Home, Pantry and Meal plan take a `demo` prop that keeps the mock data, so the landing page mockups never show someone's real pantry. Pantry data is loaded by the `usePantry` hook in `src/lib/usePantry.js`.
 - In development, Vite forwards any request to `/api/...` to `http://localhost:8000/...` (see `server.proxy` in `vite.config.js`). The `/api` prefix is removed, so `/api/plan` reaches the API's `/plan`.
@@ -395,9 +395,10 @@ Everything except `/health` needs a signed-in user and only sees that user's foo
 | Method and path | What it does now | What it will do |
 |---|---|---|
 | `GET /health` | Returns `{"status": "ok"}` | Same |
-| `POST /receipts` | Takes an image (form field `image`), returns a stub receipt | Run Donut → scrub → Open Food Facts → FoodKeeper |
+| `POST /receipts` | Takes an image (form field `image`), returns a stub receipt. Each line has what the pantry needs (`name`, `storage`, `bestBefore`, `source`, `upc`) plus `review`: `"name"` when the code wasn't found, `"date"` when the item spoils fast | Run Donut → scrub → Open Food Facts → FoodKeeper |
 | `GET /pantry` | Lists items still in the pantry, soonest best-before first | Same |
 | `POST /pantry` | Adds an item (`name` and `storage` are required). If you send `purchasedOn` without `bestBefore`, the date is estimated from FoodKeeper | Same, and `/receipts` will add items too |
+| `POST /pantry/bulk` | Adds a list of items (1 to 200) in one transaction, so a receipt is saved whole or not at all. Dates are estimated the same way as `POST /pantry` | Same |
 | `PATCH /pantry/{id}` | Changes only the fields you send | Same |
 | `POST /pantry/{id}/log` | Records `{"outcome": "used" \| "tossed" \| "kept"}`. Used and tossed items leave the list but stay in the database | Trigger replanning and shorten expiry estimates |
 | `POST /pantry/{id}/freeze` | Moves an item to the freezer and restarts its best-before from today. `freezerDays` on each item says how long that would keep it, and is empty when freezing isn't a plain yes. A thawed item (`thawed: true`) can be refrozen while it's still within its after-thawing date. It keeps only the freezer time left from its first freeze, and its remaining fridge days are saved for the next thaw | Same |
