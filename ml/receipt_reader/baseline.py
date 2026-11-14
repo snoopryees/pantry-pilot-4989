@@ -3,13 +3,15 @@
     python receipt_reader/baseline.py data/raw/my_receipts
     python receipt_reader/baseline.py data/raw/my_receipts --model ../weights/receipt_reader
 
-Reads the photos at the top of the folder (not subfolders), saves Donut's raw output to
-<folder>/baseline/<photo>.json and prints a score for every photo listed in
-<folder>/ground_truth.json. Run it before fine-tuning for the baseline, and again on the held-out
-receipts after, so the two numbers are comparable.
+Reads the photos at the top of the folder (not subfolders), saves the model's raw output to
+<folder>/predictions-<model>/<photo>.json and prints a score for every photo with ground truth.
+Run it on data/donut/test with the CORD model and with the fine-tuned weights, so the before and
+after numbers are on the same held-out receipts.
 
-Ground truth format: {"photo.png": {"total": 76.62, "lines": [{"kind": "item", "code": "1704012",
-"name": "WELCH'S 60CT", "price": 16.49}, ...]}}. Only lines with kind "item" are scored.
+Ground truth is the folder's metadata.jsonl (Donut format, written by prepare_data.py) or
+ground_truth.json: {"photo.png": {"total": 76.62, "lines": [{"kind": "item", "code": "1704012",
+"name": "WELCH'S 60CT", "price": 16.49}, ...]}}. Only plain items are scored, and totals only
+where the ground truth has one.
 
 An item counts as read when a predicted line has the same price and a name at least NAME_MATCH
 similar (difflib ratio, ignoring case and punctuation). Each predicted line can match one item.
@@ -29,6 +31,7 @@ from try_cord_v2 import MODEL_ID, load_model, read_receipt
 NAME_MATCH = 0.6
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
 _PRICE = re.compile(r"-?\d+[.,]\d{2}")
+_LONG_DIGITS = re.compile(r"\d{5,}")
 
 
 def _as_list(value) -> list:
@@ -54,16 +57,61 @@ def _similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, _normal(a), _normal(b)).ratio()
 
 
-def predicted_lines(parsed: dict) -> list[dict]:
-    """Donut's menu lines as {"name", "price"}."""
-    return [
-        {"name": _text(line.get("nm")), "price": _price(line.get("price"))}
-        for line in _as_list(parsed.get("menu"))
-        if isinstance(line, dict)
-    ]
+def _blocks(parsed) -> list[dict]:
+    """Donut returns one object, or a list of them when it starts the structure over."""
+    return [block for block in _as_list(parsed) if isinstance(block, dict)]
 
 
-def score(parsed: dict, truth: dict) -> dict:
+def predicted_lines(parsed) -> list[dict]:
+    """The model's item lines as {"name", "code", "price"}: our "items" schema or CORD's "menu"."""
+    lines = []
+    for block in _blocks(parsed):
+        for line in _as_list(block.get("items")):
+            if isinstance(line, dict) and line.get("type", "item") == "item":
+                lines.append(
+                    {
+                        "name": _text(line.get("name")),
+                        "code": _text(line.get("code")),
+                        "price": _price(line.get("price")),
+                    }
+                )
+        for line in _as_list(block.get("menu")):
+            if isinstance(line, dict):
+                lines.append(
+                    {"name": _text(line.get("nm")), "code": "", "price": _price(line.get("price"))}
+                )
+    return lines
+
+
+def load_truth(folder: Path) -> dict[str, dict]:
+    """{"photo": {"lines": [...], "total": ...}} from metadata.jsonl or ground_truth.json."""
+    metadata = folder / "metadata.jsonl"
+    if metadata.exists():
+        truth = {}
+        for row in metadata.read_text(encoding="utf-8").splitlines():
+            if not row.strip():
+                continue
+            row = json.loads(row)
+            parse = json.loads(row["ground_truth"])["gt_parse"]
+            truth[row["file_name"]] = {
+                "lines": [
+                    {
+                        "kind": item.get("type", "item"),
+                        "code": item.get("code", ""),
+                        "name": item.get("name", ""),
+                        "price": float(item["price"]),
+                    }
+                    for item in parse.get("items", [])
+                ]
+            }
+        return truth
+    path = folder / "ground_truth.json"
+    if not path.exists():
+        return {}
+    return {k: v for k, v in json.loads(path.read_text(encoding="utf-8")).items() if k[0] != "_"}
+
+
+def score(parsed, truth: dict) -> dict:
     items = [line for line in truth["lines"] if line.get("kind") == "item"]
     predicted = predicted_lines(parsed)
     unused = list(range(len(predicted)))
@@ -74,9 +122,13 @@ def score(parsed: dict, truth: dict) -> dict:
             line = predicted[i]
             if line["price"] is None or abs(line["price"] - item["price"]) > 0.005:
                 continue
+            code = item.get("code", "")
             similarity = max(
                 _similarity(item["name"], line["name"]),
-                _similarity(f"{item.get('code', '')} {item['name']}", line["name"]),
+                # The name with long digit runs (printed codes) taken out, wherever they were.
+                _similarity(item["name"], _LONG_DIGITS.sub(" ", line["name"])),
+                _similarity(f"{code} {item['name']}", line["name"]),
+                _similarity(f"{item['name']} {code}", line["name"]),
             )
             if similarity > best_score:
                 best, best_score = i, similarity
@@ -84,13 +136,15 @@ def score(parsed: dict, truth: dict) -> dict:
             unused.remove(best)
             matched += 1
             code = item.get("code", "").split(" ")[0]
-            if code and code in re.sub(r"\D", "", predicted[best]["name"]):
+            line = predicted[best]
+            if code and code in re.sub(r"\D", "", f"{line['code']} {line['name']}"):
                 codes += 1
 
     # "total" is one object, or a list of them when Donut sees more than one total block.
     totals = [
         _price(block.get("total_price"))
-        for block in _as_list(parsed.get("total"))
+        for top in _blocks(parsed)
+        for block in _as_list(top.get("total"))
         if isinstance(block, dict)
     ]
     total = next((t for t in totals if t is not None), None)
@@ -99,7 +153,10 @@ def score(parsed: dict, truth: dict) -> dict:
         "predicted": len(predicted),
         "matched": matched,
         "codes": codes,
-        "total_ok": total is not None and abs(total - truth.get("total", -1)) <= 0.005,
+        # None when the ground truth has no total to compare with.
+        "total_ok": None
+        if "total" not in truth
+        else total is not None and abs(total - truth["total"]) <= 0.005,
     }
 
 
@@ -113,21 +170,21 @@ def main() -> None:
     parser.add_argument("--model", default=MODEL_ID, help="model id or path to fine-tuned weights")
     args = parser.parse_args()
 
-    truth_path = args.folder / "ground_truth.json"
-    truth = json.loads(truth_path.read_text(encoding="utf-8")) if truth_path.exists() else {}
+    truth = load_truth(args.folder)
     photos = sorted(p for p in args.folder.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
-    out_dir = args.folder / "baseline"
+    out_dir = args.folder / f"predictions-{Path(args.model).name}"
     out_dir.mkdir(exist_ok=True)
 
-    processor, model, device = load_model(args.model)
+    processor, model, device, task_prompt = load_model(args.model)
     print(f"Model {args.model} on {device}\n")
     header = f"{'photo':16} {'items':>5} {'read':>5} {'pred':>5} {'prec':>5} {'recall':>6} "
     print(header + f"{'codes':>5} {'total':>5} {'secs':>5}")
 
     sums = {"items": 0, "predicted": 0, "matched": 0, "codes": 0, "totals": 0, "scored": 0}
+    with_total = 0
     for photo in photos:
         start = time.perf_counter()
-        parsed = read_receipt(Image.open(photo), processor, model, device)
+        parsed = read_receipt(Image.open(photo), processor, model, device, task_prompt)
         seconds = time.perf_counter() - start
         (out_dir / f"{photo.stem}.json").write_text(
             json.dumps(parsed, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -138,12 +195,14 @@ def main() -> None:
         s = score(parsed, truth[photo.name])
         for key in ("items", "predicted", "matched", "codes"):
             sums[key] += s[key]
-        sums["totals"] += s["total_ok"]
+        sums["totals"] += bool(s["total_ok"])
+        with_total += s["total_ok"] is not None
         sums["scored"] += 1
+        total = "-" if s["total_ok"] is None else "yes" if s["total_ok"] else "no"
         print(
             f"{photo.name:16} {s['items']:5} {s['matched']:5} {s['predicted']:5} "
             f"{_pct(s['matched'], s['predicted']):>5} {_pct(s['matched'], s['items']):>6} "
-            f"{s['codes']:5} {'yes' if s['total_ok'] else 'no':>5} {seconds:5.1f}"
+            f"{s['codes']:5} {total:>5} {seconds:5.1f}"
         )
 
     if sums["scored"]:
@@ -151,8 +210,8 @@ def main() -> None:
             f"\nAll {sums['scored']} receipts: item precision "
             f"{_pct(sums['matched'], sums['predicted'])}, recall "
             f"{_pct(sums['matched'], sums['items'])} ({sums['matched']}/{sums['items']} items), "
-            f"codes read on {sums['codes']} of {sums['matched']} matched items, "
-            f"total right on {sums['totals']}/{sums['scored']}."
+            f"codes read on {sums['codes']} of {sums['matched']} matched items"
+            + (f", total right on {sums['totals']}/{with_total}." if with_total else ".")
         )
     print(f"Raw output saved in {out_dir}")
 

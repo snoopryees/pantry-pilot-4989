@@ -11,6 +11,7 @@ To read and score a whole folder of receipts, use baseline.py.
 import argparse
 import json
 import re
+from pathlib import Path
 
 import torch
 from PIL import Image
@@ -21,20 +22,28 @@ TASK_PROMPT = "<s_cord-v2>"
 
 
 def load_model(model_id: str = MODEL_ID):
-    """(processor, model, device), on the GPU when there is one."""
+    """(processor, model, device, task prompt), on the GPU when there is one.
+
+    `model_id` is a Hugging Face id or a folder saved by train.py, whose task_prompt.txt says
+    which token starts its output.
+    """
     device = "cuda" if torch.cuda.is_available() else "cpu"
     processor = DonutProcessor.from_pretrained(model_id)
     model = VisionEncoderDecoderModel.from_pretrained(model_id).to(device)
     model.eval()
-    return processor, model, device
+    prompt_file = Path(model_id) / "task_prompt.txt"
+    task_prompt = prompt_file.read_text(encoding="utf-8").strip() if prompt_file.is_file() else None
+    return processor, model, device, task_prompt or TASK_PROMPT
 
 
 @torch.no_grad()
-def read_receipt(image: Image.Image, processor, model, device: str) -> dict:
-    """Donut's parse of one receipt image, as JSON (CORD fields: menu, sub_total, total)."""
+def read_receipt(
+    image: Image.Image, processor, model, device: str, task_prompt: str = TASK_PROMPT
+) -> dict:
+    """Donut's parse of one receipt image, as JSON (CORD: menu, sub_total, total; ours: items)."""
     pixel_values = processor(image.convert("RGB"), return_tensors="pt").pixel_values.to(device)
     decoder_input_ids = processor.tokenizer(
-        TASK_PROMPT, add_special_tokens=False, return_tensors="pt"
+        task_prompt, add_special_tokens=False, return_tensors="pt"
     ).input_ids.to(device)
 
     outputs = model.generate(
@@ -61,8 +70,8 @@ def main() -> None:
     parser.add_argument("image", help="path to a receipt photo")
     args = parser.parse_args()
 
-    processor, model, device = load_model()
-    parsed = read_receipt(Image.open(args.image), processor, model, device)
+    processor, model, device, task_prompt = load_model()
+    parsed = read_receipt(Image.open(args.image), processor, model, device, task_prompt)
     print(json.dumps(parsed, indent=2, ensure_ascii=False))
 
 

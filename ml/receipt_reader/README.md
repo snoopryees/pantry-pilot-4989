@@ -2,13 +2,33 @@
 
 Goal: receipt photo → JSON lines with `upc`, `name`, `weight`, `price`, plus `purchase_date`.
 
-## Steps
-1. **Baseline:** run `try_cord_v2.py` on 5 to 10 of our receipts and save the outputs for the report. `python receipt_reader/baseline.py data/raw/my_receipts` reads a whole folder and scores item precision/recall against the folder's `ground_truth.json` (format in the script's docstring). First run, 5 receipts (2 Costco, 3 Walmart Canada): 8% item recall, 10% precision, 0/5 totals right. It reads much of the text but treats headers as items and pairs prices with the wrong lines.
-2. **Label:** annotate our 30 to 50 receipts in [Label Studio](https://labelstud.io/), then export to the Donut JSON format (`ground_truth` with a `gt_parse` object). Split them into train, val and a held-out test set.
-3. **Fine-tune:** start from `naver-clova-ix/donut-base-finetuned-cord-v2` and follow the
-   [NielsRogge Donut notebooks](https://github.com/NielsRogge/Transformers-Tutorials/tree/master/Donut). Add our new field tokens to the tokenizer. Augment the images (rotation, blur, brightness).
-4. **Evaluate:** measure item precision and recall on the held-out receipts (proposal: evaluation).
-5. Save the weights to `ml/weights/receipt_reader/`, which is gitignored. Share them through Hugging Face Hub or Drive.
+## Run it (from `ml/`, with the ml venv)
+```bash
+python receipt_reader/prepare_data.py                        # -> data/donut/{train,validation,test}
+python receipt_reader/baseline.py data/donut/test            # score the CORD model (before)
+python receipt_reader/train.py                               # ~10 min on an RTX 2080 Ti
+python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader   # after
+```
+- **Data:** `prepare_data.py` combines `data/labelled/public_receipts/metadata.jsonl` (30 public receipts, Donut `gt_parse` format) with our own receipts in `data/raw/my_receipts/ground_truth.json` (format in `baseline.py`). The 6 test receipts are fixed in `TEST` so scores stay comparable: 2 of ours (Walmart Canada, Costco) and 4 public ones. Add new receipts to `ground_truth.json` and rerun it.
+- **Scoring:** an item counts as read when a predicted line has the right price and a similar name (codes may be in the name). `baseline.py` also works on any folder with a `ground_truth.json`.
+- **Weights** go to `ml/weights/receipt_reader/` (gitignored, ~800 MB). Share them through Hugging Face Hub or Drive.
+
+## Results so far (6 held-out receipts, 37 items)
+| | Item recall | Item precision | Codes read exactly |
+|---|---|---|---|
+| CORD v2, no fine-tuning | 8% | 20% | 0 |
+| Fine-tuned, CORD format (27 training receipts, 40 epochs, best at 18) | **68%** | **66%** | 8 of 25 |
+
+What we learned:
+- **Keep CORD's output format** for now (`train.py --schema cord`, the default): one `menu` line per item, with the printed code after the name (`"TOMATO 057836021900"`). The API can split the code off with a regex.
+- **Our own field tokens don't work yet** (`--schema ours`). With 27 receipts the model learned the format but not the reading: every receipt got the same date and it repeated one word to the length limit. Revisit with a few hundred receipts.
+- It overfits fast. Validation loss is best around epoch 18 and then rises. More receipts matter more than more epochs.
+- Costco is the weak spot (1 of 4 items): we have only one Costco receipt to train on. Codes are often off by a digit, which the check digit in `parse_receipt_code` will catch.
+
+## Next
+1. **Label more of our receipts** (30 to 50, Walmart Canada and Costco especially) in `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`. Black out card and member numbers first.
+2. Retrain and compare on the same test receipts. Then measure on a bigger held-out set for the report (proposal: evaluation).
+3. Run the model inside `POST /receipts`.
 
 ## Links
 - Model: https://huggingface.co/naver-clova-ix/donut-base-finetuned-cord-v2
