@@ -29,8 +29,28 @@ What we learned:
 - **Keep CORD's output format** for now (`train.py --schema cord`, the default): one `menu` line per item, with the printed code after the name (`"TOMATO 057836021900"`). The API can split the code off with a regex.
 - **Our own field tokens don't work yet** (`--schema ours`). With 27 receipts the model learned the format but not the reading: every receipt got the same date and it repeated one word to the length limit. Revisit with a few hundred receipts.
 - It overfits fast. Validation loss is best around epoch 18 and then rises. More receipts matter more than more epochs.
-- **Codes are the weak spot:** the item is found but its code is exact on only 7 of 18 Walmart items, usually off by a digit or a dropped zero. The code is what Open Food Facts looks up, so this is the next thing to improve (more Walmart receipts; a misread code fails the check digit in `parse_receipt_code` rather than finding the wrong product).
+- **Codes are the weak spot:** the item is found but its code is exact on only 7 of 18 Walmart items, usually off by a digit, two swapped digits or a dropped zero. Walmart doesn't print a real check digit, so a misread code isn't caught: it just becomes a different barcode. On the test receipts none of those matched a real product, but one could.
 - Costco (out of scope) reads poorly: 1 of 4 items, with one Costco receipt to train on.
+
+## Whole chain: photo → Donut → code → Open Food Facts
+`chain_eval.py` takes `baseline.py`'s saved output through the API's own `parse_receipt_code` and Open Food Facts lookup (run it with the API's venv; answers are cached in `off_cache.json`). Not wired into `/receipts` yet.
+
+```bash
+python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader --only walmart
+../api/.venv/Scripts/python receipt_reader/chain_eval.py data/donut/test --only walmart -v
+```
+
+| 3 held-out Walmart receipts, 19 items | |
+|---|---|
+| Donut finds the line | 18 (95%) |
+| Code read exactly | 7 (37%) |
+| On Open Food Facts at all (true code), the ceiling | 7 (37%) |
+| **Right product found, end to end** | **2 (11%)** |
+| Wrong product found | 0 |
+
+- **Open Food Facts coverage is the biggest limit.** The two public test receipts are 2017–2020 US Walmart, mostly non-food (pills, hardware, clothing), which OFF doesn't have. Both food items on our Walmart Canada receipt were found.
+- **Misread codes lost 5 items that OFF has** (oatmeal, Kraft Singles, two Ocean Spray, ham). The LLM name-decoding fallback has to catch these, and more Walmart receipts should cut the misreads.
+- **The app has to know the code format** (Walmart Canada vs US). CORD output has only item lines, not the header, so it must come from somewhere else (the user's region, or reading the header). `chain_eval.py` uses the file name for now (`FORMATS`).
 
 ## Next
 1. **Label more Walmart receipts** (30 to 50, Walmart Canada especially) in `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`. Black out card numbers and the TC# first.
