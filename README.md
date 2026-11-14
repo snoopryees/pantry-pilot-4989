@@ -86,7 +86,7 @@ The screens, login, pantry and meal planner work. The receipt reader and grocery
 | PWA (installable, offline, update prompt) | ✅ Working | `web/vite.config.js` |
 | Design tokens from Figma | ✅ Exact values from the Figma file | `web/src/index.css` |
 | API server, endpoints, CORS, config | ✅ Working | `api/app/main.py` |
-| Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts` | `api/app/services/openfoodfacts.py` |
+| Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts`. Reads Walmart US, Walmart Canada and full 13-digit codes (checked on real receipts); Costco item numbers aren't barcodes and need name decoding. Retries on rate limits and caches answers | `api/app/services/openfoodfacts.py` |
 | Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
 | LangGraph planner → critic loop | ✅ The LLM plans 7 days of dinners, soonest-expiring food first; the critic checks ingredients, allergens and diets against the real pantry and the user's saved preferences. Replanning after a check-in isn't built yet | `api/app/agents/` |
 | Shopping trips and grocery list | ✅ A usual shopping day per user, every 1 to 4 weeks, kept up to date by receipts (early, late or missed trips; top-ups in between are ignored), with a picked date or "I went shopping" as overrides. Meals before the trip use only the pantry, and the grocery list for the trip is ranked by how soon the food it helps use expires | `api/app/services/shopping.py`, `api/app/routers/me.py`, `web/src/screens/MealPlan.jsx` |
