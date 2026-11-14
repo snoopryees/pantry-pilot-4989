@@ -92,6 +92,7 @@ def load_truth(folder: Path) -> dict[str, dict]:
                         "code": item.get("code", ""),
                         "name": item.get("name", ""),
                         "price": float(item["price"]),
+                        "food": item.get("food", True),
                     }
                     for item in parse.get("items", [])
                 ],

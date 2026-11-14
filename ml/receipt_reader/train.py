@@ -71,6 +71,8 @@ class Receipts(Dataset):
             if line.strip():
                 row = json.loads(line)
                 parse = json.loads(row["ground_truth"])["gt_parse"]
+                for item in parse.get("items", []):
+                    item.pop("food", None)  # a scoring label, not something to read
                 target = json2token(as_cord(parse) if schema == "cord" else parse)
                 self.samples.append((folder / row["file_name"], target))
         self.augment = (

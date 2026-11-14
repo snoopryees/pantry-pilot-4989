@@ -10,6 +10,7 @@ To read and score a whole folder of receipts, use baseline.py.
 
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 
@@ -63,6 +64,52 @@ def read_receipt(
     )
     sequence = re.sub(r"<.*?>", "", sequence, count=1).strip()  # drop the task prompt
     return processor.token2json(sequence)
+
+
+TILE_OVERLAP = 0.2  # share of a tile's height that overlaps the next one
+
+
+def tile_boxes(width: int, height: int, aspect: float = 960 / 1280) -> list[tuple]:
+    """Overlapping top-to-bottom tiles with Donut's input shape, or one box if it already fits.
+
+    A tall receipt read whole is scaled to fit Donut's height, which shrinks the text; each tile
+    is scaled to fit the width instead, so its text comes out bigger.
+    """
+    tile = round(width / aspect)
+    if height <= tile * (1 + TILE_OVERLAP):
+        return [(0, 0, width, height)]
+    step = tile * (1 - TILE_OVERLAP)
+    count = math.ceil((height - tile) / step) + 1
+    tops = [round(i * (height - tile) / (count - 1)) for i in range(count)]
+    return [(0, top, width, top + tile) for top in tops]
+
+
+def _menu_lines(parsed) -> list[dict]:
+    blocks = parsed if isinstance(parsed, list) else [parsed]
+    lines = []
+    for block in blocks:
+        if isinstance(block, dict):
+            menu = block.get("menu", [])
+            lines += [line for line in (menu if isinstance(menu, list) else [menu]) if line]
+    return lines
+
+
+def read_tiled(image: Image.Image, processor, model, device: str, task_prompt: str = TASK_PROMPT):
+    """Read a tall receipt in overlapping tiles and join the menu lines (CORD-format models).
+
+    A line that turns up at the end of one tile and the start of the next is kept once.
+    """
+    image = image.convert("RGB")
+    merged: list[dict] = []
+    for box in tile_boxes(*image.size):
+        lines = _menu_lines(read_receipt(image.crop(box), processor, model, device, task_prompt))
+        recent = [json.dumps(line, sort_keys=True) for line in merged[-6:]]
+        for i, line in enumerate(lines):
+            key = json.dumps(line, sort_keys=True)
+            if i < 6 and key in recent:
+                continue  # the overlap with the previous tile
+            merged.append(line)
+    return {"menu": merged}
 
 
 def main() -> None:

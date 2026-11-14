@@ -10,6 +10,7 @@ python receipt_reader/train.py                               # ~10 min on an RTX
 python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader   # after
 ```
 - **Data:** `prepare_data.py` combines `data/labelled/public_receipts/metadata.jsonl` (30 public receipts, Donut `gt_parse` format) with our own receipts in `data/raw/my_receipts/ground_truth.json` (format in `baseline.py`). The 6 test receipts are fixed in `TEST` so scores stay comparable: 2 of ours (Walmart Canada, Costco) and 4 public ones. Add new receipts to `ground_truth.json` and rerun it.
+- **Adding a receipt to `ground_truth.json`:** give each line `kind`, `code`, `name`, `price` and `"food": false` for non-food, plus a `"crop": [left, top, right, bottom]` box around the receipt in pixels. Our photos are cropped to that box (it stands in for the scan screen's frame); `--no-crop` keeps them whole.
 - **Scoring:** an item counts as read when a predicted line has the right price and a similar name (codes may be in the name). `baseline.py` also works on any folder with a `ground_truth.json`.
 - **Weights** go to `ml/weights/receipt_reader/` (gitignored, ~800 MB). Share them through Hugging Face Hub or Drive.
 
@@ -33,24 +34,34 @@ What we learned:
 - Costco (out of scope) reads poorly: 1 of 4 items, with one Costco receipt to train on.
 
 ## Whole chain: photo → Donut → code → Open Food Facts
-`chain_eval.py` takes `baseline.py`'s saved output through the API's own `parse_receipt_code` and Open Food Facts lookup (run it with the API's venv; answers are cached in `off_cache.json`). Not wired into `/receipts` yet.
+`chain_eval.py` takes `baseline.py`'s saved output through the API's own `parse_receipt_code` and Open Food Facts lookup (run it with the API's venv; answers are cached in `ml/data/off_cache.json`). Not wired into `/receipts` yet.
 
 ```bash
 python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader --only walmart
 ../api/.venv/Scripts/python receipt_reader/chain_eval.py data/donut/test --only walmart -v
 ```
 
-| 3 held-out Walmart receipts, 19 items | |
-|---|---|
-| Donut finds the line | 18 (95%) |
-| Code read exactly | 7 (37%) |
-| On Open Food Facts at all (true code), the ceiling | 7 (37%) |
-| **Right product found, end to end** | **2 (11%)** |
-| Wrong product found | 0 |
+Only **food** items count (the pantry is for food; `--all-items` counts everything). "Usable now" means the right Open Food Facts product, or a produce PLU read exactly; "with name decoding" is every item whose line was read, which the planned LLM name decoding could turn into a pantry item.
 
-- **Open Food Facts coverage is the biggest limit.** The two public test receipts are 2017–2020 US Walmart, mostly non-food (pills, hardware, clothing), which OFF doesn't have. Both food items on our Walmart Canada receipt were found.
-- **Misread codes lost 5 items that OFF has** (oatmeal, Kraft Singles, two Ocean Spray, ham). The LLM name-decoding fallback has to catch these, and more Walmart receipts should cut the misreads.
+| 3 held-out Walmart receipts, 12 food items | |
+|---|---|
+| Donut finds the line | 11 (92%) |
+| Code read exactly | 4 (33%) |
+| On Open Food Facts at all (true code) | 7 (58%) |
+| Right product found, end to end | 2 (17%) |
+| Wrong product found | 0 |
+| **Usable now** | **4 (33%)** |
+| **Usable with name decoding** | **up to 11 (92%)** |
+
+- **LLM name decoding is the biggest single win:** it lifts usable items from 33% to as much as 92%.
+- **Misread codes lose items that OFF has** (oatmeal, Kraft Singles, two Ocean Spray, ham). More Walmart receipts should cut the misreads.
 - **The app has to know the code format** (Walmart Canada vs US). CORD output has only item lines, not the header, so it must come from somewhere else (the user's region, or reading the header). `chain_eval.py` uses the file name for now (`FORMATS`).
+
+### Making digits bigger (cropping and tiles)
+Donut scales every image to fit 960×1280. Receipts are tall, so the height decides the scale, and cropping the desk off the sides gains only ~7%.
+- **Cropping** to the receipt (`crop` boxes, the default in `prepare_data.py`) got both codes on our held-out Walmart Canada receipt exactly right (TOMATO lost a zero before).
+- **Tiles** (`baseline.py --tiles`): reading a cropped receipt in overlapping 3:4 tiles scales it by width, about twice the text size. The untrained CORD model then read 3 of 6 codes on our Walmart receipts instead of 2. The fine-tuned model gained nothing and added stray lines at tile edges (it was trained on whole receipts), so tiles stay off.
+- **Retraining on cropped photos** (`weights/receipt_reader_cropped`, not shared) scored 3 usable instead of 4. Cropping doesn't touch the public test scans, yet their codes changed between the two runs, so that gap is run-to-run noise. With 3 Walmart test receipts we can't tell an improvement of an item or two from luck. The shared weights stay the main model.
 
 ## Next
 1. **Label more Walmart receipts** (30 to 50, Walmart Canada especially) in `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`. Black out card numbers and the TC# first.
