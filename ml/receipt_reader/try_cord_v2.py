@@ -5,6 +5,7 @@
 Model: https://huggingface.co/naver-clova-ix/donut-base-finetuned-cord-v2
 CORD is Indonesian restaurant receipts, so expect weak UPC output on Walmart receipts. That gap
 is the baseline we report before fine-tuning on our labelled receipts (see receipt_reader/README.md).
+To read and score a whole folder of receipts, use baseline.py.
 """
 
 import argparse
@@ -19,17 +20,19 @@ MODEL_ID = "naver-clova-ix/donut-base-finetuned-cord-v2"
 TASK_PROMPT = "<s_cord-v2>"
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("image", help="path to a receipt photo")
-    args = parser.parse_args()
-
+def load_model(model_id: str = MODEL_ID):
+    """(processor, model, device), on the GPU when there is one."""
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    processor = DonutProcessor.from_pretrained(MODEL_ID)
-    model = VisionEncoderDecoderModel.from_pretrained(MODEL_ID).to(device)
+    processor = DonutProcessor.from_pretrained(model_id)
+    model = VisionEncoderDecoderModel.from_pretrained(model_id).to(device)
+    model.eval()
+    return processor, model, device
 
-    image = Image.open(args.image).convert("RGB")
-    pixel_values = processor(image, return_tensors="pt").pixel_values.to(device)
+
+@torch.no_grad()
+def read_receipt(image: Image.Image, processor, model, device: str) -> dict:
+    """Donut's parse of one receipt image, as JSON (CORD fields: menu, sub_total, total)."""
+    pixel_values = processor(image.convert("RGB"), return_tensors="pt").pixel_values.to(device)
     decoder_input_ids = processor.tokenizer(
         TASK_PROMPT, add_special_tokens=False, return_tensors="pt"
     ).input_ids.to(device)
@@ -50,7 +53,17 @@ def main() -> None:
         processor.tokenizer.pad_token, ""
     )
     sequence = re.sub(r"<.*?>", "", sequence, count=1).strip()  # drop the task prompt
-    print(json.dumps(processor.token2json(sequence), indent=2, ensure_ascii=False))
+    return processor.token2json(sequence)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("image", help="path to a receipt photo")
+    args = parser.parse_args()
+
+    processor, model, device = load_model()
+    parsed = read_receipt(Image.open(args.image), processor, model, device)
+    print(json.dumps(parsed, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":
