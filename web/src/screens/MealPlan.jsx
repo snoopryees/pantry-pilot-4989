@@ -1,49 +1,239 @@
+import { useCallback, useEffect, useState } from 'react'
 import { Outlet } from 'react-router'
+import { api } from '../api/client'
 import Button from '../components/Button'
 import Chip from '../components/Chip'
+import MealDetails from '../components/MealDetails'
 import { PageHeader, Screen } from '../components/Screen'
-import { mealPlan } from '../data/mock'
+import SwipeDeck from '../components/SwipeDeck'
+import { mealPlan as demoPlan } from '../data/mock'
+import { useAuth } from '../lib/authContext'
+import { clearPlan, keepAccepted, loadPlan, savePlan } from '../lib/mealPlanStore'
 
 // 06 Meal plan. Child route /meals/check-in renders the check-in sheet on top (07).
-export default function MealPlan() {
+//
+// Flow: no saved plan → ask the API (the AI planner) → swipe through the suggestions → the
+// accepted ones become this week's plan, saved in this browser until "Get new suggestions".
+// `demo` shows the mock plan, for the phone mockup on the landing page.
+export default function MealPlan({ demo = false }) {
+  const { session } = useAuth()
+  const userKey = session?.user?.id ?? session?.user?.email
+  const [plan, setPlan] = useState(() => (demo ? demoPlan : loadPlan(userKey)))
+  const [suggestions, setSuggestions] = useState(null) // the API's plan while the deck is open
+  const [status, setStatus] = useState(plan ? 'ready' : 'loading') // loading | ready | error
+  const [details, setDetails] = useState(null) // the meal whose recipe sheet is open
+
+  const showResult = useCallback((result) => {
+    if (!Array.isArray(result?.meals)) throw new Error('Not a meal plan')
+    if (result.meals.length) setSuggestions(result)
+    else setPlan(result) // empty pantry: show the API's message, nothing to swipe
+    setStatus('ready')
+  }, [])
+
+  // First visit (or after a reload with no saved plan): ask the planner. Status starts as 'loading'.
+  useEffect(() => {
+    if (demo || loadPlan(userKey)) return undefined
+    let active = true
+    api
+      .getPlan()
+      .then((result) => active && showResult(result))
+      .catch(() => active && setStatus('error'))
+    return () => {
+      active = false
+    }
+  }, [demo, userKey, showResult])
+
+  async function suggest() {
+    setStatus('loading')
+    try {
+      showResult(await api.getPlan())
+    } catch {
+      setStatus('error')
+    }
+  }
+
+  function finishSwiping(accepted) {
+    const chosen = keepAccepted(suggestions, accepted)
+    setPlan(chosen)
+    setSuggestions(null)
+    if (accepted.length) savePlan(userKey, chosen)
+    else clearPlan(userKey)
+  }
+
+  function remove(mealId) {
+    const meals = plan.meals.filter((meal) => meal.id !== mealId)
+    const next = keepAccepted(plan, meals)
+    setPlan(next)
+    if (meals.length) savePlan(userKey, next)
+    else clearPlan(userKey)
+  }
+
+  function startOver() {
+    clearPlan(userKey)
+    setPlan(null)
+    suggest()
+  }
+
   return (
     <Screen withTabBar>
-      <PageHeader title="This week" subtitle={mealPlan.summary} />
+      <PageHeader title="This week" subtitle={subtitle(plan, status)} />
 
-      <ul className="flex flex-col gap-3">
-        {mealPlan.meals.map((meal) => (
+      {status === 'loading' && <Planning />}
+      {status === 'error' && <PlanError onRetry={suggest} />}
+
+      {status === 'ready' && plan && (
+        <PlanBody
+          plan={plan}
+          demo={demo}
+          onOpen={setDetails}
+          onRemove={remove}
+          onStartOver={startOver}
+        />
+      )}
+
+      {suggestions && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Suggested meals"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-black/50 px-5"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-canvas p-5">
+            <h2 className="text-center text-lg font-semibold">Pick this week&apos;s meals</h2>
+            <p className="mb-3 text-center text-sm text-ink-muted">{suggestions.summary}</p>
+            <SwipeDeck
+              meals={suggestions.meals}
+              onDone={finishSwiping}
+              onOpen={setDetails}
+              paused={Boolean(details)}
+            />
+          </div>
+        </div>
+      )}
+
+      <MealDetails meal={details} onClose={() => setDetails(null)} />
+      <Outlet />
+    </Screen>
+  )
+}
+
+/** Title and chips. Tapping them opens the recipe sheet (not in the landing-page demo). */
+function MealSummary({ meal, onOpen }) {
+  const body = (
+    <>
+      <h2 className="mt-1.5 text-lg font-semibold">{meal.title}</h2>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {meal.uses.map((u) => (
+          <Chip key={u.label} variant={u.variant}>
+            {u.label}
+          </Chip>
+        ))}
+      </div>
+    </>
+  )
+  if (!onOpen) return body
+  return (
+    <button
+      type="button"
+      aria-label={`Recipe for ${meal.title}`}
+      className="block w-full text-left"
+      onClick={() => onOpen(meal)}
+    >
+      {body}
+      <span className="mt-2 block text-xs font-medium text-primary">
+        Recipe and shopping list ›
+      </span>
+    </button>
+  )
+}
+
+function subtitle(plan, status) {
+  if (status === 'loading') return 'Planning your week…'
+  if (!plan?.meals.length) return plan?.summary
+  const n = plan.meals.length
+  return `${n} meal${n === 1 ? '' : 's'} planned`
+}
+
+function Planning() {
+  return (
+    <div role="status" className="rounded-card bg-primary-soft p-4">
+      <p className="font-semibold">Finding meals that use your soonest-expiring food…</p>
+      <p className="mt-1.5 text-sm text-ink-muted">This can take up to half a minute.</p>
+    </div>
+  )
+}
+
+function PlanError({ onRetry }) {
+  return (
+    <div role="status" className="flex flex-col gap-3 rounded-card bg-urgent-bg p-4">
+      <p className="font-semibold text-urgent-fg">Couldn&apos;t make a meal plan right now.</p>
+      <p className="text-sm text-ink-muted">Check your connection, then try again in a minute.</p>
+      <Button variant="secondary" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  )
+}
+
+function PlanBody({ plan, demo, onOpen, onRemove, onStartOver }) {
+  if (!plan.meals.length) {
+    return (
+      <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4">
+        <p className="font-semibold">No meals picked yet.</p>
+        <p className="text-sm text-ink-muted">
+          {plan.summary || 'Get a fresh set of suggestions to choose from.'}
+        </p>
+        <Button onClick={onStartOver}>Get new suggestions</Button>
+        <Button to="/app/pantry" variant="secondary">
+          Go to pantry
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <ul aria-label="This week's meals" className="flex flex-col gap-3">
+        {plan.meals.map((meal) => (
           <li key={meal.id} className="rounded-card border border-line bg-surface p-4">
             <div className="flex items-center justify-between text-xs text-ink-muted">
               <span>{meal.when}</span>
-              <button type="button" className="text-sm font-medium text-primary">
-                Swap
-              </button>
+              {!demo && (
+                <button
+                  type="button"
+                  className="text-sm font-medium text-primary"
+                  aria-label={`Remove ${meal.title}`}
+                  onClick={() => onRemove(meal.id)}
+                >
+                  Remove
+                </button>
+              )}
             </div>
-            <h2 className="mt-1.5 text-lg font-semibold">{meal.title}</h2>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {meal.uses.map((u) => (
-                <Chip key={u.label} variant={u.variant}>
-                  {u.label}
-                </Chip>
-              ))}
-            </div>
+            <MealSummary meal={meal} onOpen={demo ? null : onOpen} />
           </li>
         ))}
       </ul>
-      <p className="mt-3 text-sm text-ink-muted">+ {mealPlan.moreDays} more days</p>
+      {plan.moreDays > 0 && (
+        <p className="mt-3 text-sm text-ink-muted">+ {plan.moreDays} more days</p>
+      )}
 
       <section className="mt-4 rounded-card bg-primary-soft p-4">
         <p className="font-semibold">
-          Only {mealPlan.extras.length} extras to buy: {mealPlan.extras.join(', ')}
+          {plan.extras.length
+            ? `Only ${plan.extras.length} extras to buy: ${plan.extras.join(', ')}`
+            : 'Nothing extra to buy'}
         </p>
-        <p className="mt-1.5 text-sm text-ink-muted">{mealPlan.critic}</p>
+        {plan.critic && <p className="mt-1.5 text-sm text-ink-muted">{plan.critic}</p>}
       </section>
 
       <Button to="/app/meals/check-in" variant="secondary" className="mt-6">
         Log what you used
       </Button>
-
-      <Outlet />
-    </Screen>
+      {!demo && (
+        <Button variant="secondary" className="mt-3" onClick={onStartOver}>
+          Get new suggestions
+        </Button>
+      )}
+    </>
   )
 }

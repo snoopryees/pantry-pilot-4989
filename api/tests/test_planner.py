@@ -183,20 +183,20 @@ def test_recipes_are_offered_in_the_prompt(monkeypatch):
 
     stir_fry = Recipe(id="2", title="Chicken stir-fry", ingredients=("chicken thighs", "spinach"))
     monkeypatch.setattr(graph, "get_llm", RecordingLLM)
-    monkeypatch.setattr(graph, "find_recipes", lambda names: [stir_fry])
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [stir_fry])
     add("Spinach, bagged", 1)
     add("Chicken thighs", 2)
 
     client.get("/plan")
 
-    assert "Recipe ideas from TheMealDB" in prompts[0]
-    assert "- Chicken stir-fry: chicken thighs, spinach" in prompts[0]
+    assert "Recipes from TheMealDB" in prompts[0]
+    assert "- [2] Chicken stir-fry: chicken thighs, spinach" in prompts[0]
 
 
 def test_recipes_are_searched_soonest_expiring_first(monkeypatch):
     searched: list[list[str]] = []
     use_fake_llm(monkeypatch, json.dumps(GOOD_PLAN))
-    monkeypatch.setattr(graph, "find_recipes", lambda names: searched.append(names) or [])
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: searched.append(names) or [])
     add("Penne pasta", None, storage="pantry")
     add("Chicken thighs", 2)
     add("Spinach, bagged", 1)
@@ -259,3 +259,166 @@ def test_unreachable_llm_gives_a_friendly_503_and_logs_the_cause(monkeypatch, ca
     # Setup hints and the raw error go to the server log, not to the person using the app.
     assert "api/.env" in caplog.text
     assert "ConnectError" in caplog.text
+
+
+def recording_llm(monkeypatch, reply: dict) -> list[str]:
+    """Make get_llm() return a fake that gives this reply and records every prompt."""
+    prompts: list[str] = []
+
+    class RecordingLLM:
+        def invoke(self, prompt):
+            prompts.append(prompt)
+            return AIMessage(content=json.dumps(reply))
+
+    monkeypatch.setattr(graph, "get_llm", RecordingLLM)
+    return prompts
+
+
+PAD_THAI = Recipe(id="10", title="Pad Thai", ingredients=("noodles", "peanuts", "egg"), area="Thai")
+GREEK_SALAD = Recipe(id="11", title="Greek salad", ingredients=("feta", "tomato"), area="Greek")
+CURRY = Recipe(id="12", title="Green curry", ingredients=("chicken", "coconut milk"), area="Thai")
+
+
+def test_recipes_that_break_an_allergy_never_reach_the_llm(monkeypatch):
+    prompts = recording_llm(monkeypatch, GOOD_PLAN)
+    monkeypatch.setattr(
+        graph, "find_recipes", lambda names, **kwargs: [PAD_THAI, GREEK_SALAD, CURRY]
+    )
+    pantry = [{"id": "1", "name": "Spinach, bagged", "storage": "fridge", "best_before": None}]
+
+    graph.run_planner(pantry, restrictions=["peanut", "dairy"])
+
+    assert "Pad Thai" not in prompts[0]  # peanuts
+    assert "Greek salad" not in prompts[0]  # feta is dairy
+    assert "[12] Green curry" in prompts[0]  # coconut milk isn't dairy
+
+
+def test_recipes_that_break_a_diet_are_dropped():
+    kept = graph.suitable_recipes([PAD_THAI, GREEK_SALAD, CURRY], ["vegetarian"], [])
+
+    assert [r.title for r in kept] == ["Pad Thai", "Greek salad"]
+
+
+def test_liked_cuisines_come_first_and_keep_their_order():
+    kept = graph.suitable_recipes([GREEK_SALAD, PAD_THAI, CURRY], [], ["thai"])
+
+    assert [r.title for r in kept] == ["Pad Thai", "Green curry", "Greek salad"]
+
+
+def test_meal_built_from_an_offered_recipe_carries_its_photo(monkeypatch):
+    curry = Recipe(
+        id="12",
+        title="Green curry",
+        ingredients=("chicken thighs", "spinach"),
+        image="https://www.themealdb.com/images/media/meals/curry.jpg",
+    )
+    plan = {
+        "meals": [
+            {**GOOD_PLAN["meals"][0], "title": "Green curry", "recipe_id": "12"},
+            {**GOOD_PLAN["meals"][0], "title": "Made-up dish", "recipe_id": "999"},
+        ],
+        "extras": ["soy sauce"],
+    }
+    recording_llm(monkeypatch, plan)
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [curry])
+    add("Spinach, bagged", 1)
+    add("Chicken thighs", 2)
+
+    meals = client.get("/plan").json()["meals"]
+
+    assert meals[0]["recipeId"] == "12"
+    assert meals[0]["image"] == curry.image
+    # An id we never offered is dropped, so the meal can't show another dish's photo.
+    assert meals[1]["recipeId"] is None
+    assert meals[1]["image"] is None
+
+
+def test_priority_is_allergy_then_diet_then_cuisine():
+    satay = Recipe(id="20", title="Chicken satay", ingredients=("chicken", "peanut"), area="Thai")
+    larb = Recipe(id="21", title="Pork larb", ingredients=("pork", "lime"), area="Thai")
+    tofu = Recipe(id="22", title="Tofu stir-fry", ingredients=("tofu", "rice"), area="Chinese")
+    salad = Recipe(id="23", title="Herb salad", ingredients=("lettuce", "mint"), area="Thai")
+
+    kept = graph.suitable_recipes(
+        [satay, larb, tofu, salad], restrictions=["peanut", "no pork"], cuisines=["thai"]
+    )
+
+    # Satay breaks the allergy, larb breaks the diet: both gone, however Thai they are.
+    # Of the rest, the Thai salad comes before the Chinese tofu.
+    assert [r.title for r in kept] == ["Herb salad", "Tofu stir-fry"]
+
+
+def test_grouped_cuisines_count_as_liked():
+    greek = Recipe(id="30", title="Greek salad", ingredients=("tomato",), area="Greek")
+    pasta = Recipe(id="31", title="Pasta", ingredients=("penne",), area="Italian")
+
+    kept = graph.suitable_recipes([pasta, greek], restrictions=[], cuisines=["mediterranean"])
+
+    assert [r.title for r in kept] == ["Greek salad", "Pasta"]
+
+
+def test_run_planner_searches_the_users_cuisines(monkeypatch):
+    use_fake_llm(monkeypatch, json.dumps(GOOD_PLAN))
+    calls: list[dict] = []
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: calls.append(kwargs) or [])
+    pantry = [{"id": "1", "name": "Spinach, bagged", "storage": "fridge", "best_before": None}]
+
+    graph.run_planner(pantry, cuisines=["korean", "thai"])
+
+    assert calls[0]["cuisines"] == ["korean", "thai"]
+
+
+def test_each_meal_says_what_you_have_and_what_to_buy(monkeypatch):
+    use_fake_llm(monkeypatch, json.dumps(GOOD_PLAN))  # spinach, chicken thigh, soy sauce
+    add("Spinach, bagged", 1)
+    add("Chicken thighs", 2)
+
+    meal = client.get("/plan").json()["meals"][0]
+
+    assert meal["have"] == ["spinach", "chicken thigh"]
+    assert meal["need"] == ["soy sauce"]
+
+
+def test_steps_come_from_the_recipe_when_there_is_one(monkeypatch):
+    curry = Recipe(
+        id="12",
+        title="Green curry",
+        ingredients=("chicken thighs", "spinach"),
+        steps=("Fry the paste.", "Add the chicken.", "Stir in the spinach."),
+    )
+    plan = {
+        "meals": [
+            {**GOOD_PLAN["meals"][0], "recipe_id": "12", "steps": ["LLM's own summary"]},
+            {**GOOD_PLAN["meals"][0], "title": "Quick stir-fry", "steps": ["Chop.", "Fry."]},
+        ],
+        "extras": ["soy sauce"],
+    }
+    recording_llm(monkeypatch, plan)
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [curry])
+    add("Spinach, bagged", 1)
+    add("Chicken thighs", 2)
+
+    from_recipe, invented = client.get("/plan").json()["meals"]
+
+    assert from_recipe["steps"] == ["Fry the paste.", "Add the chicken.", "Stir in the spinach."]
+    assert from_recipe["recipeUrl"] == "https://www.themealdb.com/meal/12"
+    assert invented["steps"] == ["Chop.", "Fry."]
+    assert invented["recipeUrl"] is None
+
+
+def test_steps_are_capped(monkeypatch):
+    plan = {"meals": [{**GOOD_PLAN["meals"][0], "steps": [f"Step {n}" for n in range(30)]}]}
+    use_fake_llm(monkeypatch, json.dumps({**GOOD_PLAN, **plan}))
+    add("Spinach, bagged", 1)
+    add("Chicken thighs", 2)
+
+    assert len(client.get("/plan").json()["meals"][0]["steps"]) == graph.MAX_STEPS
+
+
+def test_prompt_asks_for_steps(monkeypatch):
+    prompts = recording_llm(monkeypatch, GOOD_PLAN)
+    add("Spinach, bagged", 1)
+
+    client.get("/plan")
+
+    assert '"steps"' in prompts[0]

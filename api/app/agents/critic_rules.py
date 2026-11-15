@@ -24,11 +24,18 @@ _DAIRY = {
     "buttermilk",
     "cheddar",
     "cheese",
+    "brie",
     "cream",
+    "feta",
     "ghee",
+    "gouda",
+    "halloumi",
+    "mascarpone",
     "milk",
     "mozzarella",
+    "paneer",
     "parmesan",
+    "ricotta",
     "whey",
     "yogurt",
     "yoghurt",
@@ -171,9 +178,22 @@ def _is_stocked(ingredient: str, stock: list[set[str]]) -> bool:
     return bool(needed) and any(needed <= available for available in stock)
 
 
+def in_pantry(ingredient: str, pantry_names: list[str]) -> bool:
+    """Whether the pantry covers this ingredient, by the critic's strict word match."""
+    return _is_stocked(ingredient, [set(_normalize(name).split()) for name in pantry_names])
+
+
 def restrictions_for(preferences: Preferences) -> list[str]:
     """Everything the critic must keep out of a plan: allergies, custom allergies and diets."""
     return [*preferences.allergies, *preferences.custom_allergies, *preferences.diets]
+
+
+def first_clash(foods: list[str], restrictions: list[str]) -> str | None:
+    """The first restriction any of these foods breaks, or None if they all fit."""
+    for restriction in restrictions:
+        if any(_has_allergen(food, restriction) for food in foods):
+            return restriction
+    return None
 
 
 def check_plan(plan: MealPlan, pantry_names: list[str], restrictions: list[str]) -> list[str]:

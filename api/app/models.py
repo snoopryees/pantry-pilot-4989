@@ -119,6 +119,12 @@ class Meal(ApiModel):
     title: str
     uses: list[MealUse]
     ingredients: list[str] = []
+    recipe_id: str | None = None  # the TheMealDB recipe it was built from, if any
+    image: str | None = None  # that recipe's photo, for the swipe cards
+    recipe_url: str | None = None  # that recipe's page, with the full method and measures
+    have: list[str] = []  # ingredients already in the pantry
+    need: list[str] = []  # ingredients to buy
+    steps: list[str] = []  # how to make it
 
 
 class Preferences(ApiModel):

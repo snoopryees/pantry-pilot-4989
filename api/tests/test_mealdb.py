@@ -17,6 +17,7 @@ LOOKUP = {
                 "strMeal": "Spinach pie",
                 "strCategory": "Vegetarian",
                 "strArea": "Greek",
+                "strMealThumb": "https://www.themealdb.com/images/media/meals/pie.jpg",
                 "strIngredient1": "Spinach",
                 "strIngredient2": "Feta",
                 "strIngredient3": "",
@@ -78,6 +79,7 @@ def test_recipe_reads_ingredients_and_skips_blanks(requests):
     assert rec.title == "Spinach pie"
     assert rec.ingredients == ("spinach", "feta")
     assert rec.area == "Greek"
+    assert rec.image == "https://www.themealdb.com/images/media/meals/pie.jpg"
 
 
 def test_unknown_recipe_is_none(requests):
@@ -139,3 +141,119 @@ def test_stops_searching_once_the_network_is_down(requests, monkeypatch):
     mealdb.find_recipes(["Spinach, bagged", "Chicken thighs", "Milk"])
 
     assert len(calls) == 1  # not one slow timeout per pantry item
+
+
+THAI_LIST = {"meals": [{"idMeal": "3", "strMeal": "Pad see ew"}]}
+LOOKUP_THAI = {
+    "meals": [
+        {
+            "idMeal": "3",
+            "strMeal": "Pad see ew",
+            "strArea": "Thai",
+            "strIngredient1": "Rice noodles",
+            "strIngredient2": "Soy Sauce",
+        }
+    ]
+}
+
+
+@pytest.fixture
+def with_thai(monkeypatch, requests):
+    """Add a Thai area list and one Thai recipe to the canned TheMealDB answers."""
+    original = mealdb._get
+
+    def fake_get(path, params):
+        if path == "filter.php" and params.get("a") == "Thai":
+            requests.append((path, params))
+            return THAI_LIST
+        if path == "lookup.php" and params["i"] == "3":
+            requests.append((path, params))
+            return LOOKUP_THAI
+        return original(path, params)
+
+    monkeypatch.setattr(mealdb, "_get", fake_get)
+    mealdb.recipe_ids_for_area.cache_clear()
+    yield requests
+    mealdb.recipe_ids_for_area.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("cuisines", "areas"),
+    [
+        (["thai"], ["Thai"]),
+        (["north american"], ["American", "Canadian"]),
+        (
+            ["mediterranean", "middle eastern"],
+            ["Greek", "Spanish", "Moroccan", "Turkish", "Egyptian"],
+        ),
+        (["Italian", "italian"], ["Italian"]),
+    ],
+)
+def test_areas_for_maps_app_cuisines_to_themealdb_areas(cuisines, areas):
+    assert mealdb.areas_for(cuisines) == areas
+
+
+def test_favourite_cuisines_are_searched_and_ranked_first(with_thai):
+    # Pad see ew uses nothing in the pantry, but Thai is a favourite, so it still comes first.
+    recipes = mealdb.find_recipes(["Spinach, bagged", "Chicken thighs"], cuisines=["thai"])
+
+    assert [r.title for r in recipes] == ["Pad see ew", "Chicken stir-fry", "Spinach pie"]
+    assert ("filter.php", {"a": "Thai"}) in with_thai
+
+
+def test_without_cuisines_no_area_is_searched(with_thai):
+    mealdb.find_recipes(["Spinach, bagged"])
+
+    assert not [p for path, p in with_thai if path == "filter.php" and "a" in p]
+
+
+def test_only_a_few_areas_are_searched(monkeypatch, requests):
+    areas: list[str] = []
+
+    def fake_get(path, params):
+        if "a" in params:
+            areas.append(params["a"])
+        return {"meals": None}
+
+    monkeypatch.setattr(mealdb, "_get", fake_get)
+    mealdb.recipe_ids_for_area.cache_clear()
+
+    mealdb.find_recipes([], cuisines=["mediterranean", "thai", "indian"])
+
+    assert areas == ["Greek", "Spanish", "Moroccan", "Turkish"]
+
+
+@pytest.mark.parametrize(
+    ("instructions", "steps"),
+    [
+        (
+            "STEP 1\r\nHeat the oil.\r\n\r\nSTEP 2\r\nAdd the onions.",
+            ("Heat the oil.", "Add the onions."),
+        ),
+        ("1. Heat the oil.\n2. Add the onions.", ("Heat the oil.", "Add the onions.")),
+        (
+            "Heat the oil. Add the onions. Serve hot.",
+            ("Heat the oil.", "Add the onions.", "Serve hot."),
+        ),
+        ("", ()),
+    ],
+)
+def test_recipe_steps_from_themealdb_text(instructions, steps):
+    assert mealdb.recipe_steps(instructions) == steps
+
+
+def test_recipe_has_its_steps_and_page(monkeypatch, requests):
+    original = mealdb._get
+
+    def with_method(path, params):
+        data = original(path, params)
+        if path == "lookup.php" and data.get("meals"):
+            data = {"meals": [{**data["meals"][0], "strInstructions": "Mix.\r\nBake."}]}
+        return data
+
+    monkeypatch.setattr(mealdb, "_get", with_method)
+
+    rec = mealdb.recipe("1")
+
+    assert rec.steps == ("Mix.", "Bake.")
+    assert rec.url == "https://www.themealdb.com/meal/1"

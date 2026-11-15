@@ -92,7 +92,11 @@ export const api = {
       body: JSON.stringify({ outcome }),
     }).then(toPantryItem),
 
-  getPlan: () => withMock(() => request('/plan'), mock.mealPlan),
+  /**
+   * The AI planner's suggestions for this week. No mock fallback: made-up meals would look like a
+   * real plan, so a failure (no AI reachable, offline) shows an error on the Meals screen instead.
+   */
+  getPlan: () => request('/plan'),
 
   /** { onboarded, preferences }. `onboarded` is false until the first-sign-in prompt is saved. */
   getMe: () => withMock(() => request('/me'), mock.me),

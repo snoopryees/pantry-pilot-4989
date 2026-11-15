@@ -11,15 +11,17 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ValidationError
 
-from app.agents.critic_rules import check_plan
+from app.agents.critic_rules import check_plan, first_clash, in_pantry
 from app.llm.router import get_llm
 from app.models import ChipVariant, Meal, MealPlan, MealUse
-from app.services.mealdb import Recipe, find_recipes
+from app.services.mealdb import Recipe, areas_for, find_recipes
 
 MAX_REVISIONS = 3
 PLAN_DAYS = 7
 MAX_PROMPT_ITEMS = 40  # keeps the prompt small for the local Ollama model
 MAX_RECIPE_INGREDIENTS = 12  # per recipe in the prompt
+MAX_PROMPT_RECIPES = 8
+MAX_STEPS = 12  # per meal, so one odd recipe can't fill the screen
 
 
 class LLMUnavailableError(RuntimeError):
@@ -45,6 +47,8 @@ class DraftMeal(BaseModel):
     title: str
     ingredients: list[str]
     uses: list[str] = []  # pantry item names this meal uses up
+    recipe_id: str | None = None  # set when the meal is built from one of the offered recipes
+    steps: list[str] = []  # short method, used when the meal isn't from an offered recipe
 
 
 class DraftPlan(BaseModel):
@@ -155,26 +159,39 @@ Rules:
             "still use up the expiring items.\n"
         )
     if recipes:
-        prompt += "\nRecipe ideas from TheMealDB. Prefer these, and adapt them to the pantry:\n"
+        prompt += (
+            "\nRecipes from TheMealDB that already fit the household's allergies and diet, "
+            "best match first. Build the plan from these first, adapting them to the pantry, "
+            'and set "recipe_id" to the id in brackets. Only invent a meal (no "recipe_id") '
+            "when none of them fit:\n"
+        )
         for rec in recipes:
             shown = ", ".join(rec.ingredients[:MAX_RECIPE_INGREDIENTS])
-            prompt += f"- {rec.title}: {shown}\n"
+            style = f", {rec.area}" if rec.area else ""
+            prompt += f"- [{rec.id}] {rec.title}{style}: {shown}\n"
     if problems:
         prompt += "\nYour last plan was rejected. Fix these problems:\n"
         prompt += "\n".join(f"- {p}" for p in problems) + "\n"
 
     prompt += """
 Reply with JSON only, no other text, in exactly this shape:
-{"meals": [{"when": "...", "title": "...", "ingredients": ["..."], "uses": ["..."]}],
- "extras": ["..."]}"""
+{"meals": [{"when": "...", "title": "...", "ingredients": ["..."], "uses": ["..."],
+            "recipe_id": "..." or null, "steps": ["..."]}],
+ "extras": ["..."]}
+"steps" is 3 to 6 short cooking steps. Leave it [] when "recipe_id" is set."""
     return prompt
 
 
-def to_meal_plan(draft: DraftPlan, pantry: list[dict], today: date) -> MealPlan:
+def to_meal_plan(
+    draft: DraftPlan, pantry: list[dict], today: date, recipes: list[Recipe] | None = None
+) -> MealPlan:
     """Turn the LLM's draft into the app's MealPlan.
 
-    Day counts and chip colours come from the pantry data, never from the LLM.
+    Day counts and chip colours come from the pantry data, never from the LLM. A recipe id the LLM
+    made up (not one we offered) is dropped, so a meal never shows another dish's photo.
     """
+    offered = {rec.id: rec for rec in recipes or []}
+    pantry_names = [item["name"] for item in pantry]
     meals = []
     used_ids: set[str] = set()
     for i, draft_meal in enumerate(draft.meals, start=1):
@@ -184,6 +201,9 @@ def to_meal_plan(draft: DraftPlan, pantry: list[dict], today: date) -> MealPlan:
             if item is not None:
                 uses.append(_use_chip(item, today))
                 used_ids.add(item["id"])
+        source = offered.get(draft_meal.recipe_id or "")
+        # TheMealDB's own method beats the LLM's summary when the meal is built from a recipe.
+        steps = list(source.steps) if source and source.steps else draft_meal.steps
         meals.append(
             Meal(
                 id=f"meal{i}",
@@ -191,6 +211,12 @@ def to_meal_plan(draft: DraftPlan, pantry: list[dict], today: date) -> MealPlan:
                 title=draft_meal.title,
                 uses=uses,
                 ingredients=draft_meal.ingredients,
+                recipe_id=source.id if source else None,
+                image=(source.image or None) if source else None,
+                recipe_url=source.url if source else None,
+                have=[x for x in draft_meal.ingredients if in_pantry(x, pantry_names)],
+                need=[x for x in draft_meal.ingredients if not in_pantry(x, pantry_names)],
+                steps=steps[:MAX_STEPS],
             )
         )
 
@@ -245,7 +271,8 @@ def planner(state: PlanState) -> PlanState:
             "reply_error": f"your reply wasn't JSON in the required shape ({reason})",
         }
 
-    return {"plan": to_meal_plan(draft, pantry, today), "revisions": revisions, "reply_error": None}
+    plan = to_meal_plan(draft, pantry, today, state.get("recipes", []))
+    return {"plan": plan, "revisions": revisions, "reply_error": None}
 
 
 def critic(state: PlanState) -> PlanState:
@@ -286,6 +313,29 @@ def build_graph():
 _graph = build_graph()
 
 
+def suitable_recipes(
+    recipes: list[Recipe], restrictions: list[str] | None, cuisines: list[str] | None
+) -> list[Recipe]:
+    """Recipes worth offering the LLM, in priority order:
+
+    1. Allergies: a recipe with any of them is removed.
+    2. Diets: a recipe that breaks one is removed.
+    3. Cuisines: recipes from the user's favourite cuisines come first.
+    4. Then the best pantry match (the order find_recipes gave), as the sort is stable.
+
+    The filters are plain code, like the critic, so the LLM never sees a recipe it mustn't use.
+    `restrictions` lists allergies before diets (see restrictions_for), and both remove a recipe.
+    """
+    fits = [
+        rec
+        for rec in recipes
+        if first_clash([rec.title, *rec.ingredients], restrictions or []) is None
+    ]
+    liked = {area.lower() for area in areas_for(cuisines or [])}
+    fits.sort(key=lambda rec: rec.area.strip().lower() not in liked)
+    return fits[:MAX_PROMPT_RECIPES]
+
+
 def run_planner(
     pantry: list[dict],
     restrictions: list[str] | None = None,
@@ -295,7 +345,11 @@ def run_planner(
         return MealPlan(summary="Add food to your pantry to get a meal plan", meals=[])
     # Fetch recipes once, not on every retry. No internet means no recipes, not an error.
     ranked_names = [item["name"] for item in rank_by_expiry(pantry, date.today())]
-    recipes = find_recipes(ranked_names)
+    recipes = suitable_recipes(
+        find_recipes(ranked_names, cuisines=cuisines or [], limit=MAX_PROMPT_RECIPES * 2),
+        restrictions,
+        cuisines,
+    )
     result = _graph.invoke(
         {
             "pantry": pantry,

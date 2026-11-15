@@ -9,6 +9,7 @@ Successful calls are cached for the life of the server. A network problem return
 the planner still works offline, and isn't cached, so recipes come back once the network does.
 """
 
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -28,6 +29,13 @@ class Recipe:
     ingredients: tuple[str, ...]
     category: str = ""
     area: str = ""
+    image: str = ""  # TheMealDB photo URL
+    steps: tuple[str, ...] = ()  # the method, one step per item
+
+    @property
+    def url(self) -> str:
+        """The recipe's page on TheMealDB, with the full method and measures."""
+        return f"https://www.themealdb.com/meal/{self.id}"
 
 
 # What a failed TheMealDB call raises (ValueError covers a reply that isn't JSON).
@@ -66,6 +74,38 @@ def recipe_ids_for(ingredient: str) -> tuple[str, ...]:
     return tuple(meal["idMeal"] for meal in meals)
 
 
+# The app's cuisine choices (web/src/data/preferences.js) as TheMealDB "areas". A cuisine not
+# listed here is tried as one area of the same name; an area TheMealDB doesn't have finds nothing.
+CUISINE_AREAS: dict[str, tuple[str, ...]] = {
+    "mediterranean": ("Greek", "Spanish", "Moroccan", "Turkish"),
+    "middle eastern": ("Egyptian", "Turkish"),
+    "north american": ("American", "Canadian"),
+}
+MAX_AREAS = 4  # areas searched per plan, to keep the number of requests small
+
+
+def areas_for(cuisines: list[str] | tuple[str, ...]) -> list[str]:
+    """TheMealDB areas for the user's cuisines, in the user's order, without repeats.
+
+    "thai" -> ["Thai"]; "north american" -> ["American", "Canadian"].
+    """
+    areas: list[str] = []
+    for cuisine in cuisines:
+        key = cuisine.strip().lower()
+        for area in CUISINE_AREAS.get(key, (key.title(),)):
+            if area not in areas:
+                areas.append(area)
+    return areas
+
+
+@lru_cache(maxsize=64)
+def recipe_ids_for_area(area: str) -> tuple[str, ...]:
+    """Recipe ids from one TheMealDB area (cuisine), such as Thai or Italian."""
+    data = _get("filter.php", {"a": area})
+    meals = (data or {}).get("meals") or []
+    return tuple(meal["idMeal"] for meal in meals)
+
+
 @lru_cache(maxsize=512)
 def recipe(recipe_id: str) -> Recipe | None:
     """Full recipe by id, or None if it can't be fetched."""
@@ -85,7 +125,28 @@ def recipe(recipe_id: str) -> Recipe | None:
         ingredients=tuple(ingredients),
         category=meal.get("strCategory") or "",
         area=meal.get("strArea") or "",
+        image=meal.get("strMealThumb") or "",
+        steps=recipe_steps(meal.get("strInstructions") or ""),
     )
+
+
+_STEP_LABEL = re.compile(r"^(step\s*\d+|\d+)[.):]?$", re.IGNORECASE)
+_STEP_NUMBER = re.compile(r"^(step\s*)?\d+[.):]\s+", re.IGNORECASE)
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+
+
+def recipe_steps(instructions: str) -> tuple[str, ...]:
+    """TheMealDB's free-text method as a list of steps.
+
+    It comes as lines ("STEP 1", then the step), numbered lines, or one long paragraph. Labels
+    and numbers are dropped (the app numbers the steps), and a lone paragraph is split into
+    sentences.
+    """
+    lines = [line.strip() for line in instructions.splitlines()]
+    steps = [_STEP_NUMBER.sub("", line) for line in lines if line and not _STEP_LABEL.match(line)]
+    if len(steps) == 1:
+        steps = _SENTENCE_END.split(steps[0])
+    return tuple(step for step in steps if step)
 
 
 def _pantry_overlap(rec: Recipe, pantry_words: list[set[str]]) -> int:
@@ -95,15 +156,28 @@ def _pantry_overlap(rec: Recipe, pantry_words: list[set[str]]) -> int:
 
 
 def find_recipes(
-    ranked_names: list[str], items_to_search: int = 5, per_item: int = 3, limit: int = 8
+    ranked_names: list[str],
+    cuisines: list[str] | tuple[str, ...] = (),
+    items_to_search: int = 5,
+    per_item: int = 3,
+    per_area: int = 4,
+    limit: int = 8,
 ) -> list[Recipe]:
-    """Recipes for the soonest-expiring pantry items, best pantry match first.
+    """Recipes from the user's favourite cuisines and for the soonest-expiring pantry items.
 
-    `ranked_names` must already be sorted soonest-expiring first. Only the first few items are
-    searched, to keep the number of requests small.
+    Ranked liked cuisine first, then by how many pantry items a recipe uses. `ranked_names` must
+    already be sorted soonest-expiring first. Only a few items and areas are searched, to keep the
+    number of requests small. Allergies and diets are not checked here: see suitable_recipes.
     """
     found: dict[str, Recipe] = {}
+    liked_areas = areas_for(cuisines)
     try:
+        # Cuisines first, so they're in hand even if the network gives out part way.
+        for area in liked_areas[:MAX_AREAS]:
+            for recipe_id in recipe_ids_for_area(area)[:per_area]:
+                rec = recipe(recipe_id)
+                if rec is not None:
+                    found[rec.id] = rec
         for name in ranked_names[:items_to_search]:
             for query in ingredient_queries(name):
                 ids = recipe_ids_for(query)
@@ -117,5 +191,9 @@ def find_recipes(
         pass  # TheMealDB is unreachable: plan with the recipes found so far, maybe none
 
     pantry_words = [set(words(name)) for name in ranked_names]
-    ranked = sorted(found.values(), key=lambda r: _pantry_overlap(r, pantry_words), reverse=True)
-    return ranked[:limit]
+    liked = {area.lower() for area in liked_areas}
+
+    def rank(rec: Recipe) -> tuple[bool, int]:
+        return (rec.area.lower() in liked, _pantry_overlap(rec, pantry_words))
+
+    return sorted(found.values(), key=rank, reverse=True)[:limit]

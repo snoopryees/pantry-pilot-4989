@@ -151,3 +151,17 @@ def test_restrictions_combine_allergies_custom_allergies_and_diets():
     )
 
     assert restrictions_for(prefs) == ["egg", "kiwi", "vegan"]
+
+
+def test_first_clash_names_the_broken_restriction():
+    from app.agents.critic_rules import first_clash
+
+    assert first_clash(["Pad Thai", "peanuts"], ["dairy", "peanut"]) == "peanut"
+    assert first_clash(["Green curry", "coconut milk"], ["dairy"]) is None
+
+
+def test_named_cheeses_count_as_dairy():
+    from app.agents.critic_rules import first_clash
+
+    for cheese in ("feta", "ricotta", "paneer", "halloumi", "brie", "gouda", "mascarpone"):
+        assert first_clash([cheese], ["dairy"]) == "dairy", cheese
