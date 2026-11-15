@@ -1,19 +1,31 @@
 """Turn the item codes printed on receipts into barcodes we can look up.
 
-Walmart and WinCo print a code without the barcode's final check digit, sometimes padded with
-zeros and followed by tax-flag letters: "007874235191 F" is the barcode 0078742351919. Some other
-stores print the complete 13-digit barcode, which is kept if its check digit is right. Only use
-this on codes read from receipts, because a full 12-digit UPC would be treated as missing a digit.
+How a store prints its codes depends on the store, so the parser takes a receipt format:
+
+- "default": Walmart US and WinCo print a code without the barcode's final check digit, sometimes
+  padded with zeros and followed by tax-flag letters: "007874235191 F" is the barcode
+  0078742351919. Some other stores print the complete 13-digit barcode, which is kept if its check
+  digit is right.
+- "walmart_ca": Walmart Canada prints the 12-digit UPC-A with a 0 where the check digit goes:
+  "627735267970 D" is the UPC-A 627735267975 (barcode 0627735267975).
+- "costco": Costco prints its own item numbers ("1704012 WELCH'S 60CT"), which aren't barcodes,
+  so the item has to be found by its name instead.
+
+`detect_receipt_format` picks the format from the receipt's text. Only use the parser on codes
+read from receipts, because a full 12-digit UPC would be treated as missing a digit.
 """
 
 import re
 from typing import Literal, NamedTuple
 
-CodeKind = Literal["barcode", "plu", "store", "coupon", "unknown"]
+CodeKind = Literal["barcode", "plu", "store", "coupon", "item_number", "unknown"]
+ReceiptFormat = Literal["default", "walmart_ca", "costco"]
 
 _PRINTED = re.compile(r"(\d+)\s*[A-Za-z]{0,2}")
 _STORE_PREFIXES = ("02", "04", "2")  # GS1 restricted ranges: store-weighed and in-store items
 _COUPON_PREFIX = "05"
+_CANADIAN_POSTAL_CODE = re.compile(r"\b[A-Z]\d[A-Z] ?\d[A-Z]\d\b")
+_CANADIAN_TAX = re.compile(r"\b(GST|PST|HST)\b")
 
 
 class ReceiptCode(NamedTuple):
@@ -26,7 +38,43 @@ def _check_digit(first_twelve: str) -> str:
     return str(-total % 10)
 
 
-def parse_receipt_code(printed: str) -> ReceiptCode:
+def detect_receipt_format(text: str) -> ReceiptFormat:
+    """Which store format a receipt's text is in. Unknown stores get "default"."""
+    lowered = text.lower()
+    if "costco" in lowered:
+        return "costco"
+    canadian = (
+        "walmart.ca" in lowered
+        or _CANADIAN_POSTAL_CODE.search(text.upper()) is not None
+        or _CANADIAN_TAX.search(text.upper()) is not None
+    )
+    if "walmart" in lowered and canadian:
+        return "walmart_ca"
+    return "default"
+
+
+def _classify(body: str) -> ReceiptCode:
+    """A barcode from the first 12 digits of its 13-digit form, unless it can't be looked up."""
+    if body.startswith(_STORE_PREFIXES):
+        return ReceiptCode("store", body)
+    if body.startswith(_COUPON_PREFIX):
+        return ReceiptCode("coupon", body)
+    return ReceiptCode("barcode", body + _check_digit(body))
+
+
+def _walmart_ca(digits: str) -> ReceiptCode | None:
+    """A Walmart Canada UPC-A, or None to fall back to the default rules."""
+    if len(digits) != 12:
+        return None
+    upc_first_eleven = digits[:11]
+    body = "0" + upc_first_eleven
+    # The last digit is printed as 0. A complete UPC-A, with its real check digit, also works.
+    if digits[11] not in ("0", _check_digit(body)):
+        return ReceiptCode("unknown", digits)
+    return _classify(body)
+
+
+def parse_receipt_code(printed: str, fmt: ReceiptFormat = "default") -> ReceiptCode:
     """Classify a printed code. Only kind "barcode" has a value worth looking up."""
     cleaned = printed.strip()
     match = _PRINTED.fullmatch(cleaned)
@@ -34,6 +82,11 @@ def parse_receipt_code(printed: str) -> ReceiptCode:
         return ReceiptCode("unknown", cleaned)
 
     digits = match[1]
+    if fmt == "costco":
+        return ReceiptCode("item_number", digits)
+    if fmt == "walmart_ca" and (code := _walmart_ca(digits)) is not None:
+        return code
+
     significant = digits.lstrip("0")
     if len(significant) in (4, 5):
         return ReceiptCode("plu", significant)
@@ -43,8 +96,4 @@ def parse_receipt_code(printed: str) -> ReceiptCode:
     body = digits[:12].zfill(12)
     if len(digits) == 13 and digits[12] != _check_digit(body):
         return ReceiptCode("unknown", cleaned)
-    if body.startswith(_STORE_PREFIXES):
-        return ReceiptCode("store", body)
-    if body.startswith(_COUPON_PREFIX):
-        return ReceiptCode("coupon", body)
-    return ReceiptCode("barcode", body + _check_digit(body))
+    return _classify(body)

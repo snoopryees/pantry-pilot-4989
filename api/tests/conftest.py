@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 from app.auth import get_current_user_id
 from app.db import Base, get_session
 from app.main import app
+from app.services import openfoodfacts
 
 TEST_USER = "test-user"
 
@@ -56,6 +57,14 @@ def no_real_llm(monkeypatch: pytest.MonkeyPatch) -> None:
         raise RuntimeError("Tests must not call a real LLM. Patch app.agents.graph.get_llm.")
 
     monkeypatch.setattr("app.agents.graph.get_llm", refuse)
+
+
+@pytest.fixture(autouse=True)
+def fresh_off_cache() -> Iterator[None]:
+    """Each test starts with an empty Open Food Facts cache, so answers don't leak between tests."""
+    openfoodfacts.clear_cache()
+    yield
+    openfoodfacts.clear_cache()
 
 
 @pytest.fixture(autouse=True)

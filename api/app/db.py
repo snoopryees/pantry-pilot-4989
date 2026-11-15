@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import JSON, DateTime, ForeignKey, create_engine, event
@@ -65,16 +65,43 @@ class PantryItemRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     thawed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the item first went into the freezer. Refreezing doesn't restart its freezer time.
+    frozen_on: Mapped[date | None]
+    # Fridge days a thawed item had left when it was refrozen. The next thaw gives back only
+    # these, so a freeze/thaw cycle pauses the after-thawing clock instead of restarting it.
+    thawed_days_left: Mapped[int | None]
+
+    @property
+    def thawed(self) -> bool:
+        return self.thawed_at is not None
+
+    @property
+    def frozen_since(self) -> date:
+        """When the freezer time started. Items added straight to the freezer count from then."""
+        if self.frozen_on is not None:
+            return self.frozen_on
+        if self.purchased_on is not None:
+            return self.purchased_on
+        return (self.created_at or _now()).date()
 
     @property
     def freezer_days(self) -> int | None:
         """How long freezing this item would keep it, if that's worth suggesting.
 
-        Thawed items don't qualify: freezing again would restart their date every time.
+        A thawed item (thawed in the fridge, the only way the app thaws) can be refrozen while
+        it's still within its after-thawing date. Its freezer time counts from when it was
+        first frozen, so freeze/thaw cycles never stretch it.
         """
-        if self.storage == "freezer" or self.thawed_at is not None:
+        if self.storage == "freezer":
             return None
-        return freezer_days(self.name, self.storage)
+        days = freezer_days(self.name, self.storage)
+        if days is None or not self.thawed:
+            return days
+        today = date.today()
+        if self.best_before is None or self.best_before < today:
+            return None
+        left = (self.frozen_since + timedelta(days=days) - today).days
+        return left if left > 0 else None
 
 
 class ItemLogRow(Base):
@@ -99,4 +126,25 @@ class UserPreferencesRow(Base):
     custom_allergies: Mapped[list[str]] = mapped_column(JSON, default=list)
     diets: Mapped[list[str]] = mapped_column(JSON, default=list)
     cuisines: Mapped[list[str]] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ShoppingSettingsRow(Base):
+    """How the user shops: their usual weekday, a date that overrides it, and whether meals may
+    count on what they'll buy. See app/services/shopping.py for how the next trip is worked out.
+
+    Kept apart from user_preferences: saving preferences replaces them all, and a row there means
+    onboarding is done.
+    """
+
+    __tablename__ = "shopping_settings"
+
+    # Supabase auth user id, like PantryItemRow.user_id.
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    shopping_weekday: Mapped[int | None]  # 0 is Monday, like date.weekday()
+    shopping_every_weeks: Mapped[int] = mapped_column(default=1)  # 1 to 4
+    shopping_on: Mapped[date | None]  # a date the user picked for the next trip
+    shopping_on_saved: Mapped[date | None]  # when they picked it
+    last_shopped_on: Mapped[date | None]  # the last "I went shopping" (receipts count too)
+    plan_with_groceries: Mapped[bool] = mapped_column(default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

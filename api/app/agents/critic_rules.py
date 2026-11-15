@@ -196,9 +196,19 @@ def first_clash(foods: list[str], restrictions: list[str]) -> str | None:
     return None
 
 
-def check_plan(plan: MealPlan, pantry_names: list[str], restrictions: list[str]) -> list[str]:
-    """Return every problem with the plan. An empty list means it passed."""
-    stock = [set(_normalize(name).split()) for name in [*pantry_names, *plan.extras]]
+def check_plan(
+    plan: MealPlan,
+    pantry_names: list[str],
+    restrictions: list[str],
+    groceries_from_day: int | None = 0,
+) -> list[str]:
+    """Return every problem with the plan. An empty list means it passed.
+
+    Meals before `groceries_from_day` (the shopping trip) may use only the pantry. None means no
+    meal may use the grocery list.
+    """
+    pantry_stock = [set(_normalize(name).split()) for name in pantry_names]
+    grocery_stock = [set(_normalize(name).split()) for name in plan.extras]
     problems: list[str] = []
 
     for meal in plan.meals:
@@ -210,8 +220,21 @@ def check_plan(plan: MealPlan, pantry_names: list[str], restrictions: list[str])
                     clash = "doesn't fit" if _normalize(restriction) in DIETS else "contains"
                     problems.append(f'"{meal.title}" {clash} {restriction}: {food}')
                     break
+        can_use_groceries = groceries_from_day is not None and meal.day >= groceries_from_day
         for ingredient in meal.ingredients:
-            if not _is_stocked(ingredient, stock):
+            if _is_stocked(ingredient, pantry_stock):
+                continue
+            if not _is_stocked(ingredient, grocery_stock):
                 problems.append(f'"{meal.title}" needs {ingredient}, which is not in the pantry')
+            elif groceries_from_day is None:
+                problems.append(
+                    f'"{meal.title}" needs {ingredient} from the grocery list, but meals must use '
+                    "only what's in the pantry"
+                )
+            elif not can_use_groceries:
+                problems.append(
+                    f'"{meal.title}" ({meal.when}) needs {ingredient} from the grocery list, '
+                    "before the shopping trip"
+                )
 
     return problems

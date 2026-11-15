@@ -38,3 +38,4 @@
 ## Stats from the proposal
 - Love Food Hate Waste Canada: https://lovefoodhatewaste.ca/about/food-waste/
 - City of Toronto food waste: https://www.toronto.ca/services-payments/water-environment/live-green-toronto/rethink-food/food-waste/
+- Second Harvest, *The Avoidable Crisis of Food Waste: Update* (Oct 2024), source of the landing page's 46% stat: https://www.secondharvest.ca/post/new-report-from-second-harvest-reveals-canadas-58-billion-food-waste-problem

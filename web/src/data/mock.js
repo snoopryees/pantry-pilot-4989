@@ -6,7 +6,7 @@ import { addDays } from '../lib/expiry'
  * @typedef {{
  *   id: string, name: string, storage: Storage, bestBefore: Date | null,
  *   note: string, source: 'upc' | 'plu' | 'detector' | 'manual', upc?: string,
- *   purchasedOn?: Date | null, freezerDays?: number | null
+ *   purchasedOn?: Date | null, freezerDays?: number | null, thawed?: boolean
  * }} PantryItem
  */
 
@@ -85,39 +85,46 @@ export const pantryItems = [
 
 export const pantryStats = { items: 23, expiringSoon: 4, toCheck: 2 }
 
+const SPOILS_FAST = 'Spoils fast. Add the package date?'
+
+/** A receipt line: what POST /receipts reads, ready to add to the pantry. */
+const receiptLine = (id, name, storage, days, extra = {}) => ({
+  id,
+  name,
+  storage,
+  bestBefore: days == null ? null : addDays(days),
+  source: 'upc',
+  upc: null,
+  note: '',
+  review: null,
+  ...extra,
+})
+
+/** Same shape as POST /receipts (`review` is "name", "date" or null). */
 export const receiptResult = {
   store: 'Walmart',
-  date: 'Oct 21',
+  purchasedOn: addDays(0),
   itemsRead: 12,
   needsReview: [
-    {
-      id: 'r1',
-      name: 'Unknown item',
+    receiptLine('r1', 'Unknown item', 'pantry', null, {
+      upc: '0628915004417',
       note: 'UPC 0628915004417 not in Open Food Facts',
-      chip: { variant: 'neutral', label: 'Name it' },
-    },
-    {
-      id: 'r2',
-      name: 'Chicken thighs',
-      note: 'Spoils fast. Add the package date?',
-      chip: { variant: 'urgent', label: 'Add date' },
-    },
-    {
-      id: 'r3',
-      name: 'Spinach, bagged',
-      note: 'Spoils fast. Add the package date?',
-      chip: { variant: 'urgent', label: 'Add date' },
-    },
+      review: 'name',
+    }),
+    receiptLine('r2', 'Chicken thighs', 'fridge', 2, { note: SPOILS_FAST, review: 'date' }),
+    receiptLine('r3', 'Spinach, bagged', 'fridge', 5, { note: SPOILS_FAST, review: 'date' }),
   ],
   matched: [
-    {
-      id: 'm1',
-      name: 'Milk 2%, 4 L',
-      note: 'Fridge · est. best-before Oct 28',
-      chip: { variant: 'fresh', label: '7 days' },
-    },
+    receiptLine('m1', 'Milk 2%, 4 L', 'fridge', 7, { upc: '0055872004004' }),
+    receiptLine('m2', 'Large eggs, 12', 'fridge', 28),
+    receiptLine('m3', 'Whole wheat bread', 'pantry', 5),
+    receiptLine('m4', 'Bananas', 'pantry', 4, { source: 'plu', upc: '4011' }),
+    receiptLine('m5', 'Cheddar cheese', 'fridge', 28),
+    receiptLine('m6', 'Greek yogurt', 'fridge', 10),
+    receiptLine('m7', 'Long grain rice', 'pantry', 365),
+    receiptLine('m8', 'Spaghetti', 'pantry', 365),
+    receiptLine('m9', 'Gala apples', 'fridge', 28, { source: 'plu', upc: '4133' }),
   ],
-  moreMatched: 8,
 }
 
 export const detections = [
@@ -141,6 +148,10 @@ export const looseItems = [
   },
 ]
 
+/**
+ * GET /plan. `day` 0 is tonight. `groceryList` is ranked by how soon the food each item helps use
+ * expires, and `extras` holds the same names. `shoppingOn` is a Date (or null) after the client.
+ */
 export const mealPlan = {
   summary: 'Uses 9 of the 11 items expiring this week',
   meals: [
@@ -152,6 +163,9 @@ export const mealPlan = {
         { label: 'Spinach · 1 day', variant: 'urgent' },
         { label: 'Chicken · 2 days', variant: 'urgent' },
       ],
+      ingredients: ['spinach', 'chicken', 'soy sauce'],
+      day: 0,
+      afterShopping: false,
     },
     {
       id: 'meal2',
@@ -161,21 +175,49 @@ export const mealPlan = {
         { label: 'Milk · 4 days', variant: 'soon' },
         { label: 'Tomatoes · 5 days', variant: 'fresh' },
       ],
+      ingredients: ['milk', 'tomatoes', 'pasta'],
+      day: 1,
+      afterShopping: false,
     },
     {
       id: 'meal3',
-      when: 'Thu · Breakfast',
+      when: 'Thu · Dinner',
       title: 'Banana oat pancakes',
       uses: [
         { label: 'Bananas · 4 days', variant: 'soon' },
         { label: 'Milk · 4 days', variant: 'soon' },
       ],
+      ingredients: ['bananas', 'milk', 'oats'],
+      day: 2,
+      afterShopping: false,
     },
   ],
   moreDays: 4,
   extras: ['soy sauce', 'oats'],
+  groceryList: [
+    { name: 'soy sauce', helpsUse: [{ label: 'Spinach · 1 day', variant: 'urgent' }] },
+    { name: 'oats', helpsUse: [{ label: 'Bananas · 4 days', variant: 'soon' }] },
+  ],
+  shoppingOn: null,
+  planWithGroceries: true,
   critic:
     'Checked: every ingredient is in your pantry or list, and none match your allergies or diet.',
+}
+
+/**
+ * GET /me/shopping, before a usual day is picked. `shoppingWeekday` is 0 for Monday, `shoppingOn`
+ * a picked date that overrides it. `tripStatus` is 'scheduled', 'override', 'overdue' (the usual
+ * day passed with no receipt, so the next trip is assumed tomorrow) or 'none'. The client turns
+ * the dates into Dates.
+ */
+export const shopping = {
+  shoppingWeekday: null,
+  shoppingEveryWeeks: 1,
+  shoppingOn: null,
+  planWithGroceries: true,
+  nextTrip: null,
+  tripStatus: 'none',
+  lastTrip: null,
 }
 
 /**

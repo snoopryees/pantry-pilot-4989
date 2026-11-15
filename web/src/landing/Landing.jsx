@@ -298,7 +298,7 @@ function FloatingCard({ large = false, className = '' }) {
 const STATS = [
   ['140 kg', 'of edible food is wasted by the average Canadian household each year'],
   ['$1,300+', 'is what that wasted food costs a household every year'],
-  ['47%', 'of Toronto household food waste is avoidable'],
+  ['46%', 'of all food in Canada is wasted every year'],
 ]
 
 function Stats() {
@@ -318,7 +318,7 @@ function Stats() {
           ))}
         </dl>
         <p className="text-xs font-medium text-on-primary-subtle">
-          Sources: Love Food Hate Waste Canada; City of Toronto
+          Sources: Love Food Hate Waste Canada; Second Harvest
         </p>
       </div>
     </section>

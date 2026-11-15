@@ -33,11 +33,20 @@ export function expiryLabel(days) {
 }
 
 const shortDate = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric' })
+const shortDateWithYear = new Intl.DateTimeFormat('en-CA', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+})
 const longDate = new Intl.DateTimeFormat('en-CA', {
   weekday: 'long',
   month: 'short',
   day: 'numeric',
 })
 
-export const formatShortDate = (date) => shortDate.format(new Date(date))
+/** "Nov 13", or "Nov 13, 2027" outside this year, so a date a year away doesn't look like today. */
+export function formatShortDate(date, today = new Date()) {
+  const d = new Date(date)
+  return (d.getFullYear() === today.getFullYear() ? shortDate : shortDateWithYear).format(d)
+}
 export const formatLongDate = (date) => longDate.format(new Date(date))

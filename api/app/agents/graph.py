@@ -5,7 +5,7 @@ checks ingredients and allergens in code, not in the prompt.
 """
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -13,7 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.agents.critic_rules import check_plan, first_clash, in_pantry
 from app.llm.router import get_llm
-from app.models import ChipVariant, Meal, MealPlan, MealUse
+from app.models import ChipVariant, GroceryItem, Meal, MealPlan, MealUse
 from app.services.mealdb import Recipe, areas_for, find_recipes
 
 MAX_REVISIONS = 3
@@ -33,6 +33,8 @@ class PlanState(TypedDict, total=False):
     restrictions: list[str]
     cuisines: list[str]
     recipes: list[Recipe]
+    shopping_day: int | None  # days from today to the next shopping trip, if one is set
+    plan_with_groceries: bool
     plan: MealPlan | None
     problems: list[str]
     reply_error: str | None  # why the last LLM reply couldn't be read, so the retry can fix it
@@ -43,7 +45,8 @@ class PlanState(TypedDict, total=False):
 
 
 class DraftMeal(BaseModel):
-    when: str
+    day: int | None = None  # 0 is tonight. Missing means the meals are one a day, in order.
+    when: str = ""  # ignored: the label is built from `day`
     title: str
     ingredients: list[str]
     uses: list[str] = []  # pantry item names this meal uses up
@@ -51,9 +54,15 @@ class DraftMeal(BaseModel):
     steps: list[str] = []  # short method, used when the meal isn't from an offered recipe
 
 
+class DraftGrocery(BaseModel):
+    item: str
+    uses: list[str] = []  # pantry item names this purchase helps use up
+
+
 class DraftPlan(BaseModel):
     meals: list[DraftMeal]
-    extras: list[str] = []
+    groceries: list[DraftGrocery] = []
+    extras: list[str] = []  # older reply shape: groceries with no pantry items attached
 
 
 # --- Helpers ---
@@ -111,6 +120,24 @@ def _days_label(days: int) -> str:
     return "1 day" if days == 1 else f"{days} days"
 
 
+def groceries_from_day(shopping_day: int | None, plan_with_groceries: bool) -> int | None:
+    """The first day a meal may use groceries, or None if no meal may.
+
+    Without a shopping date, groceries can be used from tonight (the household buys the few
+    extras whenever). With the setting off, every meal uses only what's in the pantry.
+    """
+    if not plan_with_groceries:
+        return None
+    return shopping_day or 0
+
+
+def meal_label(day: int, today: date) -> str:
+    """'Tonight · Dinner' or 'Thu · Dinner'."""
+    if day == 0:
+        return "Tonight · Dinner"
+    return f"{(today + timedelta(days=day)).strftime('%a')} · Dinner"
+
+
 def _find_item(name: str, pantry: list[dict]) -> dict | None:
     wanted = name.strip().lower()
     return next((item for item in pantry if item["name"].strip().lower() == wanted), None)
@@ -131,6 +158,8 @@ def build_prompt(
     today: date,
     recipes: list[Recipe] | None = None,
     cuisines: list[str] | None = None,
+    shopping_day: int | None = None,
+    plan_with_groceries: bool = True,
 ) -> str:
     lines = []
     for item in ranked[:MAX_PROMPT_ITEMS]:
@@ -146,11 +175,29 @@ Pantry, soonest-expiring first:
 {pantry_list}
 
 Rules:
-- Every ingredient must be either a pantry item (use its exact name) or listed in "extras".
-- Keep "extras" short: only things the household must buy.
+- "day" is 0 for tonight, 1 for tomorrow, up to {PLAN_DAYS - 1}. Plan one dinner per day.
+- Every ingredient must be either a pantry item (use its exact name) or listed in "groceries".
 - "uses" lists the pantry item names (exact) that the meal uses up.
-- "when" looks like "Tonight · Dinner" or "Thu · Dinner".
+- "groceries" is the shopping list. Keep it short: only things the household must buy. Choose
+  groceries that help cook the soonest-expiring pantry food into better meals. For each grocery,
+  "uses" lists the pantry item names (exact) it helps use up.
 """
+    first = groceries_from_day(shopping_day, plan_with_groceries)
+    trip = None
+    if shopping_day is not None:
+        trip_date = today + timedelta(days=shopping_day)
+        trip = f"day {shopping_day} ({trip_date.strftime('%A')})"
+        prompt += f"- The household goes shopping on {trip}. The groceries are for that trip.\n"
+    if first is None:
+        prompt += (
+            "- Every meal must use only pantry items. Still suggest groceries for the trip, "
+            "for meals after this plan.\n"
+        )
+    elif first > 0:
+        prompt += (
+            f"- Meals before {trip} must use only pantry items, so cook the food that expires "
+            f"before the trip first. From {trip} on, meals may also use the groceries.\n"
+        )
     if restrictions:
         prompt += f"- Never use anything containing: {', '.join(restrictions)}.\n"
     if cuisines:
@@ -175,20 +222,64 @@ Rules:
 
     prompt += """
 Reply with JSON only, no other text, in exactly this shape:
-{"meals": [{"when": "...", "title": "...", "ingredients": ["..."], "uses": ["..."],
+{"meals": [{"day": 0, "title": "...", "ingredients": ["..."], "uses": ["..."],
             "recipe_id": "..." or null, "steps": ["..."]}],
- "extras": ["..."]}
+ "groceries": [{"item": "...", "uses": ["..."]}]}
 "steps" is 3 to 6 short cooking steps. Leave it [] when "recipe_id" is set."""
     return prompt
 
 
+def grocery_list(
+    draft: DraftPlan, pantry: list[dict], today: date, shopping_day: int | None
+) -> list[GroceryItem]:
+    """What to buy, ranked by how soon the pantry food each item helps use expires.
+
+    The ranking is done here from the pantry dates, not by the LLM. Pantry food that expires
+    before the trip doesn't count: buying something for it on shopping day is too late.
+    Groceries that help no dated food go last, in the LLM's order.
+    """
+    drafts = list(draft.groceries)
+    named = {g.item.strip().lower() for g in drafts}
+    for extra in draft.extras:
+        if extra.strip().lower() not in named:
+            drafts.append(DraftGrocery(item=extra))
+            named.add(extra.strip().lower())
+
+    ranked: list[tuple[tuple[bool, int, int], GroceryItem]] = []
+    for order, grocery in enumerate(drafts):
+        if not grocery.item.strip():
+            continue
+        items = []
+        for name in grocery.uses:
+            item = _find_item(name, pantry)
+            if item is None:
+                continue
+            days = days_left(item, today)
+            if shopping_day is not None and days is not None and days < shopping_day:
+                continue  # it expires before the trip, so buying for it then is too late
+            if all(i["id"] != item["id"] for i in items):
+                items.append(item)
+        items = rank_by_expiry(items, today)
+        dated = [d for i in items if (d := days_left(i, today)) is not None]
+        key = (not dated, min(dated) if dated else 0, order)
+        chips = [_use_chip(item, today) for item in items]
+        ranked.append((key, GroceryItem(name=grocery.item.strip(), helps_use=chips)))
+    return [grocery for _, grocery in sorted(ranked, key=lambda pair: pair[0])]
+
+
 def to_meal_plan(
-    draft: DraftPlan, pantry: list[dict], today: date, recipes: list[Recipe] | None = None
+    draft: DraftPlan,
+    pantry: list[dict],
+    today: date,
+    shopping_day: int | None = None,
+    plan_with_groceries: bool = True,
+    recipes: list[Recipe] | None = None,
 ) -> MealPlan:
     """Turn the LLM's draft into the app's MealPlan.
 
-    Day counts and chip colours come from the pantry data, never from the LLM. A recipe id the LLM
-    made up (not one we offered) is dropped, so a meal never shows another dish's photo.
+    Day counts, chip colours, meal labels and the grocery ranking come from the pantry data and
+    the shopping date, never from the LLM. A recipe id the LLM made up (not one we offered) is
+    dropped, so a meal never shows another dish's photo.
     """
     offered = {rec.id: rec for rec in recipes or []}
     pantry_names = [item["name"] for item in pantry]
@@ -201,16 +292,20 @@ def to_meal_plan(
             if item is not None:
                 uses.append(_use_chip(item, today))
                 used_ids.add(item["id"])
+        day = draft_meal.day if draft_meal.day is not None else i - 1
+        day = max(day, 0)
         source = offered.get(draft_meal.recipe_id or "")
         # TheMealDB's own method beats the LLM's summary when the meal is built from a recipe.
         steps = list(source.steps) if source and source.steps else draft_meal.steps
         meals.append(
             Meal(
                 id=f"meal{i}",
-                when=draft_meal.when,
+                when=meal_label(day, today),
                 title=draft_meal.title,
                 uses=uses,
                 ingredients=draft_meal.ingredients,
+                day=day,
+                after_shopping=shopping_day is not None and day >= shopping_day,
                 recipe_id=source.id if source else None,
                 image=(source.image or None) if source else None,
                 recipe_url=source.url if source else None,
@@ -219,6 +314,7 @@ def to_meal_plan(
                 steps=steps[:MAX_STEPS],
             )
         )
+    meals.sort(key=lambda meal: meal.day)
 
     expiring = [i for i in pantry if (d := days_left(i, today)) is not None and d <= PLAN_DAYS]
     used_expiring = sum(1 for item in expiring if item["id"] in used_ids)
@@ -226,7 +322,15 @@ def to_meal_plan(
         summary = f"Uses {used_expiring} of the {len(expiring)} items expiring this week"
     else:
         summary = f"{len(meals)} meals from what you have"
-    return MealPlan(summary=summary, meals=meals, extras=draft.extras)
+    groceries = grocery_list(draft, pantry, today, shopping_day)
+    return MealPlan(
+        summary=summary,
+        meals=meals,
+        extras=[g.name for g in groceries],
+        grocery_list=groceries,
+        shopping_on=None if shopping_day is None else today + timedelta(days=shopping_day),
+        plan_with_groceries=plan_with_groceries,
+    )
 
 
 # --- Graph nodes ---
@@ -240,6 +344,8 @@ def planner(state: PlanState) -> PlanState:
     """
     today = date.today()
     pantry = state.get("pantry", [])
+    shopping_day = state.get("shopping_day")
+    plan_with_groceries = state.get("plan_with_groceries", True)
     ranked = rank_by_expiry(pantry, today)
     prompt = build_prompt(
         ranked,
@@ -248,6 +354,8 @@ def planner(state: PlanState) -> PlanState:
         today,
         state.get("recipes", []),
         state.get("cuisines", []),
+        shopping_day,
+        plan_with_groceries,
     )
     revisions = state.get("revisions", 0) + 1
 
@@ -271,26 +379,36 @@ def planner(state: PlanState) -> PlanState:
             "reply_error": f"your reply wasn't JSON in the required shape ({reason})",
         }
 
-    plan = to_meal_plan(draft, pantry, today, state.get("recipes", []))
+    plan = to_meal_plan(
+        draft, pantry, today, shopping_day, plan_with_groceries, state.get("recipes", [])
+    )
     return {"plan": plan, "revisions": revisions, "reply_error": None}
 
 
 def critic(state: PlanState) -> PlanState:
-    """Check ingredients and allergens in code. Any problems send the plan back to the planner."""
+    """Check ingredients, allergens and the shopping day in code. Problems send the plan back."""
     plan = state["plan"]
     names = [item["name"] for item in state.get("pantry", [])]
-    problems = check_plan(plan, names, state.get("restrictions", []))
+    first = groceries_from_day(state.get("shopping_day"), state.get("plan_with_groceries", True))
+    problems = check_plan(plan, names, state.get("restrictions", []), first)
     if not plan.meals:
         problems.insert(0, state.get("reply_error") or "the plan has no meals")
     if problems:
         plan.critic = f"Could not confirm this plan: {'; '.join(problems[:3])}"
-    elif state.get("restrictions"):
-        plan.critic = (
-            "Checked: every ingredient is in your pantry or list, "
-            "and none match your allergies or diet."
+        return {"problems": problems, "plan": plan}
+
+    if first is None:
+        checked = "Checked: every meal uses only what's in your pantry"
+    elif first > 0:
+        checked = (
+            "Checked: meals before your shopping trip use only what you have, "
+            "and every ingredient is in your pantry or list"
         )
     else:
-        plan.critic = "Checked: every ingredient is in your pantry or list."
+        checked = "Checked: every ingredient is in your pantry or list"
+    if state.get("restrictions"):
+        checked += ", and none match your allergies or diet"
+    plan.critic = checked + "."
     return {"problems": problems, "plan": plan}
 
 
@@ -340,11 +458,23 @@ def run_planner(
     pantry: list[dict],
     restrictions: list[str] | None = None,
     cuisines: list[str] | None = None,
+    shopping_on: date | None = None,
+    plan_with_groceries: bool = True,
 ) -> MealPlan:
+    """Plan the week. `shopping_on` is the next shopping trip; a date in the past is ignored."""
+    today = date.today()
+    shopping_day = None
+    if shopping_on is not None and shopping_on >= today:
+        shopping_day = (shopping_on - today).days
     if not pantry:  # nothing to plan with, so don't spend an LLM call
-        return MealPlan(summary="Add food to your pantry to get a meal plan", meals=[])
+        return MealPlan(
+            summary="Add food to your pantry to get a meal plan",
+            meals=[],
+            shopping_on=None if shopping_day is None else shopping_on,
+            plan_with_groceries=plan_with_groceries,
+        )
     # Fetch recipes once, not on every retry. No internet means no recipes, not an error.
-    ranked_names = [item["name"] for item in rank_by_expiry(pantry, date.today())]
+    ranked_names = [item["name"] for item in rank_by_expiry(pantry, today)]
     recipes = suitable_recipes(
         find_recipes(ranked_names, cuisines=cuisines or [], limit=MAX_PROMPT_RECIPES * 2),
         restrictions,
@@ -356,6 +486,8 @@ def run_planner(
             "restrictions": restrictions or [],
             "cuisines": cuisines or [],
             "recipes": recipes,
+            "shopping_day": shopping_day,
+            "plan_with_groceries": plan_with_groceries,
             "revisions": 0,
         }
     )

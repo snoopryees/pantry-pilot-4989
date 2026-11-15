@@ -4,10 +4,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.db import ItemLogRow
+from app.db import ItemLogRow, PantryItemRow
 from app.main import app
+from app.routers.pantry import MAX_BULK_ITEMS
 from app.seed import DEMO_ITEMS, seed
-from tests.conftest import TEST_USER
+from app.services.foodkeeper import estimate_best_before
+from tests.conftest import TEST_USER, sign_in_as
 
 client = TestClient(app)
 
@@ -57,6 +59,48 @@ def test_list_sorts_soonest_first_with_unknown_dates_last():
 )
 def test_add_rejects_invalid_items(body):
     assert client.post("/pantry", json=body).status_code == 422
+
+
+def test_bulk_add_saves_every_item_and_estimates_missing_dates():
+    bought = date(2026, 11, 9)
+    res = client.post(
+        "/pantry/bulk",
+        json=[
+            {"name": "Milk", "storage": "fridge", "bestBefore": "2026-11-16", "source": "upc"},
+            {"name": "Bananas", "storage": "pantry", "purchasedOn": "2026-11-09", "source": "plu"},
+        ],
+    )
+
+    assert res.status_code == 201
+    milk, bananas = res.json()
+    assert milk["bestBefore"] == "2026-11-16"
+    assert bananas["source"] == "plu"
+    expected = estimate_best_before(bought, "pantry", name="Bananas")
+    assert bananas["bestBefore"] == expected.isoformat()
+    assert sorted(names()) == ["Bananas", "Milk"]
+
+
+def test_bulk_add_saves_nothing_when_one_item_is_invalid():
+    res = client.post(
+        "/pantry/bulk",
+        json=[{"name": "Milk", "storage": "fridge"}, {"name": "Rocks", "storage": "garage"}],
+    )
+
+    assert res.status_code == 422
+    assert names() == []
+
+
+@pytest.mark.parametrize("count", [0, MAX_BULK_ITEMS + 1])
+def test_bulk_add_rejects_empty_and_oversized_lists(count):
+    body = [{"name": "Milk", "storage": "fridge"}] * count
+    assert client.post("/pantry/bulk", json=body).status_code == 422
+
+
+def test_bulk_added_items_belong_to_the_signed_in_user():
+    client.post("/pantry/bulk", json=[{"name": "Milk", "storage": "fridge"}])
+
+    sign_in_as("someone-else")
+    assert names() == []
 
 
 def test_patch_only_changes_fields_sent():
@@ -161,13 +205,73 @@ def test_thaw_moves_item_back_and_resets_best_before():
     assert body["bestBefore"] == (date.today() + timedelta(days=1)).isoformat()
 
 
-def test_thawed_item_cannot_be_frozen_again():
-    item = add(name="Chicken thighs", storage="freezer")
+def in_days(days: int) -> str:
+    return (date.today() + timedelta(days=days)).isoformat()
+
+
+def freeze_then_thaw(**overrides) -> dict:
+    item = add(name="Chicken thighs", **overrides)
+    client.post(f"/pantry/{item['id']}/freeze")
+    return client.post(f"/pantry/{item['id']}/thaw").json()
+
+
+def test_thawed_item_can_be_refrozen():
+    thawed = freeze_then_thaw()
+    assert thawed["thawed"] is True
+    assert thawed["freezerDays"] == 270
+
+    res = client.post(f"/pantry/{thawed['id']}/freeze")
+
+    assert res.status_code == 200
+    assert res.json()["storage"] == "freezer"
+    assert res.json()["bestBefore"] == in_days(270)
+
+
+def test_refreezing_pauses_the_after_thawing_clock_instead_of_restarting_it():
+    thawed = freeze_then_thaw()
+    # A day later: the chicken is due today, so it has no fridge days left.
+    client.patch(f"/pantry/{thawed['id']}", json={"bestBefore": in_days(0)})
+
+    client.post(f"/pantry/{thawed['id']}/freeze")
+    again = client.post(f"/pantry/{thawed['id']}/thaw").json()
+
+    assert again["bestBefore"] == in_days(0)  # not another full day
+
+
+def test_refreezing_keeps_the_freezer_time_from_the_first_freeze(session_factory):
+    thawed = freeze_then_thaw()
+    with session_factory() as session:
+        session.get(PantryItemRow, thawed["id"]).frozen_on = date.today() - timedelta(days=100)
+        session.commit()
+
+    assert client.get("/pantry").json()[0]["freezerDays"] == 170
+    assert client.post(f"/pantry/{thawed['id']}/freeze").json()["bestBefore"] == in_days(170)
+
+
+def test_item_added_to_the_freezer_counts_its_freezer_time_from_purchase():
+    item = add(name="Chicken thighs", storage="freezer", purchasedOn=in_days(-200))
 
     thawed = client.post(f"/pantry/{item['id']}/thaw").json()
 
-    assert thawed["freezerDays"] is None
-    assert client.post(f"/pantry/{item['id']}/freeze").status_code == 409
+    assert thawed["freezerDays"] == 70
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["past its after-thawing date", "out of freezer time"],
+)
+def test_thawed_item_cannot_be_refrozen_when(case, session_factory):
+    thawed = freeze_then_thaw()
+    if case == "past its after-thawing date":
+        client.patch(f"/pantry/{thawed['id']}", json={"bestBefore": in_days(-1)})
+    else:
+        with session_factory() as session:
+            row = session.get(PantryItemRow, thawed["id"])
+            row.frozen_on = date.today() - timedelta(days=270)
+            session.commit()
+
+    assert client.get("/pantry").json()[0]["freezerDays"] is None
+    assert client.post(f"/pantry/{thawed['id']}/freeze").status_code == 409
 
 
 @pytest.mark.parametrize(

@@ -6,10 +6,13 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
+from app.services.shopping import MAX_EVERY_WEEKS, TripStatus
+
 Storage = Literal["fridge", "freezer", "pantry"]
 Source = Literal["upc", "plu", "detector", "manual"]
 ChipVariant = Literal["urgent", "soon", "fresh", "neutral"]
 Outcome = Literal["used", "tossed", "kept"]  # "kept" is the "Still have some" check-in answer
+ReviewReason = Literal["name", "date"]  # what a receipt line needs from the user
 ItemName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 # Preference options. Keep in sync with web/src/data/preferences.js. Every Allergy and Diet must be
@@ -60,6 +63,8 @@ class PantryItem(ApiModel):
     upc: str | None = None
     purchased_on: date | None = None
     freezer_days: int | None = None
+    # Thawed at least once. Refreezing it is allowed but can cost some texture.
+    thawed: bool = False
 
 
 class PantryItemCreate(ApiModel):
@@ -93,19 +98,28 @@ class ItemLogCreate(ApiModel):
 
 
 class ReceiptLine(ApiModel):
+    """One item read from a receipt, with everything needed to add it to the pantry.
+
+    `review` says what the user should check: "name" when the code couldn't be looked up, "date"
+    when the item spoils fast and the package date beats an estimate. `note` says why.
+    """
+
     id: str
     name: str
+    storage: Storage
+    best_before: date | None = None
+    source: Source = "upc"
+    upc: str | None = None
     note: str = ""
-    chip: Chip | None = None
+    review: ReviewReason | None = None
 
 
 class ReceiptResult(ApiModel):
     store: str
-    date: str
+    purchased_on: date | None = None
     items_read: int
     needs_review: list[ReceiptLine]
     matched: list[ReceiptLine]
-    more_matched: int = 0
 
 
 class MealUse(ApiModel):
@@ -125,6 +139,15 @@ class Meal(ApiModel):
     have: list[str] = []  # ingredients already in the pantry
     need: list[str] = []  # ingredients to buy
     steps: list[str] = []  # how to make it
+    day: int = 0  # 0 is tonight, 1 tomorrow, and so on
+    after_shopping: bool = False  # on or after the next shopping trip
+
+
+class GroceryItem(ApiModel):
+    """Something to buy on the next trip, and the pantry food it helps use up."""
+
+    name: str
+    helps_use: list[MealUse] = []
 
 
 class Preferences(ApiModel):
@@ -146,6 +169,30 @@ class Preferences(ApiModel):
         return list(dict.fromkeys(values))
 
 
+class ShoppingSettings(ApiModel):
+    """How the user shops. `shopping_weekday` is their usual day (0 is Monday), every
+    `shopping_every_weeks` weeks (1 to 4; 4 is about once a month). `shopping_on` is a date that
+    overrides it for the next trip. With plan_with_groceries off, every meal uses only the
+    pantry."""
+
+    shopping_weekday: Annotated[int, Field(ge=0, le=6)] | None = None
+    shopping_every_weeks: Annotated[int, Field(ge=1, le=MAX_EVERY_WEEKS)] = 1
+    shopping_on: date | None = None
+    plan_with_groceries: bool = True
+
+
+class ShoppingStatus(ShoppingSettings):
+    """The settings plus the next trip worked out from them and the receipts.
+
+    trip_status: "scheduled" (the usual day), "override" (a picked date), "overdue" (the usual day
+    passed with no receipt, so the next trip is assumed to be tomorrow), or "none" (no usual day).
+    """
+
+    next_trip: date | None = None
+    trip_status: TripStatus = "none"
+    last_trip: date | None = None
+
+
 class Me(ApiModel):
     """The signed-in user. `onboarded` is False until they save or skip the first-sign-in prompt."""
 
@@ -157,5 +204,9 @@ class MealPlan(ApiModel):
     summary: str
     meals: list[Meal]
     more_days: int = 0
-    extras: list[str] = []
+    extras: list[str] = []  # grocery_list names, in the same order
     critic: str = ""
+    # What to buy on the next trip, ranked by how soon the food it helps use expires.
+    grocery_list: list[GroceryItem] = []
+    shopping_on: date | None = None
+    plan_with_groceries: bool = True

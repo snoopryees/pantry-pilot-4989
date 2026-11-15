@@ -3,8 +3,9 @@ import asyncio
 import httpx
 import pytest
 
-from app.services.openfoodfacts import lookup_receipt_code
-from app.services.receipt_codes import ReceiptCode, parse_receipt_code
+from app.services import openfoodfacts
+from app.services.openfoodfacts import RateLimitedError, lookup_receipt_code, lookup_upc
+from app.services.receipt_codes import ReceiptCode, detect_receipt_format, parse_receipt_code
 
 
 @pytest.mark.parametrize(
@@ -41,19 +42,96 @@ def test_parse_receipt_code(printed, expected):
     assert parse_receipt_code(printed) == expected
 
 
-def lookup_with_fake_api(printed: str) -> tuple[dict | None, list[str]]:
-    """Run lookup_receipt_code against a fake API and return the result and the URLs called."""
+@pytest.mark.parametrize(
+    ("printed", "expected"),
+    [
+        # Real Walmart Canada receipts: the UPC-A with 0 printed for its check digit. The barcodes
+        # were confirmed on Open Food Facts (Great Value Pizza Bun, Good Leaf Magic Broccoli,
+        # Broghies, Honey Nut Cheerios Lower Sugar, Sunset Flavor Bombs tomatoes).
+        ("627735267970 D", ReceiptCode("barcode", "0627735267975")),
+        ("628451714550 D", ReceiptCode("barcode", "0628451714552")),
+        ("850428001900 D", ReceiptCode("barcode", "0850428001901")),
+        ("065633234510 D", ReceiptCode("barcode", "0065633234512")),
+        # A Canadian 05 company prefix, not a coupon.
+        ("057836021900 D", ReceiptCode("barcode", "0057836021907")),
+        # Clothing has a barcode too; the lookup just won't find food.
+        ("627999028370 E", ReceiptCode("barcode", "0627999028374")),
+        # A complete UPC-A, with its real check digit, is read the same way.
+        ("627735267975", ReceiptCode("barcode", "0627735267975")),
+        # Any other last digit means the code was misread.
+        ("627735267971", ReceiptCode("unknown", "627735267971")),
+        # Store-weighed items (UPC-A starting with 2) keep their meaning.
+        ("205339603400", ReceiptCode("store", "020533960340")),
+        # Codes that aren't 12 digits follow the default rules.
+        ("4011", ReceiptCode("plu", "4011")),
+        ("GV WATER", ReceiptCode("unknown", "GV WATER")),
+    ],
+)
+def test_parse_walmart_canada_codes(printed, expected):
+    assert parse_receipt_code(printed, "walmart_ca") == expected
+
+
+def test_walmart_canada_codes_read_wrong_without_the_format():
+    # The reason the format matters: the default rules call these tomatoes a coupon.
+    assert parse_receipt_code("057836021900 D").kind == "coupon"
+
+
+@pytest.mark.parametrize(
+    "printed",
+    # Real Costco lines. 5720 (strawberries) and 24701 (Haagen-Dazs) look like produce PLUs, and
+    # the discount line's 0000392192 looks like a barcode, but they're all Costco item numbers.
+    ["1704012", "347937", "5720", "24701", "0000392192"],
+)
+def test_costco_codes_are_item_numbers(printed):
+    assert parse_receipt_code(printed, "costco") == ReceiptCode("item_number", printed)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Walmart\nSURVEY.WALMART.CA\n805 BOYD ST", "walmart_ca"),
+        ("WALMART\nNEW WESTMINSTER, BC V3M 5X2", "walmart_ca"),
+        ("Walmart\nSUBTOTAL 36.96\nGST 5.0000 % 1.50", "walmart_ca"),
+        ("WAL*MART SUPERCENTER\nDALLAS TX 75201\nTAX 8.25%", "default"),
+        ("COSTCO WHOLESALE\nRichmond #54", "costco"),
+        ("WINCO FOODS\nBOISE ID", "default"),
+        ("", "default"),
+    ],
+)
+def test_detect_receipt_format(text, expected):
+    assert detect_receipt_format(text) == expected
+
+
+def run_lookup(coro_factory, handler, monkeypatch=None):
+    """Run a lookup against a fake Open Food Facts. Returns (result, URL paths called, waits)."""
     calls: list[str] = []
+    waits: list[float] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def record(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
-        return httpx.Response(200, json={"status": 1, "product": {"product_name": "Water"}})
+        return handler(request, len(calls))
 
-    async def run() -> dict | None:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await lookup_receipt_code(printed, client)
+    async def fake_sleep(seconds: float) -> None:
+        waits.append(seconds)
 
-    return asyncio.run(run()), calls
+    if monkeypatch is not None:
+        monkeypatch.setattr(openfoodfacts, "_sleep", fake_sleep)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as client:
+            return await coro_factory(client)
+
+    return asyncio.run(run()), calls, waits
+
+
+def found(request: httpx.Request, call: int) -> httpx.Response:
+    return httpx.Response(200, json={"status": 1, "product": {"product_name": "Water"}})
+
+
+def lookup_with_fake_api(printed: str, fmt="default") -> tuple[dict | None, list[str]]:
+    """Run lookup_receipt_code against a fake API and return the result and the URLs called."""
+    product, calls, _ = run_lookup(lambda c: lookup_receipt_code(printed, c, fmt), found)
+    return product, calls
 
 
 def test_lookup_uses_the_rebuilt_barcode():
@@ -69,3 +147,71 @@ def test_lookup_skips_codes_that_are_not_barcodes(printed):
 
     assert product is None
     assert calls == []
+
+
+def test_lookup_reads_walmart_canada_codes():
+    _, calls = lookup_with_fake_api("057836021900 D", "walmart_ca")
+
+    assert calls == ["/api/v2/product/0057836021907.json"]
+
+
+def test_lookup_never_sends_costco_item_numbers():
+    product, calls = lookup_with_fake_api("1704012", "costco")
+
+    assert product is None
+    assert calls == []
+
+
+def test_lookup_waits_out_a_rate_limit(monkeypatch):
+    def limited_twice(request, call):
+        if call <= 2:
+            return httpx.Response(429, headers={"Retry-After": "3"})
+        return found(request, call)
+
+    product, calls, waits = run_lookup(
+        lambda c: lookup_upc("0627735267975", c), limited_twice, monkeypatch
+    )
+
+    assert product == {"product_name": "Water"}
+    assert len(calls) == 3
+    assert waits == [3.0, 3.0]
+
+
+def test_rate_limit_waits_are_capped_and_back_off_without_retry_after(monkeypatch):
+    def limited(request, call):
+        if call == 1:
+            return httpx.Response(429, headers={"Retry-After": "3600"})
+        if call == 2:
+            return httpx.Response(429)
+        return found(request, call)
+
+    _, _, waits = run_lookup(lambda c: lookup_upc("0627735267975", c), limited, monkeypatch)
+
+    assert waits == [openfoodfacts.MAX_WAIT_SECONDS, 2.0]
+
+
+def test_lookup_gives_up_after_the_retries_and_does_not_cache_it(monkeypatch):
+    always_limited = lambda request, call: httpx.Response(429)  # noqa: E731
+
+    with pytest.raises(RateLimitedError):
+        run_lookup(lambda c: lookup_upc("0627735267975", c), always_limited, monkeypatch)
+
+    # Once the limit lifts, the code is looked up again rather than remembered as missing.
+    product, calls, _ = run_lookup(lambda c: lookup_upc("0627735267975", c), found, monkeypatch)
+    assert product == {"product_name": "Water"}
+    assert len(calls) == 1
+
+
+def test_answers_are_cached_including_not_found():
+    not_found = lambda request, call: httpx.Response(404)  # noqa: E731
+
+    async def twice(client, upc):
+        return [await lookup_upc(upc, client), await lookup_upc(upc, client)]
+
+    products, calls, _ = run_lookup(lambda c: twice(c, "0627735267975"), found)
+    assert products == [{"product_name": "Water"}] * 2
+    assert len(calls) == 1
+
+    products, calls, _ = run_lookup(lambda c: twice(c, "0627999028374"), not_found)
+    assert products == [None, None]
+    assert len(calls) == 1

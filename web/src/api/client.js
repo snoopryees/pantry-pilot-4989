@@ -49,20 +49,61 @@ function localDate(value) {
   return new Date(year, month - 1, day)
 }
 
+/** A local Date as "YYYY-MM-DD" for the API (toISOString would use UTC and can change the day). */
+export function isoDate(date) {
+  if (!date) return null
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 const toPantryItem = (item) => ({
   ...item,
   bestBefore: localDate(item.bestBefore),
   purchasedOn: localDate(item.purchasedOn),
 })
 
+const toReceiptLine = (line) => ({ ...line, bestBefore: localDate(line.bestBefore) })
+
+const toReceipt = (receipt) => ({
+  ...receipt,
+  purchasedOn: localDate(receipt.purchasedOn),
+  needsReview: receipt.needsReview.map(toReceiptLine),
+  matched: receipt.matched.map(toReceiptLine),
+})
+
+const toShopping = (value) => ({
+  ...value,
+  shoppingOn: localDate(value.shoppingOn),
+  nextTrip: localDate(value.nextTrip),
+  lastTrip: localDate(value.lastTrip),
+})
+
+function toMealPlan(plan) {
+  // Anything that isn't a plan (an older API, a proxy error page) shows the Meals screen's error.
+  if (!Array.isArray(plan?.meals))
+    throw new Error('GET /plan returned something that is not a plan')
+  return {
+    ...plan,
+    shoppingOn: localDate(plan.shoppingOn),
+    extras: plan.extras ?? [],
+    groceryList: plan.groceryList ?? [],
+  }
+}
+
 export const api = {
   health: () => request('/health'),
 
-  /** Upload a receipt photo. Resolves to the parsed receipt for the review screen. */
+  /**
+   * Upload a receipt photo. Resolves to the parsed receipt for the review screen. If the upload
+   * fails it resolves to the mock receipt with `sample: true`, which the review screen won't save.
+   */
   uploadReceipt: (file) => {
     const body = new FormData()
     body.append('image', file)
-    return withMock(() => request('/receipts', { method: 'POST', body }), mock.receiptResult)
+    return withMock(() => request('/receipts', { method: 'POST', body }).then(toReceipt), {
+      ...mock.receiptResult,
+      sample: true,
+    })
   },
 
   getPantry: () =>
@@ -71,6 +112,19 @@ export const api = {
   // Writes have no mock fallback: a failed save must not look like it worked.
   addPantryItem: (item) =>
     request('/pantry', { method: 'POST', body: JSON.stringify(item) }).then(toPantryItem),
+
+  /** Add several items in one go (a whole receipt). All are saved, or none are. */
+  addPantryItems: (items) =>
+    request('/pantry/bulk', {
+      method: 'POST',
+      body: JSON.stringify(
+        items.map((item) => ({
+          ...item,
+          bestBefore: isoDate(item.bestBefore),
+          purchasedOn: isoDate(item.purchasedOn),
+        })),
+      ),
+    }).then((saved) => saved.map(toPantryItem)),
 
   /** Only the fields in `changes` are updated. */
   updatePantryItem: (id, changes) =>
@@ -93,10 +147,34 @@ export const api = {
     }).then(toPantryItem),
 
   /**
-   * The AI planner's suggestions for this week. No mock fallback: made-up meals would look like a
-   * real plan, so a failure (no AI reachable, offline) shows an error on the Meals screen instead.
+   * The AI planner's suggestions for this week, with the grocery list for the next trip.
+   * `shoppingOn` is a Date or null. No mock fallback: made-up meals would look like a real plan,
+   * so a failure (no AI reachable, offline) shows an error on the Meals screen instead.
    */
-  getPlan: () => request('/plan'),
+  getPlan: () => request('/plan').then(toMealPlan),
+
+  /**
+   * How the user shops and when the next trip is (see mock.shopping). Dates are Dates or null.
+   * `shoppingWeekday` is 0 for Monday, every `shoppingEveryWeeks` weeks (1 to 4). `shoppingOn`
+   * is a picked date that overrides it.
+   */
+  getShopping: () => withMock(() => request('/me/shopping').then(toShopping), mock.shopping),
+
+  /** Replaces the usual day and how often, the picked date (null goes back to the usual day) and
+   * the setting. */
+  saveShopping: ({ shoppingWeekday, shoppingEveryWeeks, shoppingOn, planWithGroceries }) =>
+    request('/me/shopping', {
+      method: 'PUT',
+      body: JSON.stringify({
+        shoppingWeekday,
+        shoppingEveryWeeks: shoppingEveryWeeks ?? 1,
+        shoppingOn: isoDate(shoppingOn),
+        planWithGroceries,
+      }),
+    }).then(toShopping),
+
+  /** "I went shopping" today, for a trip with no receipt to scan. Resolves like getShopping. */
+  markShopped: () => request('/me/shopping/done', { method: 'POST' }).then(toShopping),
 
   /** { onboarded, preferences }. `onboarded` is false until the first-sign-in prompt is saved. */
   getMe: () => withMock(() => request('/me'), mock.me),

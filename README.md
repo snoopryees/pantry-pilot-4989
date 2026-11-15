@@ -66,7 +66,7 @@ flowchart LR
 
 **Planning (pantry → meals):**
 1. The **planner** (an LLM step) builds a 7-day plan that uses the soonest-expiring items first.
-2. The **critic** (plain Python rules, no LLM) checks that every ingredient is in the pantry or on the shopping list and that no meal contains an allergen. If a check fails, the plan goes back to the planner.
+2. The **critic** (plain Python rules, no LLM) checks that every ingredient is in the pantry or on the shopping list, that meals before the next shopping trip use only the pantry, and that no meal contains an allergen. If a check fails, the plan goes back to the planner.
 3. The user logs each item as *used* or *tossed* in the **Check-in** sheet. Those logs trigger a replan, and "tossed" logs shorten that household's future expiry estimates.
 
 **The LLM router** tries Gemma 4 26B (through the Gemini API) first, then Groq, then a local Ollama model. Without API keys it only uses Ollama, so development and tests use no API quota.
@@ -75,24 +75,26 @@ flowchart LR
 
 ## What's built and what's a stub
 
-This is a scaffold. The screens and endpoints exist, but most of the AI pieces are placeholders marked `TODO` in the code.
+The screens, login, pantry and meal planner work. The receipt reader and grocery detector are still placeholders, marked `TODO` in the code.
 
 | Piece | Status | Where |
 |---|---|---|
 | Landing page (desktop + mobile) | ✅ Built from the Figma "Landing page" frames | `web/src/landing/` |
-| All 8 wireframe screens, tab bar, routing | ✅ Built. Home, Pantry and Check-in use the API, the rest use mock data | `web/src/screens/` |
+| All 8 wireframe screens, tab bar, routing | ✅ Built. Home, Pantry, Scan, Review receipt, Check-in and Meal plan use the API. Add loose items still uses mock data | `web/src/screens/` |
+| Login (Supabase email + password) | ✅ Every `/app` screen needs a signed-in user, and the API checks the token on each request | `web/src/lib/auth.jsx`, `api/app/auth.py` |
 | Logos, app icons, UI icons | ✅ Exported from Figma | `web/public/brand/`, `web/public/icons/` |
 | PWA (installable, offline, update prompt) | ✅ Working | `web/vite.config.js` |
 | Design tokens from Figma | ✅ Exact values from the Figma file | `web/src/index.css` |
 | API server, endpoints, CORS, config | ✅ Working | `api/app/main.py` |
-| Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts` | `api/app/services/openfoodfacts.py` |
+| Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts`. Reads Walmart US, Walmart Canada and full 13-digit codes (checked on real receipts); Costco item numbers aren't barcodes and need name decoding. Retries on rate limits and caches answers | `api/app/services/openfoodfacts.py` |
 | Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
-| LangGraph planner → critic loop | ✅ The LLM plans 7 days of dinners, soonest-expiring food first; the critic checks ingredients, allergens and diets against the real pantry and the user's saved preferences | `api/app/agents/` |
-| Food preferences (first sign-in prompt + settings) | ✅ Allergies, diets and cuisines saved per user. Cuisines are passed to the planner but unused until the LLM planner lands | `api/app/routers/me.py`, `web/src/screens/Onboarding.jsx` |
-| LLM router (Gemma 4 → Groq → Ollama) | ✅ Used by the planner | `api/app/llm/router.py` |
-| FoodKeeper expiry estimates | ✅ Uses the USDA data. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
-| `/receipts` | 🟡 Returns fixed stub data | `api/app/routers/receipts.py` |
-| Pantry database and `/pantry` endpoints | ✅ Working (SQLite). Screens still use mock data | `api/app/db.py`, `api/app/routers/pantry.py` |
+| LangGraph planner → critic loop | ✅ The LLM plans 7 days of dinners, soonest-expiring food first; the critic checks ingredients, allergens and diets against the real pantry and the user's saved preferences. Replanning after a check-in isn't built yet | `api/app/agents/` |
+| Shopping trips and grocery list | ✅ A usual shopping day per user, every 1 to 4 weeks, kept up to date by receipts (early, late or missed trips; top-ups in between are ignored), with a picked date or "I went shopping" as overrides. Meals before the trip use only the pantry, and the grocery list for the trip is ranked by how soon the food it helps use expires | `api/app/services/shopping.py`, `api/app/routers/me.py`, `web/src/screens/MealPlan.jsx` |
+| Food preferences (first sign-in prompt + settings) | ✅ Allergies, diets and cuisines saved per user. Allergies and diets are hard rules for the critic, cuisines a hint for the planner | `api/app/routers/me.py`, `web/src/screens/Onboarding.jsx`, `web/src/screens/PreferencesSettings.jsx` |
+| LLM router (Gemma 4 → Groq → Ollama) | ✅ Used by the planner. Response caching and request batching aren't built yet | `api/app/llm/router.py` |
+| FoodKeeper expiry estimates | ✅ Uses the USDA data, including freeze suggestions and after-thawing dates. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
+| `/receipts` | 🟡 Returns a fixed stub receipt in the real shape (today's date, FoodKeeper estimates), so Review receipt can already save it to the pantry | `api/app/routers/receipts.py` |
+| Pantry database and `/pantry` endpoints | ✅ Working on the team's Supabase Postgres (Alembic migrations, RLS on). Add, edit, freeze, thaw, refreeze and used/tossed logs. Home, Pantry and Check-in share one cached pantry | `api/app/db.py`, `api/app/routers/pantry.py`, `web/src/lib/usePantry.js` |
 | Donut receipt reader | 🟡 Baseline script only; fine-tuning not started | `ml/receipt_reader/` |
 | YOLO grocery detector | 🟡 Training script and config template only | `ml/grocery_detector/` |
 | Recipes (TheMealDB / RecipeNLG) | 🟡 TheMealDB recipe ideas go into the planner prompt (free test key). RecipeNLG not started | `api/app/services/mealdb.py` |
@@ -350,9 +352,9 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 
 ### Data: mock data and the API client
 - [src/data/mock.js](web/src/data/mock.js) has the fake pantry, receipt, detections and meal plan, with text copied from the wireframes. Mock dates are relative to today, so the chips always look right.
-- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.addPantryItem(item)`, `api.updatePantryItem(id, changes)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
+- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.addPantryItem(item)`, `api.addPantryItems(items)`, `api.updatePantryItem(id, changes)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`, `api.getShopping()`, `api.saveShopping(settings)`, `api.markShopped()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. A mock receipt comes back with `sample: true`, and Review receipt won't save it, so fake items never reach a real pantry. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
 - Scan, Home, Pantry and Check-in call the API. The other screens import from `mock.js` directly. See [Connect a screen to the API](#connect-a-screen-to-the-api).
-- Home and Pantry take a `demo` prop that keeps the mock data, so the landing page mockups never show someone's real pantry. Pantry data is loaded by the `usePantry` hook in `src/lib/usePantry.js`.
+- Home, Pantry and Meal plan take a `demo` prop that keeps the mock data, so the landing page mockups never show someone's real pantry. Pantry data is loaded by the `usePantry` hook in `src/lib/usePantry.js`.
 - In development, Vite forwards any request to `/api/...` to `http://localhost:8000/...` (see `server.proxy` in `vite.config.js`). The `/api` prefix is removed, so `/api/plan` reaches the API's `/plan`.
 
 ### PWA
@@ -393,14 +395,18 @@ Everything except `/health` needs a signed-in user and only sees that user's foo
 | Method and path | What it does now | What it will do |
 |---|---|---|
 | `GET /health` | Returns `{"status": "ok"}` | Same |
-| `POST /receipts` | Takes an image (form field `image`), returns a stub receipt | Run Donut → scrub → Open Food Facts → FoodKeeper |
+| `POST /receipts` | Takes an image (form field `image`), returns a stub receipt. Each line has what the pantry needs (`name`, `storage`, `bestBefore`, `source`, `upc`) plus `review`: `"name"` when the code wasn't found, `"date"` when the item spoils fast | Run Donut → scrub → Open Food Facts → FoodKeeper |
 | `GET /pantry` | Lists items still in the pantry, soonest best-before first | Same |
 | `POST /pantry` | Adds an item (`name` and `storage` are required). If you send `purchasedOn` without `bestBefore`, the date is estimated from FoodKeeper | Same, and `/receipts` will add items too |
+| `POST /pantry/bulk` | Adds a list of items (1 to 200) in one transaction, so a receipt is saved whole or not at all. Dates are estimated the same way as `POST /pantry` | Same |
 | `PATCH /pantry/{id}` | Changes only the fields you send | Same |
 | `POST /pantry/{id}/log` | Records `{"outcome": "used" \| "tossed" \| "kept"}`. Used and tossed items leave the list but stay in the database | Trigger replanning and shorten expiry estimates |
-| `POST /pantry/{id}/freeze` | Moves an item to the freezer and restarts its best-before from today. `freezerDays` on each item says how long that would keep it, and is empty when freezing isn't a plain yes | Same |
-| `POST /pantry/{id}/thaw` | Moves a frozen item to the fridge and restarts its best-before from today. A thawed item can't be frozen again, so its date can't keep restarting | Same |
-| `GET /plan` | Plans meals from the user's pantry with the LLM, keeping to their allergies and diets and leaning toward their cuisines. 503 if no LLM provider can be reached | Same; the Meal plan screen still uses mock data |
+| `POST /pantry/{id}/freeze` | Moves an item to the freezer and restarts its best-before from today. `freezerDays` on each item says how long that would keep it, and is empty when freezing isn't a plain yes. A thawed item (`thawed: true`) can be refrozen while it's still within its after-thawing date. It keeps only the freezer time left from its first freeze, and its remaining fridge days are saved for the next thaw | Same |
+| `POST /pantry/{id}/thaw` | Moves a frozen item to the fridge. The first thaw gives FoodKeeper's after-thawing time from today. Later thaws give back the fridge days it had left when refrozen, so freeze/thaw cycles never stretch its dates | Same |
+| `GET /plan` | Plans meals from the user's pantry with the LLM, keeping to their allergies and diets and leaning toward their cuisines. Meals before the next shopping trip use only the pantry, and `groceryList` (what to buy on the trip) is ranked by how soon the food each item helps use expires. 503 if no LLM provider can be reached | Same |
+| `GET /me/shopping` | `{shoppingWeekday, shoppingEveryWeeks, shoppingOn, planWithGroceries, nextTrip, tripStatus, lastTrip}`. The next trip is the user's usual weekday (0 is Monday), every 1 to 4 weeks. Food added from a receipt (UPC, PLU or detector items) counts as the trip when it's from no more than 3 days before the trip is due, so shopping early moves the schedule on; earlier receipts are top-ups and don't. If the usual day passes with no trip, `tripStatus` is `overdue` and the trip is assumed for tomorrow. Rules in [app/services/shopping.py](api/app/services/shopping.py) | Same |
+| `PUT /me/shopping` | Replaces `{shoppingWeekday, shoppingEveryWeeks, shoppingOn, planWithGroceries}`. `shoppingOn` overrides the usual day until it passes or a trip is recorded, can't be in the past, and `null` goes back to the usual day. With `planWithGroceries` off, every meal uses only the pantry | Same |
+| `POST /me/shopping/done` | "I went shopping": records a trip today (for when there's no receipt) and ends any override | Same |
 | `GET /me` | `{onboarded, preferences}`. `onboarded` is false until the user saves or skips the first sign-in prompt | Same |
 | `PUT /me/preferences` | Replaces `{allergies, customAllergies, diets, cuisines}`. Options outside the lists in `models.py` get a 422 | Same |
 
@@ -553,8 +559,8 @@ Tell the group chat when you're about to change something shared, such as `route
 Rough order, following the proposal:
 
 1. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_receipt_code`, and save the confirmed items to the pantry.
-2. **Planner.** The LLM planner, TheMealDB ideas and the critic work. Still to do: RecipeNLG, a supporter key for TheMealDB before any public release, and connecting the Meal plan screen to `/plan`.
-3. **Connect the remaining screens to the API.** Home, Pantry and Check-in are done, so that leaves Review receipt, Add loose items and Meal plan (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
+2. **Planner.** The LLM planner, TheMealDB ideas and the critic work. Still to do: RecipeNLG and a supporter key for TheMealDB before any public release.
+3. **Connect the remaining screens to the API.** Home, Pantry, Check-in and Meal plan are done, so that leaves Review receipt and Add loose items (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
 4. **Grocery detector.** Train YOLO, add a `/detections` endpoint, and hook it up to the Add loose items screen.
 5. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
 6. **Stretch goal:** a produce freshness classifier.
