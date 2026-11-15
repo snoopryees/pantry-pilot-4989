@@ -9,30 +9,48 @@ import SwipeDeck from '../components/SwipeDeck'
 import { mealPlan as demoPlan, shopping as demoShopping } from '../data/mock'
 import { useAuth } from '../lib/authContext'
 import { formatLongDate, formatShortDate } from '../lib/expiry'
-import { clearPlan, keepAccepted, loadPlan, savePlan } from '../lib/mealPlanStore'
+import {
+  clearPlan,
+  clearSuggestions,
+  keepAccepted,
+  loadPlan,
+  loadSuggestions,
+  savePlan,
+  saveSuggestions,
+} from '../lib/mealPlanStore'
 
 // 06 Meal plan. Child route /meals/check-in renders the check-in sheet on top (07).
 //
 // Flow: no saved plan → ask the API (the AI planner) → swipe through the suggestions → the
 // accepted ones become this week's plan, saved in this browser until "Get new suggestions".
+// A saved plan rolls forward each day (past meals drop off); the deck's suggestions are kept
+// for the day too, so leaving the tab mid-swipe doesn't ask the AI again.
 // Changing the shopping trip saves it and asks for new suggestions, since the plan depends on it.
 // `demo` shows the mock plan and saves nothing, for the phone mockup on the landing page.
 export default function MealPlan({ demo = false }) {
   const { session } = useAuth()
   const userKey = session?.user?.id ?? session?.user?.email
   const [plan, setPlan] = useState(() => (demo ? demoPlan : loadPlan(userKey)))
-  const [suggestions, setSuggestions] = useState(null) // the API's plan while the deck is open
-  const [status, setStatus] = useState(plan ? 'ready' : 'loading') // loading | ready | error
+  // The API's plan while the deck is open.
+  const [suggestions, setSuggestions] = useState(() =>
+    demo || plan ? null : loadSuggestions(userKey),
+  )
+  const [status, setStatus] = useState(plan || suggestions ? 'ready' : 'loading') // loading | ready | error
   const [details, setDetails] = useState(null) // the meal whose recipe sheet is open
   const [shopping, setShopping] = useState(demo ? demoShopping : null)
   const [saveFailed, setSaveFailed] = useState(false)
 
-  const showResult = useCallback((result) => {
-    if (!Array.isArray(result?.meals)) throw new Error('Not a meal plan')
-    if (result.meals.length) setSuggestions(result)
-    else setPlan(result) // empty pantry: show the API's message, nothing to swipe
-    setStatus('ready')
-  }, [])
+  const showResult = useCallback(
+    (result) => {
+      if (!Array.isArray(result?.meals)) throw new Error('Not a meal plan')
+      if (result.meals.length) {
+        setSuggestions(result)
+        saveSuggestions(userKey, result)
+      } else setPlan(result) // empty pantry: show the API's message, nothing to swipe
+      setStatus('ready')
+    },
+    [userKey],
+  )
 
   useEffect(() => {
     if (demo) return undefined
@@ -49,7 +67,7 @@ export default function MealPlan({ demo = false }) {
 
   // First visit (or after a reload with no saved plan): ask the planner. Status starts as 'loading'.
   useEffect(() => {
-    if (demo || loadPlan(userKey)) return undefined
+    if (demo || loadPlan(userKey) || loadSuggestions(userKey)) return undefined
     let active = true
     api
       .getPlan()
@@ -73,6 +91,7 @@ export default function MealPlan({ demo = false }) {
     const chosen = keepAccepted(suggestions, accepted)
     setPlan(chosen)
     setSuggestions(null)
+    clearSuggestions(userKey)
     if (accepted.length) savePlan(userKey, chosen)
     else clearPlan(userKey)
   }
@@ -87,6 +106,7 @@ export default function MealPlan({ demo = false }) {
 
   function startOver() {
     clearPlan(userKey)
+    clearSuggestions(userKey)
     setPlan(null)
     suggest()
   }

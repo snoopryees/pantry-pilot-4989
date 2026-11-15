@@ -1,13 +1,23 @@
 // The meals a user accepted from the swipe deck, kept in this browser so the Meals tab doesn't
 // ask the AI again (slow) every time it opens. One saved plan per signed-in user.
 // Not synced between devices: "Get new suggestions" makes a fresh plan.
+//
+// A plan is saved with the day it was made (`madeOn`). Opened on a later day it is rolled forward
+// (see rollForward): past meals drop off, and the day labels and days-left chips are worked out
+// again for today, so a Monday plan doesn't still say "Tonight" on Thursday.
+//
+// Suggestions still being swiped are kept too, for the same day only, so leaving the Meals tab
+// half way through the deck doesn't ask the AI again.
 
-const PREFIX = 'pantrypilot.mealPlan.v1:'
+import { daysUntil, expiryLabel, expiryVariant } from './expiry'
 
-const keyFor = (userKey) => `${PREFIX}${userKey ?? 'me'}`
+const PLAN_PREFIX = 'pantrypilot.mealPlan.v1:'
+const SUGGESTIONS_PREFIX = 'pantrypilot.suggestions.v1:'
 
-// The shopping date is a local Date in the app. Stored as 'YYYY-MM-DD' so it can't shift a day
-// in time zones ahead of UTC (JSON would store the UTC time of local midnight).
+const keyFor = (prefix, userKey) => `${prefix}${userKey ?? 'me'}`
+
+// Dates are local Dates in the app. Stored as 'YYYY-MM-DD' so they can't shift a day in time
+// zones ahead of UTC (JSON would store the UTC time of local midnight).
 function dayString(date) {
   if (!(date instanceof Date)) return date ?? null
   const pad = (n) => String(n).padStart(2, '0')
@@ -20,36 +30,115 @@ function localDay(value) {
   return year ? new Date(year, month - 1, day) : null
 }
 
-/** The saved plan, or null. Storage can be missing or full (private mode), so never throw. */
-export function loadPlan(userKey) {
+function read(key) {
   try {
-    const raw = localStorage.getItem(keyFor(userKey))
+    const raw = localStorage.getItem(key)
     if (!raw) return null
     const plan = JSON.parse(raw)
     if (!Array.isArray(plan?.meals)) return null
-    return { ...plan, shoppingOn: localDay(plan.shoppingOn) }
+    return { ...plan, shoppingOn: localDay(plan.shoppingOn), madeOn: localDay(plan.madeOn) }
   } catch {
     return null
   }
 }
 
-export function savePlan(userKey, plan) {
+function write(key, plan, today) {
   try {
     localStorage.setItem(
-      keyFor(userKey),
-      JSON.stringify({ ...plan, shoppingOn: dayString(plan.shoppingOn) }),
+      key,
+      JSON.stringify({
+        ...plan,
+        shoppingOn: dayString(plan.shoppingOn),
+        madeOn: dayString(plan.madeOn ?? today),
+      }),
     )
   } catch {
     // Not saved: the plan still shows, it just won't be there after a reload.
   }
 }
 
-export function clearPlan(userKey) {
+function remove(key) {
   try {
-    localStorage.removeItem(keyFor(userKey))
+    localStorage.removeItem(key)
   } catch {
     // Nothing to clear.
   }
+}
+
+/** Same wording as meal_label in api/app/agents/graph.py. */
+export function mealLabel(day, today = new Date()) {
+  if (day === 0) return 'Tonight · Dinner'
+  const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + day)
+  return `${date.toLocaleDateString('en-US', { weekday: 'short' })} · Dinner`
+}
+
+/**
+ * The plan as it stands `today`: meals for days already gone are dropped, the rest move up and
+ * get new day labels, and each chip's days left counts down. Chips from an API that didn't send
+ * `daysLeft` keep their label. A plan made today (or saved before `madeOn` existed) is unchanged.
+ */
+export function rollForward(plan, today = new Date()) {
+  const elapsed = plan.madeOn ? daysUntil(today, plan.madeOn) : 0
+  if (elapsed <= 0) return plan
+  const meals = plan.meals
+    .filter((meal) => (meal.day ?? 0) >= elapsed)
+    .map((meal) => {
+      const day = (meal.day ?? 0) - elapsed
+      const uses = (meal.uses ?? []).map((use) => {
+        if (use.daysLeft == null) return use
+        const daysLeft = use.daysLeft - elapsed
+        const name = use.label.split(' · ')[0]
+        return {
+          ...use,
+          daysLeft,
+          label: `${name} · ${expiryLabel(daysLeft)}`,
+          variant: expiryVariant(daysLeft),
+        }
+      })
+      return { ...meal, day, when: mealLabel(day, today), uses }
+    })
+  return { ...plan, meals, madeOn: today }
+}
+
+/**
+ * The saved plan rolled forward to today, or null if there is none or every meal in it is past.
+ * Storage can be missing or full (private mode), so never throw.
+ */
+export function loadPlan(userKey, today = new Date()) {
+  const saved = read(keyFor(PLAN_PREFIX, userKey))
+  if (!saved) return null
+  const plan = rollForward(saved, today)
+  return plan.meals.length ? plan : null
+}
+
+export function savePlan(userKey, plan, today = new Date()) {
+  write(keyFor(PLAN_PREFIX, userKey), plan, today)
+}
+
+export function clearPlan(userKey) {
+  remove(keyFor(PLAN_PREFIX, userKey))
+}
+
+/** Suggestions still being swiped, if they were made today. */
+export function loadSuggestions(userKey, today = new Date()) {
+  const saved = read(keyFor(SUGGESTIONS_PREFIX, userKey))
+  if (!saved?.meals.length || !saved.madeOn || daysUntil(today, saved.madeOn) !== 0) return null
+  return saved
+}
+
+export function saveSuggestions(userKey, plan, today = new Date()) {
+  write(keyFor(SUGGESTIONS_PREFIX, userKey), plan, today)
+}
+
+export function clearSuggestions(userKey) {
+  remove(keyFor(SUGGESTIONS_PREFIX, userKey))
+}
+
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Whether `part` appears in `whole` as whole words, allowing a plural: "egg" in "2 eggs", not in "eggplant". */
+function containsWords(whole, part) {
+  return new RegExp(`\\b${escape(part)}(e?s)?\\b`).test(whole)
 }
 
 /**
@@ -69,8 +158,8 @@ export function keepAccepted(plan, accepted) {
   const keptNeeds = ingredientsOf(accepted)
   const skippedNeeds = ingredientsOf(skipped)
   const matches = (name, needs) => {
-    const e = name.toLowerCase()
-    return needs.some((need) => need.includes(e) || e.includes(need))
+    const grocery = name.toLowerCase()
+    return needs.some((need) => containsWords(need, grocery) || containsWords(grocery, need))
   }
   const needed = (name) =>
     lacksIngredients || matches(name, keptNeeds) || !matches(name, skippedNeeds)

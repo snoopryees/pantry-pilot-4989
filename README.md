@@ -129,7 +129,7 @@ pantry-pilot-4989/
 │       ├── screens/           one file per app wireframe (Home.jsx, Pantry.jsx, …)
 │       ├── components/        shared UI: Brand (logos), Button, Chip, ItemRow, TabBar, PhoneMockup, …
 │       ├── data/mock.js       fake data copied from the wireframes
-│       ├── api/client.js      functions that call the backend (fall back to mock data)
+│       ├── api/client.js      functions that call the backend (reads fall back to mock data)
 │       ├── lib/               expiry.js (days left → chip), install.js ("Add to Home Screen"),
 │       │                      supabase.js + auth.jsx (login, RequireAuth),
 │       │                      onboarding.jsx (RequireOnboarding: first sign-in prompt)
@@ -246,7 +246,7 @@ This starts the API (http://localhost:8000) and the web app (http://localhost:51
 | `uvicorn app.main:app --reload` | `npm run dev` |
 | → http://localhost:8000/docs | → http://localhost:5173 (landing), `/app` (the app) |
 
-- The web app works **without** the API running. Any call that fails falls back to the mock data, and a warning appears in the browser console.
+- The web app works **without** the API running. Any read that fails falls back to the mock data, and a warning appears in the browser console. The Meals tab is the exception: it needs the API and an LLM, and shows an error otherwise.
 - `http://localhost:8000/docs` is FastAPI's interactive page where you can try every endpoint.
 - Both servers reload automatically when you save a file.
 
@@ -352,7 +352,7 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 
 ### Data: mock data and the API client
 - [src/data/mock.js](web/src/data/mock.js) has the fake pantry, receipt, detections and meal plan, with text copied from the wireframes. Mock dates are relative to today, so the chips always look right.
-- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.addPantryItem(item)`, `api.addPantryItems(items)`, `api.updatePantryItem(id, changes)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`, `api.getShopping()`, `api.saveShopping(settings)`, `api.markShopped()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. A mock receipt comes back with `sample: true`, and Review receipt won't save it, so fake items never reach a real pantry. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
+- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.addPantryItem(item)`, `api.addPantryItems(items)`, `api.updatePantryItem(id, changes)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`, `api.getShopping()`, `api.saveShopping(settings)`, `api.markShopped()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. The exception is `api.getPlan()`: made-up meals would look like a real plan, so it throws and the Meals screen shows an error with Try again. A mock receipt comes back with `sample: true`, and Review receipt won't save it, so fake items never reach a real pantry. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
 - Scan, Home, Pantry and Check-in call the API. The other screens import from `mock.js` directly. See [Connect a screen to the API](#connect-a-screen-to-the-api).
 - Home, Pantry and Meal plan take a `demo` prop that keeps the mock data, so the landing page mockups never show someone's real pantry. Pantry data is loaded by the `usePantry` hook in `src/lib/usePantry.js`.
 - In development, Vite forwards any request to `/api/...` to `http://localhost:8000/...` (see `server.proxy` in `vite.config.js`). The `/api` prefix is removed, so `/api/plan` reaches the API's `/plan`.
@@ -419,7 +419,7 @@ START → planner → critic ─┬─ no problems ─────────�
 ```
 - `planner()`: ranks the pantry by days to expiry, adds TheMealDB recipe ideas (found once per plan in `run_planner`) and the user's cuisines to the prompt, and asks `get_llm()` for a JSON plan. Day counts and chip colours are filled in from the pantry, not the LLM. An unreadable reply goes round again with the reason.
 - `critic()`: runs `check_plan` in [app/agents/critic_rules.py](api/app/agents/critic_rules.py), which checks every meal's `ingredients` against the pantry and shopping list and looks for allergens and diet conflicts (`ALLERGENS`, `DIETS`) with plain Python rules. Any `problems` send the plan back. If they remain after the last try, the plan's `critic` text says it could not be confirmed.
-- `run_planner(pantry, restrictions, cuisines)` is what `/plan` calls. `restrictions` (allergies, custom allergies and diets, from `restrictions_for`) are hard rules for the critic. `cuisines` are only a hint for the planner prompt.
+- `run_planner(pantry, restrictions, cuisines)` is what `/plan` calls. `restrictions` (allergies, custom allergies and diets, from `restrictions_for`) are hard rules for the critic. `cuisines` are only a hint: recipes that use pantry food always rank first, and favourite cuisines come first among those. Recipes that break an allergy or diet are dropped (`suitable_recipes`) before the LLM sees them.
 
 ### The LLM router ([app/llm/router.py](api/app/llm/router.py))
 `get_llm()` returns a chat model that tries **Gemini (Gemma 4 26B) → Groq → Ollama** in order and falls back to the next one on errors such as rate limits. A provider is skipped when its key in `.env` is empty, or for every cloud provider when `LLM_LOCAL_ONLY=true`. Use it like any LangChain model:

@@ -203,6 +203,56 @@ describe('meal plan screen', () => {
     expect(planCalls(fetchMock)).toBe(1)
   })
 
+  it('keeps the suggestions if you leave half way through the deck', async () => {
+    const fetchMock = stubPlan(PLAN)
+    const user = userEvent.setup()
+    const first = renderMeals()
+    await openDeck()
+    await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+    first.unmount()
+
+    renderMeals()
+
+    // Back at the first card (the choices so far aren't kept), but no second AI call.
+    expect(within(await openDeck()).getByText('1 of 3')).toBeInTheDocument()
+    expect(planCalls(fetchMock)).toBe(1)
+  })
+
+  it('rolls a plan saved on an earlier day forward to today', async () => {
+    const fetchMock = stubPlan(PLAN)
+    const saved = {
+      ...apiPlan,
+      meals: [
+        { ...apiPlan.meals[0], day: 0 },
+        {
+          ...apiPlan.meals[1],
+          day: 1,
+          uses: [{ label: 'Chicken thighs · 4 days', variant: 'soon', daysLeft: 4 }],
+        },
+      ],
+      madeOn: inDays(-1),
+    }
+    localStorage.setItem('pantrypilot.mealPlan.v1:test-user', JSON.stringify(saved))
+    renderMeals()
+
+    // Yesterday's dinner is gone; yesterday's "tomorrow" is tonight, with a day less on the chip.
+    expect(await screen.findByText('1 meal planned')).toBeInTheDocument()
+    expect(screen.queryByText('Spinach rice')).not.toBeInTheDocument()
+    expect(screen.getByText('Tonight · Dinner')).toBeInTheDocument()
+    expect(screen.getByText('Chicken thighs · 3 days')).toBeInTheDocument()
+    expect(planCalls(fetchMock)).toBe(0)
+  })
+
+  it('asks for new suggestions once every saved meal is in the past', async () => {
+    const fetchMock = stubPlan(PLAN)
+    const saved = { ...PLAN, meals: [{ ...PLAN.meals[0], day: 1 }], madeOn: inDays(-3) }
+    localStorage.setItem('pantrypilot.mealPlan.v1:test-user', JSON.stringify(saved))
+    renderMeals()
+
+    expect(await openDeck()).toBeInTheDocument()
+    expect(planCalls(fetchMock)).toBe(1)
+  })
+
   it('removes a meal from the plan', async () => {
     stubPlan({ ...PLAN, meals: PLAN.meals.slice(0, 2) })
     const user = userEvent.setup()
@@ -612,5 +662,61 @@ describe('saved plan', () => {
     // Lemon was only for the skipped chicken; napkins are for no meal in particular.
     expect(plan.groceryList.map((g) => g.name)).toEqual(['napkins'])
     expect(plan.extras).toEqual(['napkins'])
+  })
+})
+
+describe('rolling a saved plan forward', () => {
+  it('drops past meals, moves the rest up and counts the chips down', async () => {
+    const { rollForward } = await import('../lib/mealPlanStore')
+    const madeOn = new Date(2026, 10, 16) // a Monday
+    const plan = {
+      madeOn,
+      meals: [
+        { id: 'a', day: 0, when: 'Tonight · Dinner', uses: [] },
+        {
+          id: 'b',
+          day: 3,
+          when: 'Thu · Dinner',
+          uses: [
+            { label: 'Milk · 4 days', variant: 'soon', daysLeft: 4 },
+            { label: 'Rice', variant: 'neutral', daysLeft: null },
+          ],
+        },
+      ],
+    }
+
+    const rolled = rollForward(plan, new Date(2026, 10, 18)) // Wednesday
+
+    expect(rolled.meals).toHaveLength(1)
+    expect(rolled.meals[0]).toMatchObject({ id: 'b', day: 1, when: 'Thu · Dinner' })
+    expect(rolled.meals[0].uses).toEqual([
+      { label: 'Milk · 2 days', variant: 'urgent', daysLeft: 2 },
+      { label: 'Rice', variant: 'neutral', daysLeft: null },
+    ])
+    expect(rollForward(plan, new Date(2026, 10, 19)).meals[0].when).toBe('Tonight · Dinner')
+  })
+
+  it('leaves a plan made today, or saved before madeOn existed, as it is', async () => {
+    const { rollForward } = await import('../lib/mealPlanStore')
+    const plan = { meals: [{ id: 'a', day: 0, when: 'Tonight · Dinner', uses: [] }] }
+
+    expect(rollForward(plan)).toBe(plan)
+    expect(rollForward({ ...plan, madeOn: new Date() }).meals).toBe(plan.meals)
+  })
+})
+
+describe('matching groceries to meals', () => {
+  it('matches whole words and plurals, not parts of other words', async () => {
+    const { keepAccepted } = await import('../lib/mealPlanStore')
+    const plan = {
+      meals: [
+        { id: 'kept', ingredients: ['eggplant', 'saltwater'] },
+        { id: 'skipped', ingredients: ['2 eggs', 'salt'] },
+      ],
+      extras: ['egg', 'salt'],
+    }
+
+    // Both groceries were only for the skipped meal; "eggplant" and "saltwater" don't need them.
+    expect(keepAccepted(plan, [plan.meals[0]]).extras).toEqual([])
   })
 })
