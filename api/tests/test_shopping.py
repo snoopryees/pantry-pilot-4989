@@ -385,6 +385,9 @@ def test_plan_endpoint_uses_the_saved_trip(monkeypatch):
     assert body["shoppingOn"] == in_days(2).isoformat()
     assert body["planWithGroceries"] is True
     assert body["groceryList"] == [
-        {"name": "lemon", "helpsUse": [{"label": "Chicken thighs · 4 days", "variant": "soon"}]}
+        {
+            "name": "lemon",
+            "helpsUse": [{"label": "Chicken thighs · 4 days", "variant": "soon", "daysLeft": 4}],
+        }
     ]
     assert body["meals"][0]["afterShopping"] is False

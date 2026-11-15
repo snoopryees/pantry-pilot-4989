@@ -160,24 +160,22 @@ def find_recipes(
     cuisines: list[str] | tuple[str, ...] = (),
     items_to_search: int = 5,
     per_item: int = 3,
-    per_area: int = 4,
-    limit: int = 8,
+    per_area: int = 2,
+    limit: int | None = 8,
 ) -> list[Recipe]:
-    """Recipes from the user's favourite cuisines and for the soonest-expiring pantry items.
+    """Recipes for the soonest-expiring pantry items and from the user's favourite cuisines.
 
-    Ranked liked cuisine first, then by how many pantry items a recipe uses. `ranked_names` must
-    already be sorted soonest-expiring first. Only a few items and areas are searched, to keep the
-    number of requests small. Allergies and diets are not checked here: see suitable_recipes.
+    Using up food comes first, so cuisines are a hint, not a filter: recipes that use something
+    in the pantry rank above those that don't, then a favourite cuisine comes first, then the
+    recipe using the most pantry items. `ranked_names` must already be sorted soonest-expiring
+    first. Only a few items and areas are searched, to keep the number of requests small.
+    `limit=None` returns everything found. Allergies and diets are not checked here: see
+    graph.suitable_recipes.
     """
     found: dict[str, Recipe] = {}
     liked_areas = areas_for(cuisines)
     try:
-        # Cuisines first, so they're in hand even if the network gives out part way.
-        for area in liked_areas[:MAX_AREAS]:
-            for recipe_id in recipe_ids_for_area(area)[:per_area]:
-                rec = recipe(recipe_id)
-                if rec is not None:
-                    found[rec.id] = rec
+        # Pantry items first, so they're in hand even if the network gives out part way.
         for name in ranked_names[:items_to_search]:
             for query in ingredient_queries(name):
                 ids = recipe_ids_for(query)
@@ -187,13 +185,19 @@ def find_recipes(
                         if rec is not None:
                             found[rec.id] = rec
                     break  # the most specific query that worked is enough
+        for area in liked_areas[:MAX_AREAS]:
+            for recipe_id in recipe_ids_for_area(area)[:per_area]:
+                rec = recipe(recipe_id)
+                if rec is not None:
+                    found[rec.id] = rec
     except FETCH_ERRORS:
         pass  # TheMealDB is unreachable: plan with the recipes found so far, maybe none
 
     pantry_words = [set(words(name)) for name in ranked_names]
     liked = {area.lower() for area in liked_areas}
 
-    def rank(rec: Recipe) -> tuple[bool, int]:
-        return (rec.area.lower() in liked, _pantry_overlap(rec, pantry_words))
+    def rank(rec: Recipe) -> tuple[bool, bool, int]:
+        overlap = _pantry_overlap(rec, pantry_words)
+        return (overlap > 0, rec.area.lower() in liked, overlap)
 
     return sorted(found.values(), key=rank, reverse=True)[:limit]

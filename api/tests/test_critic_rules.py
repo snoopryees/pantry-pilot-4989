@@ -165,3 +165,21 @@ def test_named_cheeses_count_as_dairy():
 
     for cheese in ("feta", "ricotta", "paneer", "halloumi", "brie", "gouda", "mascarpone"):
         assert first_clash([cheese], ["dairy"]) == "dairy", cheese
+
+
+def test_allergen_in_steps_the_llm_wrote_is_caught():
+    plan = plan_with(["noodles"])
+    plan.meals[0].steps = ["Boil the noodles.", "Top with crushed peanuts."]
+
+    problems = check_plan(plan, ["Noodles"], ["peanut"])
+
+    assert problems == ['"Dinner" contains peanut: Top with crushed peanuts.']
+
+
+def test_steps_from_a_themealdb_recipe_are_not_checked():
+    # The recipe was filtered before the LLM saw it, and the LLM can't rewrite its method.
+    plan = plan_with(["noodles"])
+    plan.meals[0].recipe_id = "52"
+    plan.meals[0].steps = ["Serve with peanut sauce on the side if you like."]
+
+    assert check_plan(plan, ["Noodles"], ["peanut"]) == []

@@ -193,12 +193,27 @@ def test_areas_for_maps_app_cuisines_to_themealdb_areas(cuisines, areas):
     assert mealdb.areas_for(cuisines) == areas
 
 
-def test_favourite_cuisines_are_searched_and_ranked_first(with_thai):
-    # Pad see ew uses nothing in the pantry, but Thai is a favourite, so it still comes first.
+def test_favourite_cuisines_are_searched_but_using_up_food_comes_first(with_thai):
+    # Pad see ew is Thai, a favourite, but uses nothing in the pantry, so it comes last.
     recipes = mealdb.find_recipes(["Spinach, bagged", "Chicken thighs"], cuisines=["thai"])
 
-    assert [r.title for r in recipes] == ["Pad see ew", "Chicken stir-fry", "Spinach pie"]
+    assert [r.title for r in recipes] == ["Chicken stir-fry", "Spinach pie", "Pad see ew"]
     assert ("filter.php", {"a": "Thai"}) in with_thai
+
+
+def test_a_favourite_cuisine_comes_first_among_recipes_that_use_the_pantry(with_thai):
+    # Pad see ew uses the rice noodles (1 item), the stir-fry uses 2, but Thai is a favourite.
+    recipes = mealdb.find_recipes(
+        ["Rice noodles", "Spinach, bagged", "Chicken thighs"], cuisines=["thai"]
+    )
+
+    assert [r.title for r in recipes] == ["Pad see ew", "Chicken stir-fry", "Spinach pie"]
+
+
+def test_limit_none_returns_everything_found(with_thai):
+    recipes = mealdb.find_recipes(["Spinach, bagged", "Chicken thighs"], ["thai"], limit=None)
+
+    assert len(recipes) == 3
 
 
 def test_without_cuisines_no_area_is_searched(with_thai):

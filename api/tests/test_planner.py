@@ -64,9 +64,9 @@ def test_chips_come_from_pantry_dates_not_llm(monkeypatch):
     uses = client.get("/plan").json()["meals"][0]["uses"]
 
     assert uses == [
-        {"label": "Spinach · 1 day", "variant": "urgent"},
-        {"label": "Chicken thighs · 4 days", "variant": "soon"},
-    ]
+        {"label": "Spinach · 1 day", "variant": "urgent", "daysLeft": 1},
+        {"label": "Chicken thighs · 4 days", "variant": "soon", "daysLeft": 4},
+    ]  # daysLeft lets a plan saved in the browser count down day by day
 
 
 def test_chips_say_today_and_past_date_like_the_web_app(monkeypatch):
@@ -294,15 +294,15 @@ def test_recipes_that_break_an_allergy_never_reach_the_llm(monkeypatch):
 
 
 def test_recipes_that_break_a_diet_are_dropped():
-    kept = graph.suitable_recipes([PAD_THAI, GREEK_SALAD, CURRY], ["vegetarian"], [])
+    kept = graph.suitable_recipes([PAD_THAI, GREEK_SALAD, CURRY], ["vegetarian"])
 
     assert [r.title for r in kept] == ["Pad Thai", "Greek salad"]
 
 
-def test_liked_cuisines_come_first_and_keep_their_order():
-    kept = graph.suitable_recipes([GREEK_SALAD, PAD_THAI, CURRY], [], ["thai"])
+def test_suitable_recipes_keep_the_order_find_recipes_gave():
+    kept = graph.suitable_recipes([GREEK_SALAD, PAD_THAI, CURRY], [])
 
-    assert [r.title for r in kept] == ["Pad Thai", "Green curry", "Greek salad"]
+    assert [r.title for r in kept] == ["Greek salad", "Pad Thai", "Green curry"]
 
 
 def test_meal_built_from_an_offered_recipe_carries_its_photo(monkeypatch):
@@ -333,28 +333,36 @@ def test_meal_built_from_an_offered_recipe_carries_its_photo(monkeypatch):
     assert meals[1]["image"] is None
 
 
-def test_priority_is_allergy_then_diet_then_cuisine():
+def test_allergies_and_diets_both_remove_recipes():
     satay = Recipe(id="20", title="Chicken satay", ingredients=("chicken", "peanut"), area="Thai")
     larb = Recipe(id="21", title="Pork larb", ingredients=("pork", "lime"), area="Thai")
     tofu = Recipe(id="22", title="Tofu stir-fry", ingredients=("tofu", "rice"), area="Chinese")
     salad = Recipe(id="23", title="Herb salad", ingredients=("lettuce", "mint"), area="Thai")
 
-    kept = graph.suitable_recipes(
-        [satay, larb, tofu, salad], restrictions=["peanut", "no pork"], cuisines=["thai"]
-    )
+    kept = graph.suitable_recipes([satay, larb, tofu, salad], restrictions=["peanut", "no pork"])
 
     # Satay breaks the allergy, larb breaks the diet: both gone, however Thai they are.
-    # Of the rest, the Thai salad comes before the Chinese tofu.
-    assert [r.title for r in kept] == ["Herb salad", "Tofu stir-fry"]
+    assert [r.title for r in kept] == ["Tofu stir-fry", "Herb salad"]
 
 
-def test_grouped_cuisines_count_as_liked():
-    greek = Recipe(id="30", title="Greek salad", ingredients=("tomato",), area="Greek")
-    pasta = Recipe(id="31", title="Pasta", ingredients=("penne",), area="Italian")
+def test_recipes_are_filtered_before_the_list_is_cut(monkeypatch):
+    prompts = recording_llm(monkeypatch, GOOD_PLAN)
+    peanutty = [Recipe(id=f"p{n}", title=f"Satay {n}", ingredients=("peanut",)) for n in range(20)]
+    fine = Recipe(id="ok", title="Plain rice", ingredients=("rice",))
+    limits: list = []
 
-    kept = graph.suitable_recipes([pasta, greek], restrictions=[], cuisines=["mediterranean"])
+    def fake_find(names, **kwargs):
+        limits.append(kwargs.get("limit"))
+        return [*peanutty, fine]
 
-    assert [r.title for r in kept] == ["Greek salad", "Pasta"]
+    monkeypatch.setattr(graph, "find_recipes", fake_find)
+    pantry = [{"id": "1", "name": "Rice", "storage": "pantry", "best_before": None}]
+
+    graph.run_planner(pantry, restrictions=["peanut"])
+
+    # 20 peanut recipes ahead of it don't push the one safe recipe out of the prompt.
+    assert limits == [None]
+    assert "[ok] Plain rice" in prompts[0]
 
 
 def test_run_planner_searches_the_users_cuisines(monkeypatch):

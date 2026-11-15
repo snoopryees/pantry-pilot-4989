@@ -14,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 from app.agents.critic_rules import check_plan, first_clash, in_pantry
 from app.llm.router import get_llm
 from app.models import ChipVariant, GroceryItem, Meal, MealPlan, MealUse
-from app.services.mealdb import Recipe, areas_for, find_recipes
+from app.services.mealdb import Recipe, find_recipes
 
 MAX_REVISIONS = 3
 PLAN_DAYS = 7
@@ -108,7 +108,7 @@ def _use_chip(item: dict, today: date) -> MealUse:
     label = _short_name(item["name"])
     if days is not None:
         label += f" · {_days_label(days)}"
-    return MealUse(label=label, variant=chip_variant(days))
+    return MealUse(label=label, variant=chip_variant(days), days_left=days)
 
 
 def _days_label(days: int) -> str:
@@ -431,26 +431,18 @@ def build_graph():
 _graph = build_graph()
 
 
-def suitable_recipes(
-    recipes: list[Recipe], restrictions: list[str] | None, cuisines: list[str] | None
-) -> list[Recipe]:
-    """Recipes worth offering the LLM, in priority order:
+def suitable_recipes(recipes: list[Recipe], restrictions: list[str] | None) -> list[Recipe]:
+    """Recipes worth offering the LLM: those that break an allergy or diet are removed, and the
+    rest keep find_recipes' order (uses expiring food, then favourite cuisine, then best match).
 
-    1. Allergies: a recipe with any of them is removed.
-    2. Diets: a recipe that breaks one is removed.
-    3. Cuisines: recipes from the user's favourite cuisines come first.
-    4. Then the best pantry match (the order find_recipes gave), as the sort is stable.
-
-    The filters are plain code, like the critic, so the LLM never sees a recipe it mustn't use.
-    `restrictions` lists allergies before diets (see restrictions_for), and both remove a recipe.
+    The filter is plain code, like the critic, so the LLM never sees a recipe it mustn't use. It
+    runs before the list is cut to MAX_PROMPT_RECIPES, so filtered recipes don't leave it short.
     """
     fits = [
         rec
         for rec in recipes
         if first_clash([rec.title, *rec.ingredients], restrictions or []) is None
     ]
-    liked = {area.lower() for area in areas_for(cuisines or [])}
-    fits.sort(key=lambda rec: rec.area.strip().lower() not in liked)
     return fits[:MAX_PROMPT_RECIPES]
 
 
@@ -476,9 +468,7 @@ def run_planner(
     # Fetch recipes once, not on every retry. No internet means no recipes, not an error.
     ranked_names = [item["name"] for item in rank_by_expiry(pantry, today)]
     recipes = suitable_recipes(
-        find_recipes(ranked_names, cuisines=cuisines or [], limit=MAX_PROMPT_RECIPES * 2),
-        restrictions,
-        cuisines,
+        find_recipes(ranked_names, cuisines=cuisines or [], limit=None), restrictions
     )
     result = _graph.invoke(
         {

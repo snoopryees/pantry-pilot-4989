@@ -214,8 +214,11 @@ def check_plan(
     for meal in plan.meals:
         if not meal.ingredients:
             problems.append(f'"{meal.title}" lists no ingredients to check')
+        # Steps the LLM wrote are checked too ("top with peanuts"). A TheMealDB recipe's own
+        # steps aren't: the recipe was already filtered, and the LLM couldn't fix them anyway.
+        steps = [] if meal.recipe_id else meal.steps
         for restriction in restrictions:
-            for food in [meal.title, *meal.ingredients]:
+            for food in [meal.title, *meal.ingredients, *steps]:
                 if _has_allergen(food, restriction):
                     clash = "doesn't fit" if _normalize(restriction) in DIETS else "contains"
                     problems.append(f'"{meal.title}" {clash} {restriction}: {food}')

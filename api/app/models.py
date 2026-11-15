@@ -125,6 +125,7 @@ class ReceiptResult(ApiModel):
 class MealUse(ApiModel):
     label: str
     variant: ChipVariant
+    days_left: int | None = None  # so a plan saved in the browser can count down day by day
 
 
 class Meal(ApiModel):
