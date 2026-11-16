@@ -5,7 +5,12 @@ import pytest
 
 from app.services import openfoodfacts
 from app.services.openfoodfacts import RateLimitedError, lookup_receipt_code, lookup_upc
-from app.services.receipt_codes import ReceiptCode, detect_receipt_format, parse_receipt_code
+from app.services.receipt_codes import (
+    ReceiptCode,
+    code_format,
+    detect_receipt_format,
+    parse_receipt_code,
+)
 
 
 @pytest.mark.parametrize(
@@ -62,6 +67,9 @@ def test_parse_receipt_code(printed, expected):
         ("627735267971", ReceiptCode("unknown", "627735267971")),
         # Store-weighed items (UPC-A starting with 2) keep their meaning.
         ("205339603400", ReceiptCode("store", "020533960340")),
+        # Loose produce (Winnipeg receipt): the PLU, padded, then the same 0.
+        ("000000040110", ReceiptCode("plu", "4011")),
+        ("000000045890 D", ReceiptCode("plu", "4589")),
         # Codes that aren't 12 digits follow the default rules.
         ("4011", ReceiptCode("plu", "4011")),
         ("GV WATER", ReceiptCode("unknown", "GV WATER")),
@@ -100,6 +108,34 @@ def test_costco_codes_are_item_numbers(printed):
 )
 def test_detect_receipt_format(text, expected):
     assert detect_receipt_format(text) == expected
+
+
+# Real Walmart Canada receipts print codes two ways, so the codes decide the format.
+ONTARIO_2023 = ["006202000084 D", "006284721023 D", "062891564179 D", "060538876501 D"]
+BC_2026 = ["627735267970 D", "628451714550 D", "850428001900 D"]
+
+
+@pytest.mark.parametrize(
+    ("codes", "expected"),
+    [
+        (ONTARIO_2023, "default"),  # Nutella's UPC without its check digit, US style
+        (BC_2026, "walmart_ca"),  # every code ends in the 0 that stands for the check digit
+        (["000000040110", "628915009910"], "walmart_ca"),  # Winnipeg, with produce
+        (["627735267970"], "walmart_ca"),  # one code can't tell; current receipts end in 0
+        (["4011", "GV WATER"], "default"),  # no 12-digit codes at all
+        ([], "default"),
+    ],
+)
+def test_code_format(codes, expected):
+    assert code_format(codes) == expected
+
+
+def test_a_canadian_walmart_receipt_uses_its_codes_to_pick_the_format():
+    header = "WALMART\nBRAMPTON, ON\nL6X 0Z8\nHST 13.0000%"
+    assert detect_receipt_format(header, ONTARIO_2023) == "default"
+    assert detect_receipt_format(header, BC_2026) == "walmart_ca"
+    # The Ontario codes read the Canadian way would find nothing: Nutella only reads right here.
+    assert parse_receipt_code("006202000084 D").value == "0062020000842"
 
 
 def run_lookup(coro_factory, handler, monkeypatch=None):

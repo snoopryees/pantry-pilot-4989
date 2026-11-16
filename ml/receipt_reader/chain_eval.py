@@ -28,24 +28,27 @@ import sys
 import time
 from pathlib import Path
 
-from scoring import load_truth, match_items, pct, printed_code
+from scoring import load_truth, match_items, pct, predicted_lines, printed_code
 
 API = Path(__file__).resolve().parents[2] / "api"
 sys.path.insert(0, str(API))
 
 from app.services.openfoodfacts import lookup_upc  # noqa: E402
-from app.services.receipt_codes import ReceiptFormat, parse_receipt_code  # noqa: E402
+from app.services.receipt_codes import ReceiptFormat, code_format, parse_receipt_code  # noqa: E402
 
-# Which code format each receipt uses. Our receipts are Walmart Canada; the public ones are US.
-# In the app this has to come from the receipt header or the user's region (see README).
-FORMATS: dict[str, ReceiptFormat] = {"walmart-": "walmart_ca", "costco-": "costco"}
+# Costco receipts are known by name; for Walmart the codes Donut read decide (code_format), as
+# the app will do: newer Canadian receipts end every code in 0, older ones print US-style codes.
+FORMATS: dict[str, ReceiptFormat] = {"costco-": "costco"}
 PAUSE_SECONDS = 1.5  # between real lookups, to stay under Open Food Facts' rate limit
 CACHE = Path(__file__).resolve().parents[1] / "data" / "off_cache.json"
 COLUMNS = ("items", "read", "code", "in_off", "right", "wrong", "usable")
 
 
-def receipt_format(photo: str) -> ReceiptFormat:
-    return next((fmt for prefix, fmt in FORMATS.items() if photo.startswith(prefix)), "default")
+def receipt_format(photo: str, parsed) -> ReceiptFormat:
+    named = next((fmt for prefix, fmt in FORMATS.items() if photo.startswith(prefix)), None)
+    if named:
+        return named
+    return code_format([printed_code(line) for line in predicted_lines(parsed)])
 
 
 class Lookups:
@@ -120,8 +123,9 @@ async def main() -> None:
         if not saved.exists():
             print(f"{photo:16} no saved prediction, run baseline.py first")
             continue
-        fmt = receipt_format(photo)
-        pairs, _ = match_items(json.loads(saved.read_text(encoding="utf-8")), truth[photo])
+        parsed = json.loads(saved.read_text(encoding="utf-8"))
+        fmt = receipt_format(photo, parsed)
+        pairs, _ = match_items(parsed, truth[photo])
         row = dict.fromkeys(COLUMNS, 0)
         for item, line in pairs:
             if not (args.all_items or item.get("food", True)):

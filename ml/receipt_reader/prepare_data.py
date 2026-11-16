@@ -1,11 +1,13 @@
 """Build the Donut fine-tuning dataset from our labelled receipts.
 
-    python receipt_reader/prepare_data.py            # our photos cropped to their "crop" box
-    python receipt_reader/prepare_data.py --no-crop  # whole photos, desk and all
+    python receipt_reader/prepare_data.py               # real receipts only
+    python receipt_reader/prepare_data.py --synthetic   # plus data/synthetic/ (synth.py) in train
+    python receipt_reader/prepare_data.py --no-crop     # our photos whole, desk and all
 
-Reads data/labelled/public_receipts/metadata.jsonl (Donut gt_parse format) and
-data/raw/my_receipts/ground_truth.json (our own receipts, see baseline.py), and writes
-data/donut/{train,validation,test}/ with the images and a metadata.jsonl each.
+Reads data/labelled/public_receipts/metadata.jsonl (Donut gt_parse format) and the
+ground_truth.json in data/raw/my_receipts/ (ours) and data/raw/web_receipts/ (found online), in
+the format described in baseline.py, and writes data/donut/{train,validation,test}/ with the
+images and a metadata.jsonl each. Photos with a "crop" box are cropped to it.
 
 Labels use a compact schema so long receipts fit in Donut's 768 decoder tokens:
     {"store": "Walmart", "purchase_date": "2026-11-11",
@@ -15,7 +17,8 @@ parse_receipt_code decides what it is. "type" is only written when a line isn't 
 (void, coupon, discount, deposit, fee), and "weight" only when there is one. Non-food items get
 "food": false, so scores can count food only (what the pantry is for); train.py drops it.
 
-The test receipts are fixed (TEST below) so before/after scores are always on the same receipts.
+The test receipts are fixed (TEST below) so before/after scores are always on the same receipts:
+the real Walmart Canada receipts that have food on them. Synthetic receipts only ever go to train.
 """
 
 import argparse
@@ -27,18 +30,13 @@ from PIL import Image
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 PUBLIC = DATA / "labelled" / "public_receipts"
-OURS = DATA / "raw" / "my_receipts"
+OWN = [DATA / "raw" / "my_receipts", DATA / "raw" / "web_receipts"]
+SYNTHETIC = DATA / "synthetic"
 OUT = DATA / "donut"
 
-# Held out from training: two of ours (Walmart Canada, Costco) and four public receipts.
-TEST = {
-    "walmart-3.png",
-    "costco-1.png",
-    "walmart_79.jpg",
-    "walmart_147.jpg",
-    "wholefoods_vancouver_010.jpg",
-    "hit_20200724.jpg",
-}
+# Held out from training: every real Walmart Canada receipt with food on it. (Until 2026-11-14 the
+# test set was 2 of ours and 4 public receipts; scores from before then aren't comparable.)
+TEST = {"walmart-1.png", "walmart-2.png", "walmart-3.png", "walmart-on-1079.png"}
 VALIDATION = {"walmart_123.jpg", "hit_20200703.jpg"}
 
 # Non-food lines on the public Walmart test receipts (our own receipts carry a food flag).
@@ -96,15 +94,23 @@ def public_receipts() -> dict[str, dict]:
     return receipts
 
 
-def our_receipts() -> dict[str, dict]:
-    truth = json.loads((OURS / "ground_truth.json").read_text(encoding="utf-8"))
+def _truth(folder: Path) -> dict:
+    path = folder / "ground_truth.json"
+    if not path.exists():
+        return {}
+    truth = json.loads(path.read_text(encoding="utf-8"))
+    return {k: v for k, v in truth.items() if not k.startswith("_")}
+
+
+def our_receipts(folder: Path) -> dict[str, dict]:
+    truth = _truth(folder)
     receipts = {}
     for file_name, receipt in truth.items():
         if file_name.startswith("_"):
             continue
         receipts[file_name] = {
             "store": receipt["store"],
-            "purchase_date": receipt["purchased_on"],
+            "purchase_date": receipt.get("purchased_on", ""),
             "items": [
                 _item(
                     line.get("name", ""),
@@ -119,30 +125,31 @@ def our_receipts() -> dict[str, dict]:
     return receipts
 
 
-def our_crops() -> dict[str, tuple[int, int, int, int]]:
-    """Crop boxes around each of our receipts (standing in for the scan screen's frame)."""
-    truth = json.loads((OURS / "ground_truth.json").read_text(encoding="utf-8"))
-    return {name: tuple(r["crop"]) for name, r in truth.items() if isinstance(r, dict) and "crop" in r}
+def crops(folder: Path) -> dict[str, tuple[int, int, int, int]]:
+    """Crop boxes around each receipt (standing in for the scan screen's frame)."""
+    return {name: tuple(r["crop"]) for name, r in _truth(folder).items() if "crop" in r}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-crop", action="store_true", help="keep our photos uncropped")
+    parser.add_argument("--synthetic", action="store_true", help="add data/synthetic to train")
     args = parser.parse_args()
 
-    receipts = {
-        **{(PUBLIC, name): parse for name, parse in public_receipts().items()},
-        **{(OURS, name): parse for name, parse in our_receipts().items()},
-    }
-    crops = {} if args.no_crop else our_crops()
+    receipts = {(PUBLIC, name): parse for name, parse in public_receipts().items()}
+    for folder in OWN + ([SYNTHETIC] if args.synthetic else []):
+        receipts.update({(folder, name): parse for name, parse in our_receipts(folder).items()})
+    boxes = {} if args.no_crop else {(f, n): box for f in OWN for n, box in crops(f).items()}
     if OUT.exists():
         shutil.rmtree(OUT)
     rows: dict[str, list[str]] = {"train": [], "validation": [], "test": []}
     for (folder, name), parse in sorted(receipts.items(), key=lambda kv: kv[0][1]):
         split = "test" if name in TEST else "validation" if name in VALIDATION else "train"
+        if folder == SYNTHETIC:
+            split = "train"
         (OUT / split).mkdir(parents=True, exist_ok=True)
-        if folder == OURS and name in crops:
-            Image.open(folder / name).crop(crops[name]).save(OUT / split / name)
+        if (folder, name) in boxes:
+            Image.open(folder / name).crop(boxes[(folder, name)]).save(OUT / split / name)
         else:
             shutil.copy2(folder / name, OUT / split / name)
         ground_truth = json.dumps({"gt_parse": parse}, ensure_ascii=False)

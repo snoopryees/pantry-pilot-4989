@@ -38,8 +38,13 @@ def _check_digit(first_twelve: str) -> str:
     return str(-total % 10)
 
 
-def detect_receipt_format(text: str) -> ReceiptFormat:
-    """Which store format a receipt's text is in. Unknown stores get "default"."""
+def detect_receipt_format(text: str, codes: list[str] | None = None) -> ReceiptFormat:
+    """Which store format a receipt is in. Unknown stores get "default".
+
+    Walmart Canada receipts come in both code formats (an Ontario receipt from 2023 prints US-style
+    codes; BC and Manitoba receipts print the newer 0-for-check-digit form), so when the printed
+    codes are given they decide (see code_format); the text only says it's a Canadian Walmart.
+    """
     lowered = text.lower()
     if "costco" in lowered:
         return "costco"
@@ -49,6 +54,20 @@ def detect_receipt_format(text: str) -> ReceiptFormat:
         or _CANADIAN_TAX.search(text.upper()) is not None
     )
     if "walmart" in lowered and canadian:
+        return code_format(codes) if codes else "walmart_ca"
+    return "default"
+
+
+def code_format(codes: list[str]) -> ReceiptFormat:
+    """The format a Walmart receipt's codes are in, from the codes alone.
+
+    In the newer Walmart Canada form every 12-digit code ends in 0 (the check digit's place). In
+    the US form the last digit is a real digit of the UPC, so it's 0 only one time in ten: two or
+    more 12-digit codes all ending in 0 means "walmart_ca". A single code can't tell, so it's
+    read as "walmart_ca" if it ends in 0, which is right for current Canadian receipts.
+    """
+    twelve = [m[1] for c in codes if (m := _PRINTED.fullmatch(c.strip())) and len(m[1]) == 12]
+    if twelve and all(code.endswith("0") for code in twelve):
         return "walmart_ca"
     return "default"
 
@@ -67,6 +86,9 @@ def _walmart_ca(digits: str) -> ReceiptCode | None:
     if len(digits) != 12:
         return None
     upc_first_eleven = digits[:11]
+    # Loose produce: "000000040110" is PLU 4011 with the same 0 after it.
+    if len(upc_first_eleven.lstrip("0")) in (4, 5) and digits[11] == "0":
+        return ReceiptCode("plu", upc_first_eleven.lstrip("0"))
     body = "0" + upc_first_eleven
     # The last digit is printed as 0. A complete UPC-A, with its real check digit, also works.
     if digits[11] not in ("0", _check_digit(body)):

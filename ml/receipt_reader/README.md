@@ -63,6 +63,27 @@ Donut scales every image to fit 960×1280. Receipts are tall, so the height deci
 - **Tiles** (`baseline.py --tiles`): reading a cropped receipt in overlapping 3:4 tiles scales it by width, about twice the text size. The untrained CORD model then read 3 of 6 codes on our Walmart receipts instead of 2. The fine-tuned model gained nothing and added stray lines at tile edges (it was trained on whole receipts), so tiles stay off.
 - **Retraining on cropped photos** (`weights/receipt_reader_cropped`, not shared) scored 3 usable instead of 4. Cropping doesn't touch the public test scans, yet their codes changed between the two runs, so that gap is run-to-run noise. With 3 Walmart test receipts we can't tell an improvement of an item or two from luck. The shared weights stay the main model.
 
+## Synthetic receipts (2026-11-14)
+Real Walmart Canada receipts are scarce, so `synth.py` draws Walmart Canada receipts (both layouts and code formats, see `receipt_codes.code_format`) and makes them look like phone photos. The labels are exact because we drew them. They only ever go into training (`prepare_data.py --synthetic`). The test set is now the **4 real Walmart Canada receipts with food**: our 3, plus one found online (`data/raw/web_receipts/`, see its `sources.json`).
+
+```bash
+python receipt_reader/synth.py 400 --preview
+python receipt_reader/prepare_data.py --synthetic
+python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_synth_clean   # ~35 min
+```
+
+| 4 real Walmart Canada receipts, 12 food items | Real receipts only | + 400 synthetic |
+|---|---|---|
+| Line read | 25% | **92%** |
+| Code exact | 17% | **83%** |
+| Right Open Food Facts product | 17% | **83%** |
+| Wrong product | 0 | 1 |
+| All 30 items, recall / precision | 17% / 23% | 87% / 90% |
+
+- **No test answers in the generator.** A first run took some code prefixes from the test receipts. With those removed, the result was the same. `synth.py` still uses Walmart's own-brand prefixes (`628915` Great Value, `627735`), which also appear on non-test receipts.
+- **A wrong product appeared:** a code read one digit short matched a different product. Before connecting to `/receipts`, accept an Open Food Facts match only when it resembles the receipt name, and treat a code of the wrong length as unread.
+- **The test set is small** (30 items, mostly from one receipt), so treat the numbers as a strong direction, not a final score.
+
 ## Next
 1. **Label more Walmart receipts** (30 to 50, Walmart Canada especially) in `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`. Black out card numbers and the TC# first.
 2. Retrain and compare on the same test receipts. Then measure on a bigger held-out set for the report (proposal: evaluation).
