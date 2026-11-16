@@ -238,6 +238,7 @@ This starts the API (http://localhost:8000) and the web app (http://localhost:51
 | `npm run dev:all` | API + web app |
 | `npm run dev:api` | API only |
 | `npm run dev:web` | web app only |
+| `npm run dev:phone` | API + web app, with the web app over HTTPS on your Wi-Fi so a phone can open it and use the camera (see [Testing on your phone](#testing-on-your-phone)) |
 
 ### Or two terminals
 | Terminal 1: API | Terminal 2: web app |
@@ -505,11 +506,11 @@ Edit the `@theme` block in [web/src/index.css](web/src/index.css). Every class t
 ## Testing on your phone
 
 1. Connect your phone and laptop to the **same Wi-Fi**. Campus Wi-Fi often blocks device-to-device traffic, so a home network or phone hotspot is more reliable.
-2. In `web/`, run `npm run dev:phone`. Vite prints a `Network: https://192.168.x.x:5173` address.
+2. From the **repo root**, run `npm run dev:phone`. It starts the API and the web app together, like `npm run dev:all`, and Vite prints a `Network: https://192.168.x.x:5173` address. (`npm run dev:phone` inside `web/` starts only the web app.)
 3. Open that address on your phone. You'll see a certificate warning because the certificate is self-signed. Choose **Advanced → Proceed** in Chrome, or **Show Details → visit this website** in Safari. The app needs HTTPS for camera access.
 4. To install it: iOS Safari → Share → **Add to Home Screen**. Android Chrome → ⋮ → **Install app**.
 
-To use the API from your phone at the same time, keep `uvicorn` running on the laptop. The phone's `/api` requests go through the Vite dev server.
+The phone's `/api` requests go through the Vite dev server to the API on the laptop, so the API itself stays on `localhost`.
 
 ---
 

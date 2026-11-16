@@ -7,7 +7,9 @@
     "postinstall": "cd web && npm install",
     "dev:all": "concurrently --kill-others-on-fail --names api,web --prefix-colors blue,green \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "node scripts/dev-api.mjs",
-    "dev:web": "npm --prefix web run dev"
+    "dev:web": "npm --prefix web run dev",
+    "dev:phone": "concurrently --kill-others-on-fail --names api,web --prefix-colors blue,green \"npm:dev:api\" \"npm:dev:web:phone\"",
+    "dev:web:phone": "npm --prefix web run dev:phone"
   },
   "devDependencies": {
     "concurrently": "^10.0.6"
