@@ -127,26 +127,40 @@ export const receiptResult = {
   ],
 }
 
-export const detections = [
-  { id: 'd1', label: 'banana', confidence: 0.94, box: { x: 40, y: 70, w: 130, h: 90 } },
-  { id: 'd2', label: 'tomato', confidence: 0.91, box: { x: 200, y: 50, w: 90, h: 80 } },
-  { id: 'd3', label: 'tomato', confidence: 0.88, box: { x: 220, y: 150, w: 85, h: 75 } },
-]
-
-export const looseItems = [
-  {
-    id: 'l1',
-    name: 'Bananas',
-    note: 'Counter · ~5 days',
-    chip: { variant: 'fresh', label: '0.94' },
-  },
-  {
-    id: 'l2',
-    name: 'Tomatoes × 2',
-    note: 'Counter · ~5 days',
-    chip: { variant: 'fresh', label: '0.91' },
-  },
-]
+/**
+ * A haul photo. `detections` is what the on-device detector (lib/detector.js) returns, with boxes
+ * as fractions of the photo (0 to 1). `items` is what POST /hauls sends back for them: each groups
+ * every detection of one food (`detectionIds`) and is ready to add to the pantry.
+ */
+export const haulResult = {
+  detections: [
+    { id: 'd1', label: 'banana', confidence: 0.94, box: { x: 0.11, y: 0.28, w: 0.37, h: 0.36 } },
+    { id: 'd2', label: 'tomato', confidence: 0.91, box: { x: 0.57, y: 0.2, w: 0.26, h: 0.32 } },
+    { id: 'd3', label: 'tomato', confidence: 0.88, box: { x: 0.63, y: 0.6, w: 0.24, h: 0.3 } },
+  ],
+  items: [
+    {
+      id: 'l1',
+      name: 'Bananas',
+      storage: 'pantry',
+      bestBefore: addDays(3),
+      source: 'detector',
+      confidence: 0.94,
+      count: 1,
+      detectionIds: ['d1'],
+    },
+    {
+      id: 'l2',
+      name: 'Tomatoes',
+      storage: 'pantry',
+      bestBefore: addDays(7),
+      source: 'detector',
+      confidence: 0.91,
+      count: 2,
+      detectionIds: ['d2', 'd3'],
+    },
+  ],
+}
 
 /**
  * GET /plan. `day` 0 is tonight. `groceryList` is ranked by how soon the food each item helps use

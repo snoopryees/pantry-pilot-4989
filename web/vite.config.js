@@ -54,6 +54,18 @@ export default defineConfig(({ mode }) => ({
               cacheableResponse: { statuses: [0, 200] },
             },
           },
+          {
+            // The grocery detector (public/models/) and ONNX Runtime's WebAssembly are too big
+            // to precache, so keep them after first use and the camera works offline.
+            urlPattern: ({ url }) =>
+              url.pathname.startsWith('/models/') || url.pathname.endsWith('.wasm'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'grocery-detector',
+              expiration: { maxEntries: 10 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
         ],
       },
       devOptions: {

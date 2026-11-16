@@ -160,8 +160,11 @@ export default function Home({ demo = false }) {
         })}
       </ul>
 
-      <div className="mt-auto pt-4">
+      <div className="mt-auto flex flex-col gap-3 pt-4">
         <Button to="/app/scan">Scan a receipt</Button>
+        <Button to="/app/scan/loose" variant="secondary">
+          Add loose items
+        </Button>
       </div>
     </Screen>
   )

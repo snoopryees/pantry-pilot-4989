@@ -106,6 +106,19 @@ export const api = {
     })
   },
 
+  /**
+   * What the on-device detector found in a haul photo -> pantry items with best-before dates.
+   * Only the labels are sent, never the photo. No mock fallback: sample items would not match
+   * the photo, so a failure shows Try again instead.
+   */
+  lookupHaul: (detections) =>
+    request('/hauls', {
+      method: 'POST',
+      body: JSON.stringify({
+        detections: detections.map(({ id, label, confidence }) => ({ id, label, confidence })),
+      }),
+    }).then((haul) => ({ items: haul.items.map(toReceiptLine) })),
+
   getPantry: () =>
     withMock(() => request('/pantry').then((items) => items.map(toPantryItem)), mock.pantryItems),
 

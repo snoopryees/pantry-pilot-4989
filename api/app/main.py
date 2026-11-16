@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import me, pantry, plan, receipts
+from app.routers import hauls, me, pantry, plan, receipts
 
 settings = get_settings()
 
@@ -17,6 +17,7 @@ app.add_middleware(
 )
 
 app.include_router(receipts.router)
+app.include_router(hauls.router)
 app.include_router(pantry.router)
 app.include_router(plan.router)
 app.include_router(me.router)

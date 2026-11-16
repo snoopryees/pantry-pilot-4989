@@ -122,6 +122,36 @@ class ReceiptResult(ApiModel):
     matched: list[ReceiptLine]
 
 
+class HaulDetection(ApiModel):
+    """One thing the in-browser grocery detector found in a haul photo. Its box stays in the
+    browser; only the label is needed here."""
+
+    id: Annotated[str, StringConstraints(min_length=1, max_length=20)]
+    label: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+    confidence: Annotated[float, Field(ge=0, le=1)]
+
+
+class HaulRequest(ApiModel):
+    detections: list[HaulDetection] = Field(max_length=300)
+
+
+class HaulItem(ApiModel):
+    """Every detection of one food, as one pantry item ready to save."""
+
+    id: str
+    name: str
+    storage: Storage
+    best_before: date | None = None
+    source: Source = "detector"
+    confidence: float
+    count: int = 1
+    detection_ids: list[str] = []
+
+
+class HaulResult(ApiModel):
+    items: list[HaulItem]
+
+
 class MealUse(ApiModel):
     label: str
     variant: ChipVariant
