@@ -430,3 +430,22 @@ def test_prompt_asks_for_steps(monkeypatch):
     client.get("/plan")
 
     assert '"steps"' in prompts[0]
+
+
+def test_draft_drops_the_prompt_note_a_model_copies_into_names():
+    # The prompt lists "- Chicken thighs (fridge, 3 days left)"; models sometimes copy all of it.
+    draft = graph.DraftPlan.model_validate(
+        {
+            "meals": [
+                {
+                    "title": "Chicken and spinach",
+                    "ingredients": ["Chicken thighs (fridge, -4 days left)", "Milk 2%, 4 L"],
+                    "uses": ["Spinach, bagged (Fridge, no date)"],
+                }
+            ],
+            "groceries": [{"item": "Garlic", "uses": ["Spaghetti (pantry, 26 days left)"]}],
+        }
+    )
+    assert draft.meals[0].ingredients == ["Chicken thighs", "Milk 2%, 4 L"]
+    assert draft.meals[0].uses == ["Spinach, bagged"]
+    assert draft.groceries[0].uses == ["Spaghetti"]

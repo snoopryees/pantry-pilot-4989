@@ -6,12 +6,13 @@ checks ingredients and allergens in code, not in the prompt.
 
 import json
 import logging
+import re
 import time
 from datetime import date, timedelta
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 
 from app.agents.critic_rules import check_plan, first_clash, in_pantry
 from app.llm.router import get_llm
@@ -53,6 +54,14 @@ class PlanState(TypedDict, total=False):
 
 # --- What the LLM must return. The app-facing MealPlan is built from this in code. ---
 
+# The prompt lists "- Chicken thighs (fridge, 3 days left)", and models often copy the whole
+# line, which then matches no pantry item and shows up on the meal card.
+_PROMPT_NOTE = re.compile(r"\s*\((?:fridge|freezer|pantry)\b[^()]*\)\s*$", re.IGNORECASE)
+
+
+def _without_prompt_note(names: list[str]) -> list[str]:
+    return [_PROMPT_NOTE.sub("", name).strip() for name in names]
+
 
 class DraftMeal(BaseModel):
     day: int | None = None  # 0 is today. Missing means the meals fill the slots in order.
@@ -64,10 +73,14 @@ class DraftMeal(BaseModel):
     recipe_id: str | None = None  # set when the meal is built from one of the offered recipes
     steps: list[str] = []  # short method, used when the meal isn't from an offered recipe
 
+    _clean_names = field_validator("ingredients", "uses")(_without_prompt_note)
+
 
 class DraftGrocery(BaseModel):
     item: str
     uses: list[str] = []  # pantry item names this purchase helps use up
+
+    _clean_names = field_validator("uses")(_without_prompt_note)
 
 
 class DraftPlan(BaseModel):
@@ -221,7 +234,8 @@ Pantry, soonest-expiring first:
 Rules:
 - "day" is the day number above (0 is today) and "meal" is "breakfast", "lunch" or "dinner".
   Plan one meal for each one listed and nothing else. Breakfasts and lunches can be lighter.
-- Every ingredient must be either a pantry item (use its exact name) or listed in "groceries".
+- Every ingredient must be either a pantry item or listed in "groceries". A pantry item's name
+  is the text before the brackets: write "Chicken thighs", not "Chicken thighs (fridge, ...)".
 - "uses" lists the pantry item names (exact) that the meal uses up.
 - "groceries" is the shopping list. Keep it short: only things the household must buy. Choose
   groceries that help cook the soonest-expiring pantry food into better meals. For each grocery,
@@ -266,7 +280,7 @@ Rules:
         prompt += "\n".join(f"- {p}" for p in problems) + "\n"
 
     prompt += """
-Reply with JSON only, no other text, in exactly this shape:
+Reply with compact JSON only (no indentation, no other text), in exactly this shape:
 {"meals": [{"day": 0, "meal": "dinner", "title": "...", "ingredients": ["..."], "uses": ["..."],
             "recipe_id": "..." or null, "steps": ["..."]}],
  "groceries": [{"item": "...", "uses": ["..."]}]}

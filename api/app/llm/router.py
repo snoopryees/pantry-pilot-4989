@@ -12,6 +12,11 @@ from app.config import get_settings
 # left without a limit because a cold model can legitimately take a while to load.
 CLOUD_TIMEOUT = 40
 
+# Output tokens a cloud reply may use. Gemma 4 and gpt-oss spend part of this on hidden reasoning,
+# and a week's plan is a few thousand characters of JSON, so the providers' defaults cut it off
+# mid-reply (finish_reason "length") and the planner sees unfinished JSON.
+MAX_OUTPUT_TOKENS = 8192
+
 
 def _groq() -> BaseChatModel | None:
     s = get_settings()
@@ -20,7 +25,11 @@ def _groq() -> BaseChatModel | None:
     from langchain_groq import ChatGroq
 
     return ChatGroq(
-        model=s.groq_model, api_key=s.groq_api_key, max_retries=1, timeout=CLOUD_TIMEOUT
+        model=s.groq_model,
+        api_key=s.groq_api_key,
+        max_retries=1,
+        timeout=CLOUD_TIMEOUT,
+        max_tokens=MAX_OUTPUT_TOKENS,
     )
 
 
@@ -35,6 +44,7 @@ def _gemini() -> BaseChatModel | None:
         google_api_key=s.gemini_api_key,
         timeout=CLOUD_TIMEOUT,
         max_retries=1,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
     )
 
 
