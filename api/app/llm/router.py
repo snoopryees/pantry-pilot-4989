@@ -8,6 +8,10 @@ from langchain_core.language_models import BaseChatModel
 
 from app.config import get_settings
 
+# Seconds a cloud provider gets before the router moves on to the next one. Local Ollama is
+# left without a limit because a cold model can legitimately take a while to load.
+CLOUD_TIMEOUT = 40
+
 
 def _groq() -> BaseChatModel | None:
     s = get_settings()
@@ -15,7 +19,9 @@ def _groq() -> BaseChatModel | None:
         return None
     from langchain_groq import ChatGroq
 
-    return ChatGroq(model=s.groq_model, api_key=s.groq_api_key, max_retries=1)
+    return ChatGroq(
+        model=s.groq_model, api_key=s.groq_api_key, max_retries=1, timeout=CLOUD_TIMEOUT
+    )
 
 
 def _gemini() -> BaseChatModel | None:
@@ -24,7 +30,12 @@ def _gemini() -> BaseChatModel | None:
         return None
     from langchain_google_genai import ChatGoogleGenerativeAI
 
-    return ChatGoogleGenerativeAI(model=s.gemini_model, google_api_key=s.gemini_api_key)
+    return ChatGoogleGenerativeAI(
+        model=s.gemini_model,
+        google_api_key=s.gemini_api_key,
+        timeout=CLOUD_TIMEOUT,
+        max_retries=1,
+    )
 
 
 def _ollama() -> BaseChatModel:

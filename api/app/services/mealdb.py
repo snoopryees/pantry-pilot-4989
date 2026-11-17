@@ -10,6 +10,7 @@ the planner still works offline, and isn't cached, so recipes come back once the
 """
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -19,6 +20,7 @@ from app.services.foodtext import words
 
 BASE_URL = "https://www.themealdb.com/api/json/v1/1"
 TIMEOUT = 5
+MAX_WORKERS = 8  # recipe lookups in flight at once
 MAX_INGREDIENTS = 20  # TheMealDB stores strIngredient1 .. strIngredient20
 
 
@@ -149,6 +151,24 @@ def recipe_steps(instructions: str) -> tuple[str, ...]:
     return tuple(step for step in steps if step)
 
 
+def _fetch_recipes(recipe_ids: list[str]) -> list[Recipe]:
+    """Fetch full recipes at the same time, keeping the order of `recipe_ids`.
+
+    A recipe that can't be fetched is skipped; the others still come back.
+    """
+
+    def fetch(recipe_id: str) -> Recipe | None:
+        try:
+            return recipe(recipe_id)
+        except FETCH_ERRORS:
+            return None
+
+    if not recipe_ids:
+        return []
+    with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(recipe_ids))) as pool:
+        return [rec for rec in pool.map(fetch, recipe_ids) if rec is not None]
+
+
 def _pantry_overlap(rec: Recipe, pantry_words: list[set[str]]) -> int:
     """How many pantry items this recipe uses, by shared words ("chicken thighs" ~ "chicken")."""
     recipe_words = [set(words(ingredient)) for ingredient in rec.ingredients]
@@ -174,24 +194,23 @@ def find_recipes(
     """
     found: dict[str, Recipe] = {}
     liked_areas = areas_for(cuisines)
+    wanted: list[str] = []  # recipe ids to fetch, pantry items first
     try:
-        # Pantry items first, so they're in hand even if the network gives out part way.
+        # The id lookups stay one after another, so a network that's down fails once, not once
+        # per item. The full-recipe lookups (the bulk of the requests) then run together.
         for name in ranked_names[:items_to_search]:
             for query in ingredient_queries(name):
                 ids = recipe_ids_for(query)
                 if ids:
-                    for recipe_id in ids[:per_item]:
-                        rec = recipe(recipe_id)
-                        if rec is not None:
-                            found[rec.id] = rec
+                    wanted.extend(ids[:per_item])
                     break  # the most specific query that worked is enough
         for area in liked_areas[:MAX_AREAS]:
-            for recipe_id in recipe_ids_for_area(area)[:per_area]:
-                rec = recipe(recipe_id)
-                if rec is not None:
-                    found[rec.id] = rec
+            wanted.extend(recipe_ids_for_area(area)[:per_area])
     except FETCH_ERRORS:
         pass  # TheMealDB is unreachable: plan with the recipes found so far, maybe none
+
+    for rec in _fetch_recipes(list(dict.fromkeys(wanted))):
+        found[rec.id] = rec
 
     pantry_words = [set(words(name)) for name in ranked_names]
     liked = {area.lower() for area in liked_areas}

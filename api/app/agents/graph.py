@@ -5,6 +5,8 @@ checks ingredients and allergens in code, not in the prompt.
 """
 
 import json
+import logging
+import time
 from datetime import date, timedelta
 from typing import TypedDict
 
@@ -15,6 +17,13 @@ from app.agents.critic_rules import check_plan, first_clash, in_pantry
 from app.llm.router import get_llm
 from app.models import ChipVariant, GroceryItem, Meal, MealPlan, MealUse
 from app.services.mealdb import Recipe, find_recipes
+
+log = logging.getLogger("uvicorn.error")  # shows up in the uvicorn console without extra setup
+
+
+def _since(started: float) -> float:
+    return time.perf_counter() - started
+
 
 MAX_REVISIONS = 3
 PLAN_DAYS = 7
@@ -360,10 +369,13 @@ def planner(state: PlanState) -> PlanState:
     revisions = state.get("revisions", 0) + 1
 
     llm = get_llm()
+    started = time.perf_counter()
     try:
         reply = llm.invoke(prompt)
     except Exception as err:  # every provider failed; the router already tried the fallbacks
+        log.warning("planner attempt %d: LLM failed after %.1fs", revisions, _since(started))
         raise LLMUnavailableError(f"{type(err).__name__}: {err}") from err
+    log.info("planner attempt %d: LLM replied in %.1fs", revisions, _since(started))
 
     try:
         # .text joins the text blocks and skips Gemma's reasoning ("thinking") blocks.
@@ -466,10 +478,12 @@ def run_planner(
             plan_with_groceries=plan_with_groceries,
         )
     # Fetch recipes once, not on every retry. No internet means no recipes, not an error.
+    started = time.perf_counter()
     ranked_names = [item["name"] for item in rank_by_expiry(pantry, today)]
     recipes = suitable_recipes(
         find_recipes(ranked_names, cuisines=cuisines or [], limit=None), restrictions
     )
+    log.info("plan: %d recipes found in %.1fs", len(recipes), _since(started))
     result = _graph.invoke(
         {
             "pantry": pantry,
@@ -480,5 +494,8 @@ def run_planner(
             "plan_with_groceries": plan_with_groceries,
             "revisions": 0,
         }
+    )
+    log.info(
+        "plan: done in %.1fs, %d planner attempt(s)", _since(started), result.get("revisions", 0)
     )
     return result["plan"]
