@@ -233,6 +233,28 @@ class Me(ApiModel):
     preferences: Preferences
 
 
+class PushKeys(ApiModel):
+    p256dh: str = Field(min_length=1, max_length=200)
+    auth: str = Field(min_length=1, max_length=100)
+
+
+class PushSubscription(ApiModel):
+    """What the browser's PushSubscription.toJSON() gives (expirationTime is ignored)."""
+
+    endpoint: str = Field(pattern=r"^https://", max_length=1000)
+    keys: PushKeys
+
+
+class PushUnsubscribe(ApiModel):
+    endpoint: str = Field(max_length=1000)
+
+
+class PushKey(ApiModel):
+    """The VAPID public key browsers subscribe with (applicationServerKey)."""
+
+    public_key: str
+
+
 class MealPlan(ApiModel):
     summary: str
     meals: list[Meal]

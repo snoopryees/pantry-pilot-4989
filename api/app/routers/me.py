@@ -1,15 +1,24 @@
-"""The signed-in user's food preferences (asked for on first sign-in and editable later) and their
-next shopping trip."""
+"""The signed-in user's food preferences (asked for on first sign-in and editable later), their
+next shopping trip and the devices that get push notifications."""
 
 from datetime import UTC, date, datetime
 
-from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, HTTPException, Response, status
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.auth import UserDep
-from app.db import PantryItemRow, ShoppingSettingsRow, UserPreferencesRow
-from app.models import Me, Preferences, ShoppingSettings, ShoppingStatus
+from app.config import get_settings
+from app.db import PantryItemRow, PushSubscriptionRow, ShoppingSettingsRow, UserPreferencesRow
+from app.models import (
+    Me,
+    Preferences,
+    PushKey,
+    PushSubscription,
+    PushUnsubscribe,
+    ShoppingSettings,
+    ShoppingStatus,
+)
 from app.routers.pantry import SessionDep
 from app.services.shopping import next_trip
 
@@ -130,3 +139,45 @@ def record_trip(session: SessionDep, user_id: UserDep) -> ShoppingStatus:
     row.updated_at = datetime.now(UTC)
     session.commit()
     return load_shopping(session, user_id)
+
+
+@router.get("/push/key", response_model=PushKey)
+def push_key(user_id: UserDep) -> PushKey:
+    """The key the browser subscribes with. 503 while push isn't set up (no VAPID keys)."""
+    settings = get_settings()
+    if not settings.push_enabled:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="Notifications aren't set up on the server"
+        )
+    return PushKey(public_key=settings.vapid_public_key)
+
+
+@router.post("/push", status_code=status.HTTP_204_NO_CONTENT)
+def subscribe_push(body: PushSubscription, session: SessionDep, user_id: UserDep) -> Response:
+    """Save this device for the daily best-before notification. Saving it again is fine, and a
+    device that was someone else's (a shared phone, signed in as a new user) moves to this user."""
+    row = session.scalar(
+        select(PushSubscriptionRow).where(PushSubscriptionRow.endpoint == body.endpoint)
+    )
+    if row is None:
+        row = PushSubscriptionRow(endpoint=body.endpoint)
+        session.add(row)
+    if row.user_id != user_id:
+        row.last_notified_on = None
+    row.user_id = user_id
+    row.p256dh = body.keys.p256dh
+    row.auth = body.keys.auth
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/push", status_code=status.HTTP_204_NO_CONTENT)
+def unsubscribe_push(body: PushUnsubscribe, session: SessionDep, user_id: UserDep) -> Response:
+    """Stop notifying this device. Only the caller's own devices can be removed."""
+    session.execute(
+        delete(PushSubscriptionRow).where(
+            PushSubscriptionRow.endpoint == body.endpoint, PushSubscriptionRow.user_id == user_id
+        )
+    )
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

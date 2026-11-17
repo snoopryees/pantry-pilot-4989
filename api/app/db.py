@@ -148,3 +148,23 @@ class ShoppingSettingsRow(Base):
     last_shopped_on: Mapped[date | None]  # the last "I went shopping" (receipts count too)
     plan_with_groceries: Mapped[bool] = mapped_column(default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PushSubscriptionRow(Base):
+    """One browser or installed app that asked for push notifications ("Notify me").
+
+    The endpoint is the push service URL the browser handed out. It's unique: a device that signs
+    in as someone else moves to that user. p256dh and auth encrypt what's sent to it.
+    """
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default=_new_id)
+    # Supabase auth user id, like PantryItemRow.user_id.
+    user_id: Mapped[str] = mapped_column(index=True)
+    endpoint: Mapped[str] = mapped_column(unique=True)
+    p256dh: Mapped[str]
+    auth: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # The day the daily job last sent here, so running it twice in a day doesn't send twice.
+    last_notified_on: Mapped[date | None]

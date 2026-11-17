@@ -25,6 +25,20 @@ class Settings(BaseSettings):
     off_user_agent: str = "PantryPilot/0.1 (BCIT COMP 4989 student project)"
     database_url: str = f"sqlite:///{DEFAULT_DATABASE_PATH.as_posix()}"
 
+    # Web Push (VAPID). The public key goes to browsers; the private key signs each push and
+    # lives only in api/.env. Without them, push is off: /me/push/key is a 503 and the daily
+    # job (python -m app.notify) sends nothing.
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    # Push services contact this if a sender misbehaves. Apple rejects localhost addresses.
+    vapid_subject: str = "mailto:pantrypilot@example.com"
+    # Whose "today" decides what's past its best-before date in the daily job.
+    notify_timezone: str = "America/Vancouver"
+
+    @property
+    def push_enabled(self) -> bool:
+        return bool(self.vapid_public_key and self.vapid_private_key)
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
