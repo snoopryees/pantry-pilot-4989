@@ -6,6 +6,7 @@ const NOTES = {
   install:
     'On iPhone and iPad, add Pantry Pilot to your Home Screen first (Share, then Add to Home Screen), then turn this on in the installed app.',
   unsupported: "This browser can't show notifications from Pantry Pilot.",
+  dev: 'Notifications need the built app: the dev server has no service worker. In web/, run npm run build, then npm run preview.',
   denied:
     'Notifications are blocked for Pantry Pilot. Allow them in your browser or phone settings, then come back here.',
   failed: "That didn't work. Check your connection and try again.",
@@ -16,6 +17,7 @@ const NOTES = {
 export default function NotifySetting() {
   const [status, setStatus] = useState(null) // pushStatus() values, or 'failed'
   const [busy, setBusy] = useState(false)
+  const [reason, setReason] = useState('')
 
   useEffect(() => {
     let active = true
@@ -32,9 +34,12 @@ export default function NotifySetting() {
 
   async function toggle() {
     setBusy(true)
+    setReason('')
     try {
       setStatus(await (on ? disablePush() : enablePush()))
     } catch (err) {
+      console.error('[push]', err)
+      setReason(err.message)
       setStatus(err instanceof AuthError ? 'off' : 'failed')
     } finally {
       setBusy(false)
@@ -75,6 +80,7 @@ export default function NotifySetting() {
       {NOTES[status] && (
         <p role={status === 'failed' ? 'alert' : 'note'} className="mt-2 text-xs text-ink-muted">
           {NOTES[status]}
+          {status === 'failed' && reason && <span className="block">{reason}</span>}
         </p>
       )}
     </div>
