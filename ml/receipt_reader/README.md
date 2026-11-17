@@ -144,7 +144,7 @@ Same `receipt_reader_synth_clean` weights, no retraining, 7 receipts / 51 items 
 - **Long receipts fail when read whole.** The 34-item receipt is about 5× taller than wide. Donut shrinks it to 1280 px high, so each line is a few pixels tall: it read 0 of 34 items and made up 7 lines. Short receipts are fine (17 of 17 items). On Jonathan's it read every line exactly, but also read the subtotal as an item.
 - **Tiles fix it.** Read in tiles, the 34-item receipt gave 25 of 34 lines, every code read exactly, 20 usable and 0 wrong products. On short receipts tiles add 3 to 4 junk lines at the tile edges (the model never trained on partial receipts), so tile only tall photos.
 - **The right column is an estimate:** two runs combined by hand after seeing the scores. Nothing picks tiles automatically yet.
-- **Name decoding matters even more here:** about a third of the correctly read codes on the long receipt aren't on Open Food Facts (chips, pork belly, white beans).
+- **What tiles still miss on the long receipt:** all 9 unread items are its first 9 lines, so the top tile lost them (check why before retraining). Of the 24 codes read exactly, 15 found the right product and 5 are produce PLUs, but 4 found nothing: an in-store weighed code (persimmon, never on Open Food Facts), two Vienna sausages that aren't on Open Food Facts, and a 13-digit import code (PF corned beef) that Open Food Facts has but the Walmart Canada check-digit rebuild probably mangles. Name decoding would cover the first three.
 - `MB FLVR SML` (walmart-allen-3) is labelled food, but it's charged PST, so check it.
 
 ## Next (training)
