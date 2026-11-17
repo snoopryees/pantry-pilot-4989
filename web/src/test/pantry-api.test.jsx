@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -274,5 +274,147 @@ describe('past best-before prompt', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(sessionStorage.getItem('pp-expired-later')).toBe('yes')
+  })
+})
+
+describe('editing a pantry item', () => {
+  /** A fake API whose PATCH merges the changes into the item and whose POST /log removes it. */
+  function stubEditApi(items, { fail = false } = {}) {
+    const writes = []
+    let current = items
+    const fetchMock = vi.fn(async (url, options = {}) => {
+      const method = options.method ?? 'GET'
+      const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
+      if (method === 'GET') return json(url.endsWith('/pantry') ? current : [])
+      const body = options.body ? JSON.parse(options.body) : null
+      writes.push([method, url, body])
+      if (fail) return json({}, 500)
+      const id = url.split('/')[3]
+      const item = current.find((i) => i.id === id)
+      if (url.endsWith('/log')) {
+        current = current.filter((i) => i.id !== id)
+        return json(item)
+      }
+      const updated = { ...item, ...body }
+      current = current.map((i) => (i.id === id ? updated : i))
+      return json(updated)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return { writes }
+  }
+
+  const rice = { ...apiItem('r', 'Rice', 300), storage: 'pantry', quantity: 2000, unit: 'g' }
+  const apples = { ...apiItem('a', 'Apples', 10), quantity: 6, unit: 'count' }
+
+  async function open(name) {
+    await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }))
+    return screen.findByRole('dialog', { name })
+  }
+
+  it('shows how much is left on each item', async () => {
+    stubEditApi([rice, apples, apiItem('m', 'Milk', 3)])
+    renderAt('/app/pantry')
+
+    expect(await screen.findByText('2 kg left')).toBeInTheDocument()
+    expect(screen.getByText('6 left')).toBeInTheDocument()
+  })
+
+  it('uses some up with the quick Use button and saves the new amount', async () => {
+    const { writes } = stubEditApi([rice])
+    renderAt('/app/pantry')
+
+    const sheet = await open('Rice')
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Use' }))
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Use' }))
+    expect(within(sheet).getByLabelText('Amount left')).toHaveValue(1800)
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(writes).toEqual([
+      ['PATCH', '/api/pantry/r', { bestBefore: isoDate(addDays(300)), quantity: 1800, unit: 'g' }],
+    ])
+    expect(screen.getByText('1.8 kg left')).toBeInTheDocument()
+  })
+
+  it('adds to a count and can change how much each tap adds', async () => {
+    const { writes } = stubEditApi([apples])
+    renderAt('/app/pantry')
+
+    const sheet = await open('Apples')
+    const changeBy = within(sheet).getByLabelText('Change by')
+    expect(changeBy).toHaveValue(1)
+    await userEvent.clear(changeBy)
+    await userEvent.type(changeBy, '4')
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Add' }))
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0][2]).toMatchObject({ quantity: 10, unit: 'count' })
+  })
+
+  it('changes the best-before date', async () => {
+    const { writes } = stubEditApi([apples])
+    renderAt('/app/pantry')
+
+    const sheet = await open('Apples')
+    fireEvent.change(within(sheet).getByLabelText('Best before'), {
+      target: { value: isoDate(addDays(2)) },
+    })
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0][2].bestBefore).toBe(isoDate(addDays(2)))
+  })
+
+  it('starts tracking an amount on an item that had none', async () => {
+    const { writes } = stubEditApi([apiItem('m', 'Milk', 3)])
+    renderAt('/app/pantry')
+
+    const sheet = await open('Milk')
+    expect(within(sheet).queryByLabelText('Amount left')).not.toBeInTheDocument()
+    await userEvent.selectOptions(within(sheet).getByLabelText('How much is left'), 'ml')
+    await userEvent.type(within(sheet).getByLabelText('Amount left'), '1000')
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0][2]).toMatchObject({ quantity: 1000, unit: 'ml' })
+    expect(await screen.findByText('1 L left')).toBeInTheDocument()
+  })
+
+  it('takes the item out as used when none is left', async () => {
+    const { writes } = stubEditApi([{ ...apples, quantity: 1 }])
+    renderAt('/app/pantry')
+
+    const sheet = await open('Apples')
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Use' }))
+    expect(within(sheet).getByRole('button', { name: 'Use' })).toBeDisabled()
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Save and remove' }))
+
+    await waitFor(() => expect(screen.queryByText('Apples')).not.toBeInTheDocument())
+    expect(writes).toEqual([['POST', '/api/pantry/a/log', { outcome: 'used' }]])
+  })
+
+  it('keeps the sheet open and says so when the save fails', async () => {
+    stubEditApi([apples], { fail: true })
+    renderAt('/app/pantry')
+
+    const sheet = await open('Apples')
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Add' }))
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }))
+
+    expect(await within(sheet).findByRole('alert')).toHaveTextContent("didn't save")
+    expect(screen.getByRole('dialog', { name: 'Apples' })).toBeInTheDocument()
+  })
+})
+
+describe('formatAmount', () => {
+  it('shows grams and millilitres in bigger units from 1000 up', async () => {
+    const { formatAmount } = await import('../lib/amount')
+    expect(formatAmount(500, 'g')).toBe('500 g')
+    expect(formatAmount(1500, 'g')).toBe('1.5 kg')
+    expect(formatAmount(250, 'ml')).toBe('250 mL')
+    expect(formatAmount(2000, 'ml')).toBe('2 L')
+    expect(formatAmount(6, 'count')).toBe('6')
+    expect(formatAmount(null, null)).toBeNull()
   })
 })

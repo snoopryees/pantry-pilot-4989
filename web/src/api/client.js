@@ -90,6 +90,8 @@ function toMealPlan(plan) {
   }
 }
 
+let planInFlight = null // the planner request being waited on, shared by every caller (getPlan)
+
 function toMe(me) {
   // Anything that isn't a profile (a proxy error page) falls back to the mock like other reads.
   if (typeof me?.preferences !== 'object' || me.preferences === null)
@@ -175,7 +177,16 @@ export const api = {
    * `shoppingOn` is a Date or null. No mock fallback: made-up meals would look like a real plan,
    * so a failure (no AI reachable, offline) shows an error on the Meals screen instead.
    */
-  getPlan: () => request('/plan').then(toMealPlan),
+  getPlan: () => {
+    // One planner run at a time. React's dev StrictMode mounts the Meals screen twice, which
+    // would send two requests and run the slow AI planner twice; callers share one run instead.
+    planInFlight ??= request('/plan')
+      .then(toMealPlan)
+      .finally(() => {
+        planInFlight = null
+      })
+    return planInFlight
+  },
 
   /**
    * How the user shops and when the next trip is (see mock.shopping). Dates are Dates or null.

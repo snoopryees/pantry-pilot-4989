@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 import Button from '../components/Button'
+import EditItemSheet from '../components/EditItemSheet'
 import ItemRow from '../components/ItemRow'
 import { PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { pantryStats } from '../data/mock'
+import { itemNote } from '../lib/amount'
 import { expiryLabel, expiryVariant } from '../lib/expiry'
 import { byBestBefore, daysLeft, summarize, usePantry } from '../lib/usePantry'
 
@@ -21,12 +23,13 @@ const GROUPS = [
   { title: 'No date yet', test: (d) => d == null },
 ]
 
-// 05 Pantry
+// 05 Pantry. Tapping an item opens its edit sheet (best-before date, how much is left).
 export default function Pantry({ demo = false }) {
   const [filter, setFilter] = useState('all')
   const [pantry, setPantry] = usePantry({ demo })
   const [thawing, setThawing] = useState(null)
   const [thawFailed, setThawFailed] = useState(false)
+  const [editing, setEditing] = useState(null) // the item whose edit sheet is open
   const loading = pantry === null
 
   async function thaw(id) {
@@ -90,8 +93,9 @@ export default function Pantry({ demo = false }) {
                 <li key={item.id}>
                   <ItemRow
                     name={item.name}
-                    note={item.note}
+                    note={itemNote(item)}
                     chip={{ variant: expiryVariant(item.days), label: expiryLabel(item.days) }}
+                    onClick={demo ? undefined : () => setEditing(item)}
                   />
                   {!demo && item.storage === 'freezer' && (
                     <Button
@@ -118,8 +122,24 @@ export default function Pantry({ demo = false }) {
       )}
 
       <p className="mt-8 text-xs text-ink-muted">
-        Best-before guidance only, not a food-safety guarantee.
+        Best-before guidance only, not a food-safety guarantee. Tap an item to change its date or
+        how much is left.
       </p>
+
+      {editing && (
+        <EditItemSheet
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(updated) => {
+            setPantry((current) => current.map((i) => (i.id === updated.id ? updated : i)))
+            setEditing(null)
+          }}
+          onRemoved={(id) => {
+            setPantry((current) => current.filter((i) => i.id !== id))
+            setEditing(null)
+          }}
+        />
+      )}
     </Screen>
   )
 }

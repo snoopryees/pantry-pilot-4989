@@ -70,6 +70,9 @@ class PantryItemRow(Base):
     # Fridge days a thawed item had left when it was refrozen. The next thaw gives back only
     # these, so a freeze/thaw cycle pauses the after-thawing clock instead of restarting it.
     thawed_days_left: Mapped[int | None]
+    # How much is left, in `unit` ("g", "ml" or "count"). Both are null when it isn't tracked.
+    quantity: Mapped[float | None]
+    unit: Mapped[str | None]
 
     @property
     def thawed(self) -> bool:

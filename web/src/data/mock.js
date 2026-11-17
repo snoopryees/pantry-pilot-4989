@@ -6,8 +6,10 @@ import { addDays } from '../lib/expiry'
  * @typedef {{
  *   id: string, name: string, storage: Storage, bestBefore: Date | null,
  *   note: string, source: 'upc' | 'plu' | 'detector' | 'manual', upc?: string,
- *   purchasedOn?: Date | null, freezerDays?: number | null, thawed?: boolean
+ *   purchasedOn?: Date | null, freezerDays?: number | null, thawed?: boolean,
+ *   quantity?: number | null, unit?: 'g' | 'ml' | 'count' | null
  * }} PantryItem
+ * `quantity` and `unit` are how much is left (both null when it isn't tracked).
  */
 
 /** @type {PantryItem[]} */
@@ -37,6 +39,8 @@ export const pantryItems = [
     note: 'opened Oct 20',
     source: 'upc',
     upc: '0055872004004',
+    quantity: 2500,
+    unit: 'ml',
   },
   {
     id: 'tomatoes',
@@ -53,6 +57,8 @@ export const pantryItems = [
     bestBefore: addDays(4),
     note: 'PLU 4011',
     source: 'plu',
+    quantity: 5,
+    unit: 'count',
   },
   {
     id: 'yogurt',
@@ -80,6 +86,8 @@ export const pantryItems = [
     note: 'bought Oct 21',
     source: 'upc',
     upc: '0064200116435',
+    quantity: 900,
+    unit: 'g',
   },
 ]
 
