@@ -4,6 +4,15 @@ import { HOW_OFTEN, tripSummary, WEEKDAYS } from '../lib/shopping'
 
 const selectClass = 'rounded-button border border-line bg-canvas px-2.5 py-1.5 text-sm'
 
+// Basics meals may use without them being in the pantry. Keep in sync with Staple in
+// api/app/models.py.
+const STAPLES = [
+  ['salt', 'Salt'],
+  ['pepper', 'Pepper'],
+  ['sugar', 'Sugar'],
+  ['water', 'Water'],
+]
+
 /**
  * When the user shops (usual day, how often, a different date this time, "I went shopping") and
  * whether meals may use what they'll buy. Loads and saves /me/shopping itself. `onSaved` runs
@@ -43,7 +52,14 @@ export default function ShoppingTrip({ onSaved }) {
 
   const onChange = (changes) => update(changes, () => api.saveShopping({ ...shopping, ...changes }))
   const onShopped = () =>
-    update({ shoppingOn: null, lastTrip: new Date() }, () => api.markShopped())
+    update({ shoppingOn: null, lastTrip: new Date(), outOfStaples: [] }, () => api.markShopped())
+  const outOf = shopping?.outOfStaples ?? []
+  const toggleStaple = (staple) =>
+    onChange({
+      outOfStaples: outOf.includes(staple)
+        ? outOf.filter((s) => s !== staple)
+        : STAPLES.map(([s]) => s).filter((s) => s === staple || outOf.includes(s)),
+    })
 
   const loading = shopping === null
   const overdue = shopping?.tripStatus === 'overdue'
@@ -154,6 +170,35 @@ export default function ShoppingTrip({ onSaved }) {
           </span>
         </span>
       </label>
+
+      <fieldset className="flex flex-col gap-2">
+        <legend className="text-sm font-medium">Out of any basics?</legend>
+        <p className="text-xs text-ink-muted">
+          Meals count on salt, pepper, sugar and water. Tap any you&apos;ve run out of and it goes
+          on your grocery list until you shop.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {STAPLES.map(([staple, label]) => {
+            const out = outOf.includes(staple)
+            return (
+              <button
+                key={staple}
+                type="button"
+                disabled={loading}
+                aria-pressed={out}
+                onClick={() => toggleStaple(staple)}
+                className={`rounded-full border px-3 py-1.5 text-sm disabled:opacity-50 ${
+                  out
+                    ? 'border-urgent-fg bg-urgent-bg font-medium text-urgent-fg'
+                    : 'border-line bg-canvas text-ink'
+                }`}
+              >
+                {out ? `Out of ${label.toLowerCase()}` : label}
+              </button>
+            )
+          })}
+        </div>
+      </fieldset>
 
       {saveFailed && (
         <p role="alert" className="text-sm text-urgent-fg">

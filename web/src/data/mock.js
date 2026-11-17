@@ -259,13 +259,15 @@ export const mealPlan = {
  * GET /me/shopping, before a usual day is picked. `shoppingWeekday` is 0 for Monday, `shoppingOn`
  * a picked date that overrides it. `tripStatus` is 'scheduled', 'override', 'overdue' (the usual
  * day passed with no receipt, so the next trip is assumed tomorrow) or 'none'. The client turns
- * the dates into Dates.
+ * the dates into Dates. `outOfStaples` lists the basics (salt, pepper, sugar, water) the user has
+ * run out of; "I went shopping" empties it.
  */
 export const shopping = {
   shoppingWeekday: null,
   shoppingEveryWeeks: 1,
   shoppingOn: null,
   planWithGroceries: true,
+  outOfStaples: [],
   nextTrip: null,
   tripStatus: 'none',
   lastTrip: null,

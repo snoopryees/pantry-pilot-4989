@@ -31,6 +31,7 @@ def get_plan(session: SessionDep, user_id: UserDep) -> MealPlan:
             shopping_on=shopping.next_trip,
             plan_with_groceries=shopping.plan_with_groceries,
             schedule=schedule.days,
+            out_of_staples=shopping.out_of_staples or [],
         )
     except LLMUnavailableError as err:
         # The cause is for whoever runs the server, not for the person asking for a plan.

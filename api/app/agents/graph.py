@@ -14,7 +14,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ValidationError, field_validator
 
-from app.agents.critic_rules import check_plan, first_clash, in_pantry
+from app.agents.critic_rules import STAPLE_NAMES, check_plan, first_clash, in_pantry, staples_in
 from app.llm.router import get_llm
 from app.models import MEAL_SLOTS, ChipVariant, GroceryItem, Meal, MealPlan, MealUse
 from app.services.mealdb import Recipe, find_recipes
@@ -46,6 +46,7 @@ class PlanState(TypedDict, total=False):
     shopping_day: int | None  # days from today to the next shopping trip, if one is set
     slots: list[tuple[int, str]]  # the (day, meal) pairs to plan, see plan_slots
     plan_with_groceries: bool
+    out_of_staples: list[str]  # basics (salt, pepper, sugar, water) the household has run out of
     plan: MealPlan | None
     problems: list[str]
     reply_error: str | None  # why the last LLM reply couldn't be read, so the retry can fix it
@@ -175,6 +176,11 @@ def plan_slots(today: date, schedule: list[list[str]] | None = None) -> list[tup
     return slots
 
 
+def _listed(names: list[str]) -> str:
+    """'salt', 'salt and water', 'salt, pepper and water'."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 def _how_many(count: int) -> str:
     return "this 1 meal" if count == 1 else f"these {count} meals"
 
@@ -214,8 +220,11 @@ def build_prompt(
     shopping_day: int | None = None,
     plan_with_groceries: bool = True,
     slots: list[tuple[int, str]] | None = None,
+    out_of_staples: list[str] | None = None,
 ) -> str:
     slots = slots if slots is not None else plan_slots(today)
+    out = [s for s in STAPLE_NAMES if s in (out_of_staples or [])]
+    have = [s for s in STAPLE_NAMES if s not in out]
     lines = []
     for item in ranked[:MAX_PROMPT_ITEMS]:
         days = days_left(item, today)
@@ -241,6 +250,16 @@ Rules:
   groceries that help cook the soonest-expiring pantry food into better meals. For each grocery,
   "uses" lists the pantry item names (exact) it helps use up.
 """
+    if have:
+        prompt += (
+            f"- The kitchen has {_listed(have)}: meals may use them, and they never go in "
+            '"groceries".\n'
+        )
+    if out:
+        prompt += (
+            f"- The household has run out of {_listed(out)}. A meal that needs it counts it as a "
+            "grocery.\n"
+        )
     first = groceries_from_day(shopping_day, plan_with_groceries)
     trip = None
     if shopping_day is not None:
@@ -334,6 +353,7 @@ def to_meal_plan(
     plan_with_groceries: bool = True,
     recipes: list[Recipe] | None = None,
     slots: list[tuple[int, str]] | None = None,
+    out_of_staples: list[str] | None = None,
 ) -> MealPlan:
     """Turn the LLM's draft into the app's MealPlan.
 
@@ -341,7 +361,9 @@ def to_meal_plan(
     the shopping date, never from the LLM. A recipe id the LLM made up (not one we offered) is
     dropped, so a meal never shows another dish's photo. Only the scheduled meals (`slots`) are
     kept: a meal for a slot that isn't scheduled, or a second meal for a filled slot, is dropped.
+    A staple the household is out of that a meal needs goes on the grocery list here, in code.
     """
+    out = set(out_of_staples or [])
     slots = slots if slots is not None else plan_slots(today)
     open_slots = list(slots)
     offered = {rec.id: rec for rec in recipes or []}
@@ -376,8 +398,8 @@ def to_meal_plan(
                 recipe_id=source.id if source else None,
                 image=(source.image or None) if source else None,
                 recipe_url=source.url if source else None,
-                have=[x for x in draft_meal.ingredients if in_pantry(x, pantry_names)],
-                need=[x for x in draft_meal.ingredients if not in_pantry(x, pantry_names)],
+                have=[x for x in draft_meal.ingredients if in_pantry(x, pantry_names, out)],
+                need=[x for x in draft_meal.ingredients if not in_pantry(x, pantry_names, out)],
                 steps=steps[:MAX_STEPS],
             )
         )
@@ -389,6 +411,13 @@ def to_meal_plan(
         summary = f"Uses {used_expiring} of the {len(expiring)} items expiring this week"
     else:
         summary = f"{len(meals)} meals from what you have"
+    needed = {s for meal in meals for x in meal.ingredients for s in (staples_in(x) or set()) & out}
+    if needed:
+        listed = {g.item.strip().lower() for g in draft.groceries} | {
+            e.strip().lower() for e in draft.extras
+        }
+        extra = [DraftGrocery(item=s.title()) for s in sorted(needed) if s not in listed]
+        draft = draft.model_copy(update={"groceries": [*draft.groceries, *extra]})
     groceries = grocery_list(draft, pantry, today, shopping_day)
     return MealPlan(
         summary=summary,
@@ -445,6 +474,7 @@ def planner(state: PlanState) -> PlanState:
         shopping_day,
         plan_with_groceries,
         state.get("slots"),
+        state.get("out_of_staples", []),
     )
     revisions = state.get("revisions", 0) + 1
 
@@ -482,6 +512,7 @@ def planner(state: PlanState) -> PlanState:
         plan_with_groceries,
         state.get("recipes", []),
         state.get("slots"),
+        state.get("out_of_staples", []),
     )
     return {"plan": plan, "revisions": revisions, "reply_error": None}
 
@@ -491,7 +522,9 @@ def critic(state: PlanState) -> PlanState:
     plan = state["plan"]
     names = [item["name"] for item in state.get("pantry", [])]
     first = groceries_from_day(state.get("shopping_day"), state.get("plan_with_groceries", True))
-    problems = check_plan(plan, names, state.get("restrictions", []), first)
+    problems = check_plan(
+        plan, names, state.get("restrictions", []), first, state.get("out_of_staples", [])
+    )
     if not plan.meals:
         problems.insert(0, state.get("reply_error") or "the plan has no meals")
     if problems:
@@ -555,17 +588,26 @@ def run_planner(
     shopping_on: date | None = None,
     plan_with_groceries: bool = True,
     schedule: list[list[str]] | None = None,
+    out_of_staples: list[str] | None = None,
 ) -> MealPlan:
     """Plan the week. `shopping_on` is the next shopping trip; a date in the past is ignored.
-    `schedule` is which meals to plan on each weekday, Monday first (None is dinner every day)."""
+    `schedule` is which meals to plan on each weekday, Monday first (None is dinner every day).
+    `out_of_staples` are the basics (salt, pepper, sugar, water) the user has run out of.
+
+    Food past its best-before date is left out: the user hasn't said it's still good (that answer
+    moves its date to tomorrow), so it may be on its way to the bin."""
     today = date.today()
     shopping_day = None
     if shopping_on is not None and shopping_on >= today:
         shopping_day = (shopping_on - today).days
     slots = plan_slots(today, schedule)
+    stocked = pantry
+    pantry = [item for item in pantry if (days := days_left(item, today)) is None or days >= 0]
     empty = None
-    if not pantry:
+    if not stocked:
         empty = "Add food to your pantry to get a meal plan"
+    elif not pantry:
+        empty = "Everything in your pantry is past its best-before date. Check it on Home first"
     elif not slots:
         empty = "No meals to plan this week. Pick which meals to plan on the Profile tab"
     if empty:  # nothing to plan, so don't spend an LLM call
@@ -591,6 +633,7 @@ def run_planner(
             "shopping_day": shopping_day,
             "plan_with_groceries": plan_with_groceries,
             "slots": slots,
+            "out_of_staples": out_of_staples or [],
             "revisions": 0,
         }
     )

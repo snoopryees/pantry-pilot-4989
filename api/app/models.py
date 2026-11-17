@@ -28,6 +28,10 @@ Outcome = Literal["used", "tossed", "kept", "still_good"]
 MealSlot = Literal["breakfast", "lunch", "dinner"]
 MEAL_SLOTS: tuple[MealSlot, ...] = ("breakfast", "lunch", "dinner")
 ReviewReason = Literal["name", "date"]  # what a receipt line needs from the user
+# Basics every kitchen is assumed to have, so meals may use them without them being in the
+# pantry. One the user says they've run out of goes on the shopping list instead. Keep in sync with
+# STAPLES in web/src/components/ShoppingTrip.jsx and STAPLE_NAMES in app/agents/critic_rules.py.
+Staple = Literal["salt", "pepper", "sugar", "water"]
 ItemName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 # Preference options. Keep in sync with web/src/data/preferences.js. Every Allergy and Diet must be
@@ -277,12 +281,19 @@ class ShoppingSettings(ApiModel):
     """How the user shops. `shopping_weekday` is their usual day (0 is Monday), every
     `shopping_every_weeks` weeks (1 to 4; 4 is about once a month). `shopping_on` is a date that
     overrides it for the next trip. With plan_with_groceries off, every meal uses only the
-    pantry."""
+    pantry. `out_of_staples` are the basics (salt, pepper, sugar, water) the user has run out of;
+    on a save, null leaves them as they are. "I went shopping" clears them."""
 
     shopping_weekday: Annotated[int, Field(ge=0, le=6)] | None = None
     shopping_every_weeks: Annotated[int, Field(ge=1, le=MAX_EVERY_WEEKS)] = 1
     shopping_on: date | None = None
     plan_with_groceries: bool = True
+    out_of_staples: list[Staple] | None = None
+
+    @field_validator("out_of_staples")
+    @classmethod
+    def _drop_repeat_staples(cls, values: list[str] | None) -> list[str] | None:
+        return None if values is None else list(dict.fromkeys(values))
 
 
 class ShoppingStatus(ShoppingSettings):
