@@ -200,7 +200,7 @@ function Planning() {
   return (
     <div role="status" className="rounded-card bg-primary-soft p-4">
       <p className="font-semibold">Finding meals that use your soonest-expiring food…</p>
-      <p className="mt-1.5 text-sm text-ink-muted">This can take up to half a minute.</p>
+      <p className="mt-1.5 text-sm text-ink-muted">This can take up to a minute.</p>
     </div>
   )
 }
@@ -209,7 +209,7 @@ function PlanError({ onRetry }) {
   return (
     <div role="status" className="flex flex-col gap-3 rounded-card bg-urgent-bg p-4">
       <p className="font-semibold text-urgent-fg">Couldn&apos;t make a meal plan right now.</p>
-      <p className="text-sm text-ink-muted">Check your connection, then try again in a minute.</p>
+      <p className="text-sm text-ink-muted">The meal planner is busy. Try again in a minute.</p>
       <Button variant="secondary" onClick={onRetry}>
         Try again
       </Button>
