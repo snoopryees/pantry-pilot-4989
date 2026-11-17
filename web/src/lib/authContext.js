@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import { disablePush } from './push'
 import { supabase } from './supabase'
 
 export const AuthContext = createContext({ session: null, loading: false })
@@ -6,4 +7,9 @@ export const AuthContext = createContext({ session: null, loading: false })
 /** { session, loading }. `session.user.email` is the signed-in email. */
 export const useAuth = () => useContext(AuthContext)
 
-export const signOut = () => supabase?.auth.signOut()
+/** Signing out also stops this device's notifications, so the next person to sign in on it never
+ * gets them. */
+export async function signOut() {
+  await disablePush().catch(() => {})
+  return supabase?.auth.signOut()
+}

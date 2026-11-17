@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { AuthError, api } from '../api/client'
 import Button from '../components/Button'
+import NotifySetting from '../components/NotifySetting'
 import PreferenceFields from '../components/PreferenceFields'
 import { BackLink, PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { ALLERGY_NOTE, EMPTY_PREFERENCES, SECTIONS } from '../data/preferences'
 
-// Edit the answers from the first-sign-in prompt. Linked from Home.
+// Edit the answers from the first-sign-in prompt, and turn on notifications. Linked from Home.
 export default function PreferencesSettings() {
   const [preferences, setPreferences] = useState(null)
   const [status, setStatus] = useState('idle') // idle | saving | saved | failed
@@ -45,6 +46,11 @@ export default function PreferencesSettings() {
         title="Food preferences"
         subtitle="Meal plans keep out your allergies and diet, and lean toward cuisines you like."
       />
+
+      <section aria-label="Notifications">
+        <SectionTitle>Notifications</SectionTitle>
+        <NotifySetting />
+      </section>
 
       {preferences &&
         SECTIONS.map((section) => (

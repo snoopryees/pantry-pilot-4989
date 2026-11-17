@@ -29,7 +29,7 @@ async function request(path, options = {}) {
     throw new AuthError('Your login expired. Sign in again.')
   }
   if (!res.ok) throw new Error(`${options.method ?? 'GET'} ${path} failed: ${res.status}`)
-  return res.json()
+  return res.status === 204 ? null : res.json()
 }
 
 async function withMock(fn, fallback) {
@@ -194,6 +194,16 @@ export const api = {
 
   /** { onboarded, preferences }. `onboarded` is false until the first-sign-in prompt is saved. */
   getMe: () => withMock(() => request('/me'), mock.me),
+
+  /** The VAPID public key to subscribe with. Fails (503) while push isn't set up on the server. */
+  getPushKey: () => request('/me/push/key').then((res) => res.publicKey),
+
+  /** Save this device for the daily best-before notification. `subscription` is toJSON()'s. */
+  savePushSubscription: (subscription) =>
+    request('/me/push', { method: 'POST', body: JSON.stringify(subscription) }),
+
+  deletePushSubscription: (endpoint) =>
+    request('/me/push', { method: 'DELETE', body: JSON.stringify({ endpoint }) }),
 
   /** Replaces all of the user's food preferences (and finishes onboarding). Resolves to `me`. */
   savePreferences: (preferences) =>

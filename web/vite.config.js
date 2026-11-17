@@ -43,6 +43,8 @@ export default defineConfig(({ mode }) => ({
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
         // Never serve API calls from the SPA fallback.
         navigateFallbackDenylist: [/^\/api/],
+        // Push and notification-click handlers (best-before notifications) live in public/.
+        importScripts: ['push-sw.js'],
         // Cache the Inter web font so the app looks right offline.
         runtimeCaching: [
           {

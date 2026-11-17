@@ -1,0 +1,83 @@
+// Web Push for the daily "items are past best-before" notification (api/app/notify.py).
+// The service worker's push handlers are in public/push-sw.js.
+import { api } from '../api/client'
+import { isStandalone } from './install'
+
+/** iPhone and iPad (iPadOS says it's a Mac but has touch). */
+export function isIos() {
+  const { userAgent, maxTouchPoints } = window.navigator
+  return /iPad|iPhone|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
+}
+
+/** The service worker, or null where there isn't one (dev server, unsupported browser). */
+async function registration() {
+  if (!('serviceWorker' in navigator)) return null
+  return (await navigator.serviceWorker.getRegistration()) ?? null
+}
+
+/** The key as bytes, for pushManager.subscribe (it's base64url text on the wire). */
+function keyBytes(base64url) {
+  const base64 = (base64url + '='.repeat((4 - (base64url.length % 4)) % 4))
+    .replace(/-/g, '+')
+    .replace(/_/g, '/')
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+}
+
+/**
+ * Where this device stands:
+ * - 'install': iOS outside the installed app (Safari only allows push from a home-screen app)
+ * - 'unsupported': no push here (an old browser, or the dev server, which has no service worker)
+ * - 'denied': the user blocked notifications for this site in the browser's settings
+ * - 'on' / 'off'
+ */
+export async function pushStatus() {
+  if (isIos() && !isStandalone()) return 'install'
+  if (!('Notification' in window) || !('PushManager' in window)) return 'unsupported'
+  const reg = await registration()
+  if (!reg?.pushManager) return 'unsupported'
+  if (Notification.permission === 'denied') return 'denied'
+  const subscription = await reg.pushManager.getSubscription()
+  return subscription && Notification.permission === 'granted' ? 'on' : 'off'
+}
+
+/**
+ * Turn notifications on. Call it straight from a tap: Safari only shows the permission question
+ * for a user gesture, so nothing is awaited before it. Resolves to the new status.
+ */
+export async function enablePush() {
+  const permission = await Notification.requestPermission()
+  if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'off'
+
+  const reg = await registration()
+  const key = await api.getPushKey()
+  let subscription = await reg.pushManager.getSubscription()
+  // A subscription made with an older key can't be sent to with the current one.
+  if (subscription && !sameKey(subscription, key)) {
+    await subscription.unsubscribe()
+    subscription = null
+  }
+  subscription ??= await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: keyBytes(key),
+  })
+  await api.savePushSubscription(subscription.toJSON())
+  return 'on'
+}
+
+/** Turn notifications off for this device. */
+export async function disablePush() {
+  const subscription = await (await registration())?.pushManager.getSubscription()
+  if (subscription) {
+    await api.deletePushSubscription(subscription.endpoint)
+    await subscription.unsubscribe()
+  }
+  return 'off'
+}
+
+function sameKey(subscription, key) {
+  const current = subscription.options?.applicationServerKey
+  if (!current) return true
+  const bytes = new Uint8Array(current)
+  const wanted = keyBytes(key)
+  return bytes.length === wanted.length && bytes.every((b, i) => b === wanted[i])
+}

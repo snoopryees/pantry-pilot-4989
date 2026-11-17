@@ -85,6 +85,7 @@ The screens, login, pantry and meal planner work. The receipt reader is still a 
 | Login (Supabase email + password) | ✅ Every `/app` screen needs a signed-in user, and the API checks the token on each request | `web/src/lib/auth.jsx`, `api/app/auth.py` |
 | Logos, app icons, UI icons | ✅ Exported from Figma | `web/public/brand/`, `web/public/icons/` |
 | PWA (installable, offline, update prompt) | ✅ Working | `web/vite.config.js` |
+| Best-before notifications | ✅ In the app, a prompt asks "Throw it away" or "It's still good" for past-date food. With "Notify me" on (Food preferences), a daily Web Push says how many items are past best-before, even with the app closed. The daily job runs on GitHub Actions once its secrets are set | `web/src/components/ExpiredFoodPrompt.jsx`, `web/src/components/NotifySetting.jsx`, `web/public/push-sw.js`, `api/app/notify.py`, `.github/workflows/notify.yml` |
 | Design tokens from Figma | ✅ Exact values from the Figma file | `web/src/index.css` |
 | API server, endpoints, CORS, config | ✅ Working | `api/app/main.py` |
 | Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts`. Reads Walmart US, Walmart Canada and full 13-digit codes (checked on real receipts); Costco item numbers aren't barcodes and need name decoding. Retries on rate limits and caches answers | `api/app/services/openfoodfacts.py` |
@@ -375,6 +376,7 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 - When a new version is deployed, users get an "update available" toast instead of a silent reload (`registerType: 'prompt'`).
 - The app icons and favicon in `public/brand/` are generated from the Figma app icon (see [Update the logo or icons](#update-the-logo-or-icons)).
 - The installed app starts at `/app/welcome` (the Splash screen), following the Figma flow Splash → Home.
+- **Push notifications:** `public/push-sw.js` (pulled into the generated service worker with `importScripts`) shows the daily best-before notification and opens `/app` when it's tapped. "Notify me" on the Food preferences screen asks for permission from a tap and saves the device with `POST /me/push`. On iPhone and iPad, push only works in the app added to the Home Screen. Signing out removes the device.
 
 ---
 
@@ -421,6 +423,9 @@ Everything except `/health` needs a signed-in user and only sees that user's foo
 | `PUT /me/shopping` | Replaces `{shoppingWeekday, shoppingEveryWeeks, shoppingOn, planWithGroceries}`. `shoppingOn` overrides the usual day until it passes or a trip is recorded, can't be in the past, and `null` goes back to the usual day. With `planWithGroceries` off, every meal uses only the pantry | Same |
 | `POST /me/shopping/done` | "I went shopping": records a trip today (for when there's no receipt) and ends any override | Same |
 | `GET /me` | `{onboarded, preferences}`. `onboarded` is false until the user saves or skips the first sign-in prompt | Same |
+| `GET /me/push/key` | `{publicKey}`: the VAPID key browsers subscribe with. 503 while `VAPID_*` isn't set | Same |
+| `POST /me/push` | Saves this device (the browser's `PushSubscription.toJSON()`) for the daily notification. A device already saved for another user moves to this one | Same |
+| `DELETE /me/push` | `{endpoint}`: stops notifying that device (only the caller's own) | Same |
 | `PUT /me/preferences` | Replaces `{allergies, customAllergies, diets, cuisines}`. Options outside the lists in `models.py` get a 422 | Same |
 
 **JSON naming:** Python uses `snake_case` (`best_before`) and the app gets `camelCase` (`bestBefore`). The `ApiModel` base class in [app/models.py](api/app/models.py) handles the conversion. **Keep `models.py` and `web/src/data/mock.js` in the same shape.**
@@ -459,6 +464,8 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 | `ALLOWED_ORIGINS` | Which web addresses may call the API directly (CORS) |
 | `OFF_USER_AGENT` | How we identify ourselves to Open Food Facts (they ask for this) |
 | `SUPABASE_URL` | The team's Supabase project. Used to check login tokens. Without it, pantry requests get a 503 |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push keys, one pair for the whole team (shared privately like the database password). Blank = notifications off. `python -m app.notify --keys` makes a new pair |
+| `NOTIFY_TIMEZONE` | Whose "today" the daily notification job uses (default `America/Vancouver`) |
 | `DATABASE_URL` | The shared Supabase Postgres (Session pooler string, `postgresql+psycopg://...`). Without it, `api/pantry.db` (SQLite). Either way, run `alembic upgrade head` to create or update the tables |
 
 ---
