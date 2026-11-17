@@ -8,6 +8,7 @@ Pantry Pilot: a receipt photo becomes a pantry with estimated best-before dates,
 
 From the repo root:
 - `npm install`: installs root scripts and then `web/` (via `postinstall`)
+- `npm start`: one-command setup and run (`scripts/start.mjs`): `git pull --ff-only`, npm install, creates `api/.venv` and pip installs, copies the env files, `alembic upgrade head`, then `dev:all`. `npm run start:phone` and `npm run setup` (no servers) are variants.
 - `npm run dev:all`: API on :8000 and web on :5173 together. `dev:api` / `dev:web` start one. `dev:api` runs `api/.venv`'s Python directly, so the venv does not need activating.
 
 In `web/`:

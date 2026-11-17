@@ -183,6 +183,13 @@ cd pantry-pilot-4989
 ```
 Open the folder in VS Code and accept the prompt to install the recommended extensions: Tailwind IntelliSense, Prettier, Oxc, Python and Ruff.
 
+### Shortcut: one command does steps 3–5
+After cloning, from the **repo root**:
+```bash
+npm start
+```
+This installs the npm packages, creates `api/.venv` and installs the API packages, copies `api/.env` and `web/.env.local` from their `.example` files if missing, runs `alembic upgrade head`, then starts the API and web app. It is safe to run every time and skips anything already done. Use `npm run start:phone` for the phone (HTTPS) version, or `npm run setup` to catch up without launching anything. Both start with `git pull --ff-only` (if it can't pull, it warns and carries on). The only manual step is adding the database password to `api/.env` (ask a teammate). The steps below are the same thing done by hand.
+
 ### 3. Install the JavaScript packages
 From the **repo root**:
 ```bash
@@ -235,6 +242,9 @@ This starts the API (http://localhost:8000) and the web app (http://localhost:51
 
 | Root script | Starts |
 |---|---|
+| `npm start` | Setup (packages, venv, env files, migrations) + API + web app. Safe to run every time |
+| `npm run start:phone` | Same as `npm start`, with the phone HTTPS mode |
+| `npm run setup` | `git pull` + packages + env files + migrations, no servers started |
 | `npm run dev:all` | API + web app |
 | `npm run dev:api` | API only |
 | `npm run dev:web` | web app only |

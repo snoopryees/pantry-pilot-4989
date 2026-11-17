@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "postinstall": "cd web && npm install",
+    "start": "node scripts/start.mjs",
+    "start:phone": "node scripts/start.mjs --phone",
+    "setup": "node scripts/start.mjs --setup-only",
     "dev:all": "concurrently --kill-others-on-fail --names api,web --prefix-colors blue,green \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "node scripts/dev-api.mjs",
     "dev:web": "npm --prefix web run dev",
