@@ -383,8 +383,11 @@ def planner(state: PlanState) -> PlanState:
     except (ValueError, ValidationError) as err:
         # Bad JSON or the wrong shape: hand back an empty plan so the critic sends it round again,
         # with the reason, so the next prompt can tell the model what to fix.
-        empty = MealPlan(summary="Couldn't make a plan this time", meals=[])
+        # Keep an earlier attempt's meals if there are any: a plan with a warning beats a blank.
+        previous = state.get("plan")
+        empty = previous or MealPlan(summary="Couldn't make a plan this time", meals=[])
         reason = " ".join(str(err).split())[:300]
+        log.warning("planner attempt %d: unreadable reply (%s)", revisions, reason)
         return {
             "plan": empty,
             "revisions": revisions,
@@ -406,6 +409,7 @@ def critic(state: PlanState) -> PlanState:
     if not plan.meals:
         problems.insert(0, state.get("reply_error") or "the plan has no meals")
     if problems:
+        log.warning("critic rejected the plan (%d): %s", len(problems), "; ".join(problems[:5]))
         plan.critic = f"Could not confirm this plan: {'; '.join(problems[:3])}"
         return {"problems": problems, "plan": plan}
 
@@ -498,4 +502,7 @@ def run_planner(
     log.info(
         "plan: done in %.1fs, %d planner attempt(s)", _since(started), result.get("revisions", 0)
     )
+    if not result["plan"].meals:
+        # Every attempt was unreadable. An error with "Try again" beats a blank screen.
+        raise LLMUnavailableError(result.get("reply_error") or "the planner returned no meals")
     return result["plan"]
