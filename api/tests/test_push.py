@@ -143,7 +143,7 @@ def test_message(names, title, body):
     payload = notify.message(names)
     assert payload["title"] == title
     assert payload["body"].startswith(body)
-    assert payload["url"] == "/app"
+    assert payload["url"] == "/app?check=expired"
     assert "safe" not in payload["body"].lower()
 
 

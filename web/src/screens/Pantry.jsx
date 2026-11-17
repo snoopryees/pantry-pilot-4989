@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api } from '../api/client'
 import Button from '../components/Button'
 import EditItemSheet from '../components/EditItemSheet'
+import ExpiredBanner from '../components/ExpiredBanner'
 import ItemRow from '../components/ItemRow'
 import { PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { pantryStats } from '../data/mock'
@@ -59,6 +60,8 @@ export default function Pantry({ demo = false }) {
           loading ? 'Loading…' : `${total} items · best-before estimates from USDA FoodKeeper`
         }
       />
+
+      {!demo && <ExpiredBanner />}
 
       <div role="tablist" aria-label="Storage" className="flex gap-2">
         {FILTERS.map(({ id, label }) => (

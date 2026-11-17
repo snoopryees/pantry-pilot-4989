@@ -79,7 +79,8 @@ def message(names: list[str]) -> dict[str, str]:
         "title": title,
         "body": f"{listed}. Tap to throw away or keep what's still good.",
         "tag": TAG,
-        "url": "/app",
+        # Opens the app with the past best-before prompt showing (ExpiredFoodPrompt.jsx).
+        "url": "/app?check=expired",
         "count": count,
     }
 

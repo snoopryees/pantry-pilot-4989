@@ -198,18 +198,21 @@ describe('service worker push handlers (public/push-sw.js)', () => {
 
     expect(self.registration.showNotification).toHaveBeenCalledWith(
       '2 items are past best-before',
-      expect.objectContaining({ body: 'Milk and Eggs.', data: { url: '/app' } }),
+      expect.objectContaining({
+        body: 'Milk and Eggs.',
+        data: { url: '/app?check=expired' },
+      }),
     )
     expect(self.navigator.setAppBadge).toHaveBeenCalledWith(2)
   })
 
-  it('a tap opens the app, or focuses the window that is already open', async () => {
+  it('a tap opens the app at the past best-before prompt, or focuses the open window', async () => {
     const { handlers, clients } = loadWorker()
-    const notification = { close: vi.fn(), data: { url: '/app' } }
+    const notification = { close: vi.fn(), data: { url: '/app?check=expired' } }
 
     await fire(handlers.notificationclick, { notification })
     expect(notification.close).toHaveBeenCalled()
-    expect(clients.openWindow).toHaveBeenCalledWith('https://pantry.test/app')
+    expect(clients.openWindow).toHaveBeenCalledWith('https://pantry.test/app?check=expired')
 
     const open = {
       url: 'https://pantry.test/app/pantry',
@@ -219,6 +222,6 @@ describe('service worker push handlers (public/push-sw.js)', () => {
     clients.matchAll.mockResolvedValue([open])
     await fire(handlers.notificationclick, { notification })
     expect(open.focus).toHaveBeenCalled()
-    expect(open.navigate).toHaveBeenCalledWith('https://pantry.test/app')
+    expect(open.navigate).toHaveBeenCalledWith('https://pantry.test/app?check=expired')
   })
 })

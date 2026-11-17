@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { api } from '../api/client'
+import { CHECK_PARAM, CHECK_VALUE } from '../lib/expiredCheck'
 import { formatShortDate } from '../lib/expiry'
 import { expiredItems, usePantry } from '../lib/usePantry'
 import BottomSheet from './BottomSheet'
@@ -78,11 +80,37 @@ function ExpiredRow({ item, onAnswered }) {
  * Opens by itself when pantry items are past their best-before date and asks about each one:
  * throw it away (it leaves the pantry) or still good (its best-before moves to tomorrow, so it is
  * asked about again then). The count also shows on the installed app's icon.
+ * Later hides it for the visit; ?check=expired in the URL (the notification, the Check them
+ * banner) brings it back.
  */
 export default function ExpiredFoodPrompt() {
   const [pantry, setPantry] = usePantry()
+  const [params, setParams] = useSearchParams()
+  const asked = params.get(CHECK_PARAM) === CHECK_VALUE
   const [later, setLater] = useState(laterWasPicked)
   const expired = pantry ? expiredItems(pantry) : []
+
+  // Asked for explicitly (?check=expired): show it even after Later. Adjusting state while
+  // rendering, as React recommends for state that follows a prop, instead of in an effect.
+  if (asked && later) setLater(false)
+
+  // Then forget the earlier Later and tidy the URL, so a reload doesn't ask again.
+  useEffect(() => {
+    if (!asked) return
+    try {
+      sessionStorage.removeItem(LATER_KEY)
+    } catch {
+      // Private mode: nothing was saved.
+    }
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete(CHECK_PARAM)
+        return next
+      },
+      { replace: true },
+    )
+  }, [asked, setParams])
 
   useEffect(() => {
     if (pantry) showOnAppIcon(expired.length)
