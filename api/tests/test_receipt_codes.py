@@ -63,8 +63,11 @@ def test_parse_receipt_code(printed, expected):
         ("627999028370 E", ReceiptCode("barcode", "0627999028374")),
         # A complete UPC-A, with its real check digit, is read the same way.
         ("627735267975", ReceiptCode("barcode", "0627735267975")),
-        # Any other last digit means the code was misread.
-        ("627735267971", ReceiptCode("unknown", "627735267971")),
+        # Any other last digit: an imported product's EAN-13 without its check digit
+        # (PureFoods corned beef, from a Richmond BC receipt)...
+        ("480888701145 D", ReceiptCode("barcode", "4808887011456")),
+        # ...unless it starts with 0, which only a UPC does: then the code was misread.
+        ("056200780675", ReceiptCode("unknown", "056200780675")),
         # Store-weighed items (UPC-A starting with 2) keep their meaning.
         ("205339603400", ReceiptCode("store", "020533960340")),
         # Loose produce (Winnipeg receipt): the PLU, padded, then the same 0.

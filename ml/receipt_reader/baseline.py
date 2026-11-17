@@ -24,7 +24,7 @@ from pathlib import Path
 from PIL import Image
 
 from scoring import load_truth, pct, score
-from try_cord_v2 import MODEL_ID, load_model, read_receipt, read_tiled
+from try_cord_v2 import MODEL_ID, load_model, read_auto, read_receipt, read_tiled
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
 
@@ -35,7 +35,13 @@ def main() -> None:
     parser.add_argument("--model", default=MODEL_ID, help="model id or path to fine-tuned weights")
     parser.add_argument("--only", default="", help="only photos whose name contains this, e.g. walmart")
     parser.add_argument("--tiles", action="store_true", help="read tall receipts in tiles")
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="what the app should run: tiles only when tall (half overlap), junk lines dropped",
+    )
     args = parser.parse_args()
+    mode = "-auto" if args.auto else "-tiles" if args.tiles else ""
 
     truth = load_truth(args.folder)
     photos = sorted(
@@ -43,7 +49,7 @@ def main() -> None:
         for p in args.folder.iterdir()
         if p.suffix.lower() in IMAGE_SUFFIXES and args.only.lower() in p.name.lower()
     )
-    out_dir = args.folder / f"predictions-{Path(args.model).name}{'-tiles' if args.tiles else ''}"
+    out_dir = args.folder / f"predictions-{Path(args.model).name}{mode}"
     out_dir.mkdir(exist_ok=True)
 
     processor, model, device, task_prompt = load_model(args.model)
@@ -55,7 +61,7 @@ def main() -> None:
     with_total = 0
     for photo in photos:
         start = time.perf_counter()
-        read = read_tiled if args.tiles else read_receipt
+        read = read_auto if args.auto else read_tiled if args.tiles else read_receipt
         parsed = read(Image.open(photo), processor, model, device, task_prompt)
         seconds = time.perf_counter() - start
         (out_dir / f"{photo.stem}.json").write_text(

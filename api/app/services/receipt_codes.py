@@ -92,7 +92,14 @@ def _walmart_ca(digits: str) -> ReceiptCode | None:
     body = "0" + upc_first_eleven
     # The last digit is printed as 0. A complete UPC-A, with its real check digit, also works.
     if digits[11] not in ("0", _check_digit(body)):
-        return ReceiptCode("unknown", digits)
+        # Not a UPC-A. An imported product's 13-digit EAN is printed as its first 12 digits,
+        # without the check digit ("480888701145", PureFoods corned beef, is 4808887011456).
+        # A real EAN-13 never starts with 0 (that's a UPC), so a code that does was misread.
+        # Any other one may be misread too: a lookup usually finds nothing then, and a match
+        # should still resemble the receipt's name.
+        if digits.startswith("0"):
+            return ReceiptCode("unknown", digits)
+        return _classify(digits)
     return _classify(body)
 
 

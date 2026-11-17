@@ -43,8 +43,10 @@ The receipts and weights aren't in git (`ml/data/` and `ml/weights/` are gitigno
    .venv/Scripts/python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_synth_clean
    .venv/Scripts/python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_synth_clean --tiles --only allen
    ../api/.venv/Scripts/python receipt_reader/chain_eval.py data/donut/test --predictions predictions-receipt_reader_synth_clean
+   .venv/Scripts/python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_synth_clean --auto
+   ../api/.venv/Scripts/python receipt_reader/chain_eval.py data/donut/test --predictions predictions-receipt_reader_synth_clean-auto
    ```
-   The scores should match [Bigger test set](#bigger-test-set-long-receipts-break-it-2026-11-17) below: 17 of 51 items read whole (0 of 34 on `walmart-allen-3`), 25 of 34 on it with `--tiles`. Very different numbers mean a file is missing or misnamed.
+   The scores should match the results sections below: 17 of 51 items read whole (0 of 34 on `walmart-allen-3`), 25 of 34 on it with `--tiles`, and 51 of 51 with `--auto` (36 of 44 food items usable). Very different numbers mean a file is missing or misnamed. Rerunning `prepare_data.py` deletes `data/donut/`, saved predictions included.
 
 ## Run it (from `ml/`, with the ml venv)
 ```bash
@@ -147,18 +149,42 @@ Same `receipt_reader_synth_clean` weights, no retraining, 7 receipts / 51 items 
 - **What tiles still miss on the long receipt:** all 9 unread items are its first 9 lines, so the top tile lost them (check why before retraining). Of the 24 codes read exactly, 15 found the right product and 5 are produce PLUs, but 4 found nothing: an in-store weighed code (persimmon, never on Open Food Facts), two Vienna sausages that aren't on Open Food Facts, and a 13-digit import code (PF corned beef) that Open Food Facts has but the Walmart Canada check-digit rebuild probably mangles. Name decoding would cover the first three.
 - `MB FLVR SML` (walmart-allen-3) is labelled food, but it's charged PST, so check it.
 
+## Auto mode: no training, 82% usable (2026-11-17)
+`baseline.py --auto` runs `read_auto` (in `try_cord_v2.py`), which is what the app should call:
+- **Tiles with half overlap** (`AUTO_OVERLAP = 0.5`). `tile_boxes` reads a receipt whole when it fits one tile, so short receipts are unchanged. On the 34-item receipt, two of the 0.2-overlap tiles near the top of the item list came back empty (it's not just the barcode: a tile started below the barcode came back empty too). With half overlap every line gets two chances.
+- **A better join between tiles.** The new tile's first lines are matched against any position in the lines so far (same price, similar text), not just the last 6. That keeps real repeats (two MUSHROOM lines), allows a misread letter in one tile, and handles a tile that misses a line the previous one read.
+- **`tidy_lines` drops junk:** lines without a money-shaped price, lines with header or payment words (`AID`, `TC#`, `TERMINAL`, `INTERAC`, `VISA`, `SUBTOTAL`, `ITEMS SOLD`, …), and a line with no barcode whose price is the sum of the lines above it (the subtotal).
+- **`receipt_codes.py` (API):** a Walmart Canada code whose last digit isn't 0 or the check digit is now looked up as an imported product's EAN-13 printed without its check digit (PF corned beef `480888701145` → `4808887011456`), unless it starts with 0, which is still a misread.
+
+Same weights, 7 test receipts:
+
+| | Whole photo | `--auto` |
+|---|---|---|
+| Items read (recall), all 51 | 17 (33%) | **51 (100%)** |
+| Lines that are items (precision) | 85% | 94% (the rest are mostly fee and deposit lines) |
+| Codes exact, of items read | 7 of 17 | 51 of 51 |
+| Food items: right product | 6 of 44 (14%) | 31 of 44 (70%) |
+| Food items: wrong product | 1 | 0 |
+| **Food items: usable now** | **6 (14%)** | **36 (82%)** |
+
+- The 34-item receipt: 34 of 34 read, 22 right products, 5 produce PLUs, 0 wrong.
+- **The 8 unusable food items need name decoding, not better reading:** 5 are in-store weighed codes, never on Open Food Facts (ground pork, pork bellies, persimmon, goat fish, white beans; three of them read with an extra 0), and 3 are products Open Food Facts doesn't have (2 Vienna sausages, `MB FLVR SML`).
+- **Caveat:** the join and junk rules were written after looking at these test receipts. They're generic receipt structure, not item-specific, but new receipts are the real check. Label some before trusting 82%.
+- `walmart-2`'s broccoli, the old wrong product, now reads exactly in auto mode.
+
 ## Next (training)
 1. **Set up the GPU machine** with [Set it up](#set-it-up) and check the scores match before changing anything.
-2. **Make long synthetic receipts.** `synth.py` draws 1 to 25 items, mostly short (`random.choices(range(1, 26), ...)`), and real receipts reach 34+. Add long ones (25 to 45 items) and some crumpled-paper photos, then regenerate.
-3. **Train on tiles of long receipts.** Cut long synthetic receipts with `tile_boxes` (in `try_cord_v2.py`) and label each tile with only the lines inside it; `synth.py` drew the lines, so it knows where each one is. Keep whole short receipts in the mix too. Then the model knows what a partial receipt looks like, which should stop the junk lines at tile edges.
-4. **Train to a new folder** so the shared best weights stay: `python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_long` (~35 min for 430 receipts on an RTX 2080 Ti; longer with more). Validation loss is lowest early and then rises, so watch it.
-5. **Score both ways on the same test set:** `baseline.py` with and without `--tiles`, then `chain_eval.py` on each predictions folder. Compare **usable now** on food items against the table above. Replace the shared weights only if it's clearly better, and upload the new folder to the Drive with a `README.txt` saying what changed.
-6. **Label more real Walmart Canada receipts** (30 to 50) in a `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`, especially long ones. Black out card numbers and the TC# first. Every new receipt goes in test or train, never both.
+2. **Label more real receipts first** (step 7 below). Auto mode already reads every test item, so the test set is now too small to show whether training helps.
+3. **Make long synthetic receipts.** `synth.py` draws 1 to 25 items, mostly short (`random.choices(range(1, 26), ...)`), and real receipts reach 34+. Add long ones (25 to 45 items) and some crumpled-paper photos, then regenerate.
+4. **Train on tiles of long receipts.** Cut long synthetic receipts with `tile_boxes` (in `try_cord_v2.py`, use `overlap=AUTO_OVERLAP`) and label each tile with only the lines inside it; `synth.py` drew the lines, so it knows where each one is. Keep whole short receipts in the mix too. Then the model knows what a partial receipt looks like, so tiles shouldn't come back empty and fewer junk lines reach `tidy_lines`.
+5. **Train to a new folder** so the shared best weights stay: `python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_long` (~35 min for 430 receipts on an RTX 2080 Ti; longer with more). Validation loss is lowest early and then rises, so watch it.
+6. **Score on the same test set:** `baseline.py --auto` (and plain, to see the whole-photo reading), then `chain_eval.py` on each predictions folder. Compare **usable now** on food items against the auto-mode table above. Replace the shared weights only if it's clearly better, and upload the new folder to the Drive with a `README.txt` saying what changed.
+7. **Label more real Walmart Canada receipts** (30 to 50) in a `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`, especially long ones. Black out card numbers and the TC# first. Every new receipt goes in test or train, never both.
 
 ## Next (app)
-1. Run the model inside `POST /receipts`, falling back to the sample receipt when the weights aren't there.
-2. Read in tiles only when the photo is tall (about 2.5× taller than wide or more), and drop duplicate lines where tiles overlap.
-3. Accept an Open Food Facts match only when it resembles the receipt name, and treat a code of the wrong length as unread.
+1. Run the model inside `POST /receipts` with `read_auto` (tiles when tall, junk dropped), falling back to the sample receipt when the weights aren't there.
+2. Accept an Open Food Facts match only when it resembles the receipt name, and treat a code of the wrong length as unread (in-store weighed codes read with an extra 0 are the usual case).
+3. Name decoding with an LLM for items Open Food Facts doesn't have (`strip_sensitive` first). That's the remaining 18% of food items on the test set.
 
 ## Links
 - Model: https://huggingface.co/naver-clova-ix/donut-base-finetuned-cord-v2

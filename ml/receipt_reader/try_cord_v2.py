@@ -12,6 +12,7 @@ import argparse
 import json
 import math
 import re
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import torch
@@ -67,18 +68,33 @@ def read_receipt(
 
 
 TILE_OVERLAP = 0.2  # share of a tile's height that overlaps the next one
+# --auto: half of each tile overlaps the next, so every line gets two chances. On the 34-item
+# test receipt some tiles near the top of the item list came back empty (not just the ones that
+# start at the barcode); with 0.2 overlap those lines were lost.
+AUTO_OVERLAP = 0.5
+
+MONEY = re.compile(r"^-?\d{1,4}\.\d{2}$")
+CODE = re.compile(r"\d{8,}")
+# Words from receipt headers, totals and the card-payment block, never from an item name.
+NOT_ITEM = re.compile(
+    r"\b(AID|TC#?|TERMINAL|APPROVED|APPROVAL|INTERAC|VISA|MASTERCARD|MCARD|DEBIT|CREDIT|"
+    r"CHEQUING|TEND|SUBTOTAL|TOTAL|GST|PST|HST|RRN|AUTH|ACCOUNT|SOLD|REGULATIONS|CHANGE DUE)\b",
+    re.IGNORECASE,
+)
 
 
-def tile_boxes(width: int, height: int, aspect: float = 960 / 1280) -> list[tuple]:
+def tile_boxes(
+    width: int, height: int, aspect: float = 960 / 1280, overlap: float = TILE_OVERLAP
+) -> list[tuple]:
     """Overlapping top-to-bottom tiles with Donut's input shape, or one box if it already fits.
 
     A tall receipt read whole is scaled to fit Donut's height, which shrinks the text; each tile
     is scaled to fit the width instead, so its text comes out bigger.
     """
     tile = round(width / aspect)
-    if height <= tile * (1 + TILE_OVERLAP):
+    if height <= tile * (1 + overlap):
         return [(0, 0, width, height)]
-    step = tile * (1 - TILE_OVERLAP)
+    step = tile * (1 - overlap)
     count = math.ceil((height - tile) / step) + 1
     tops = [round(i * (height - tile) / (count - 1)) for i in range(count)]
     return [(0, top, width, top + tile) for top in tops]
@@ -94,22 +110,72 @@ def _menu_lines(parsed) -> list[dict]:
     return lines
 
 
-def read_tiled(image: Image.Image, processor, model, device: str, task_prompt: str = TASK_PROMPT):
+def _same_line(a: dict, b: dict) -> bool:
+    """The same printed line read twice (once per tile): same price, similar text."""
+    if str(a.get("price", "")).strip() != str(b.get("price", "")).strip():
+        return False
+    return SequenceMatcher(None, str(a.get("nm", "")), str(b.get("nm", ""))).ratio() >= 0.6
+
+
+def _overlap(merged: list[dict], lines: list[dict]) -> int:
+    """How many of `lines` repeat what's already in `merged` (the part both tiles saw).
+
+    The new tile's first lines are lined up against every position in `merged`, earliest
+    first, and must match all the way to its end. A tile can start before the previous one's
+    last line, and can miss a line the previous one read (one of four POK CARDS), so the
+    repeat isn't always the end of `merged`.
+    """
+    for start in range(len(merged)):
+        k = min(len(merged) - start, len(lines))
+        if k and all(_same_line(a, b) for a, b in zip(merged[start : start + k], lines[:k])):
+            return k
+    return 0
+
+
+def read_tiled(
+    image: Image.Image,
+    processor,
+    model,
+    device: str,
+    task_prompt: str = TASK_PROMPT,
+    overlap: float = TILE_OVERLAP,
+):
     """Read a tall receipt in overlapping tiles and join the menu lines (CORD-format models).
 
-    A line that turns up at the end of one tile and the start of the next is kept once.
+    The run of lines at the start of a tile that repeats the end of the lines so far is kept
+    once. Matching the whole run keeps real repeats (two MUSHROOM lines) and allows one tile
+    to misread a letter the other got right.
     """
     image = image.convert("RGB")
     merged: list[dict] = []
-    for box in tile_boxes(*image.size):
+    for box in tile_boxes(*image.size, overlap=overlap):
         lines = _menu_lines(read_receipt(image.crop(box), processor, model, device, task_prompt))
-        recent = [json.dumps(line, sort_keys=True) for line in merged[-6:]]
-        for i, line in enumerate(lines):
-            key = json.dumps(line, sort_keys=True)
-            if i < 6 and key in recent:
-                continue  # the overlap with the previous tile
-            merged.append(line)
+        merged += lines[_overlap(merged, lines) :]
     return {"menu": merged}
+
+
+def tidy_lines(lines: list[dict]) -> list[dict]:
+    """Drop lines that can't be items: no money-shaped price (header and card-payment text
+    read as a line, e.g. price "1617"), header or payment words (NOT_ITEM), or no barcode and
+    a price equal to the sum of the lines above it (the subtotal read as an item)."""
+    kept: list[dict] = []
+    for line in lines:
+        price = str(line.get("price", "")).replace(",", "").strip()
+        if not MONEY.match(price) or NOT_ITEM.search(str(line.get("nm", ""))):
+            continue
+        total = sum(float(k["price"]) for k in kept)
+        is_sum = len(kept) >= 2 and abs(float(price) - total) < 0.005
+        if is_sum and not CODE.search(str(line.get("nm", ""))):
+            continue
+        kept.append({**line, "price": price})
+    return kept
+
+
+def read_auto(image: Image.Image, processor, model, device: str, task_prompt: str = TASK_PROMPT):
+    """What the app should run: whole when the receipt fits one tile, tiles with half overlap
+    when it's tall, then tidy_lines."""
+    parsed = read_tiled(image, processor, model, device, task_prompt, overlap=AUTO_OVERLAP)
+    return {"menu": tidy_lines(_menu_lines(parsed))}
 
 
 def main() -> None:
