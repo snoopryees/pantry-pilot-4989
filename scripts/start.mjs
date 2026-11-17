@@ -63,11 +63,24 @@ if (spawnSync('git', ['pull', '--ff-only'], { cwd: root, stdio: 'inherit' }).sta
 }
 
 // --- 1. npm packages --------------------------------------------------------
-if (!existsSync(join(root, 'node_modules', 'concurrently')) || !existsSync(join(root, 'web', 'node_modules'))) {
+// Re-install when a package.json or lockfile changed since the last successful install (a pull
+// that adds a package), not only when node_modules is missing.
+const npmManifests = () =>
+  ['package.json', 'package-lock.json', 'web/package.json', 'web/package-lock.json']
+    .map((file) => (existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : ''))
+    .join('\n')
+const npmStampFile = join(root, 'web', 'node_modules', '.pantry-deps-stamp')
+const npmStamp = existsSync(npmStampFile) ? readFileSync(npmStampFile, 'utf8') : ''
+if (
+  !existsSync(join(root, 'node_modules', 'concurrently')) ||
+  !existsSync(join(root, 'web', 'node_modules')) ||
+  npmStamp !== npmManifests()
+) {
   step('Installing npm packages (root + web)')
   run('npm', ['install'])
+  writeFileSync(npmStampFile, npmManifests()) // after the install, which can rewrite a lockfile
 } else {
-  console.log('✔ npm packages already installed')
+  console.log('✔ npm packages up to date')
 }
 
 // --- 2. Python virtualenv + packages ---------------------------------------
