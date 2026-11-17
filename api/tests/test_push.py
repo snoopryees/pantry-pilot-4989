@@ -170,6 +170,23 @@ def test_run_sends_once_a_day_and_drops_gone_devices(session_factory, monkeypatc
     assert [row.endpoint for row in subscriptions(session_factory)] == [DEVICE["endpoint"]]
 
 
+def test_again_resends_today_to_only_that_user(session_factory, monkeypatch):
+    sent: list[str] = []
+    monkeypatch.setattr(
+        notify, "send", lambda device, payload, settings: sent.append(device.user_id) or True
+    )
+    with session_factory() as session:
+        add_device(session, last_notified_on=TODAY)
+        add_device(session, user_id="teammate", endpoint="https://push.example.test/2")
+        add_item(session, "Milk", TODAY - timedelta(days=1))
+        add_item(session, "Eggs", TODAY - timedelta(days=1), user_id="teammate")
+        session.commit()
+
+        assert notify.run(session, SETTINGS, TODAY, again_for=TEST_USER) == 1
+
+    assert sent == [TEST_USER]
+
+
 def test_send_reports_a_gone_device(monkeypatch):
     from pywebpush import WebPushException
 
