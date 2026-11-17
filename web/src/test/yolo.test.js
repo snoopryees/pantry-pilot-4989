@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { decode, letterbox, nms, toInput } from '../lib/yolo'
+import { decode, letterbox, toInput } from '../lib/yolo'
 
 const LABELS = ['apple', 'banana']
 
-/** A fake [1, 4 + classes, anchors] output from rows of [cx, cy, w, h, ...scores]. */
+/** A fake YOLO26 [1, rows, 6] output from rows of [x1, y1, x2, y2, score, class]. */
 function output(rows) {
-  const channels = rows[0].length
-  const data = new Float32Array(channels * rows.length)
-  rows.forEach((row, i) => row.forEach((v, c) => (data[c * rows.length + i] = v)))
-  return { data, dims: [1, channels, rows.length] }
+  return { data: new Float32Array(rows.flat()), dims: [1, rows.length, rows[0].length] }
 }
 
 describe('letterbox', () => {
@@ -35,9 +32,10 @@ describe('toInput', () => {
 describe('decode', () => {
   const fit = letterbox(1280, 720) // scale 0.5, 140px bars top and bottom
 
-  it('maps boxes back onto the photo as fractions, best class only', () => {
-    // A banana in the middle of the photo: 320×180 input pixels = 640×360 photo pixels.
-    const { data, dims } = output([[320, 320, 320, 180, 0.1, 0.9]])
+  it('maps boxes back onto the photo as fractions', () => {
+    // A banana in the middle of the photo: corners (160, 230) to (480, 410) in input pixels,
+    // which is 640×360 photo pixels starting at (320, 180).
+    const { data, dims } = output([[160, 230, 480, 410, 0.9, 1]])
     const [banana] = decode(data, dims, LABELS, fit, 1280, 720, 0.35)
     expect(banana.label).toBe('banana')
     expect(banana.confidence).toBe(0.9)
@@ -47,31 +45,26 @@ describe('decode', () => {
     expect(banana.box.h).toBeCloseTo(0.5)
   })
 
-  it('drops anything below the confidence threshold', () => {
-    const { data, dims } = output([[320, 320, 100, 100, 0.2, 0.3]])
+  it('keeps every box above the threshold, most confident first, and skips empty rows', () => {
+    const { data, dims } = output([
+      [10, 150, 100, 250, 0.6, 0],
+      [0, 0, 0, 0, 0, 0], // an unused row
+      [200, 150, 300, 250, 0.8, 0],
+      [400, 150, 500, 250, 0.2, 1], // below the threshold
+    ])
+    const found = decode(data, dims, LABELS, fit, 1280, 720, 0.35)
+    expect(found.map((d) => `${d.label} ${d.confidence}`)).toEqual(['apple 0.8', 'apple 0.6'])
+  })
+
+  it('skips a class the labels file does not have', () => {
+    const { data, dims } = output([[160, 230, 480, 410, 0.9, 7]])
     expect(decode(data, dims, LABELS, fit, 1280, 720, 0.35)).toEqual([])
   })
 
-  it('refuses an output that does not match the labels', () => {
-    const { data, dims } = output([[320, 320, 100, 100, 0.9]])
-    expect(() => decode(data, dims, LABELS, fit, 1280, 720, 0.35)).toThrow(/Unexpected model/)
-  })
-})
-
-describe('nms', () => {
-  const box = (x, y) => ({ x, y, w: 0.2, h: 0.2 })
-
-  it('keeps only the most confident of heavily overlapping boxes with the same label', () => {
-    const kept = nms([
-      { label: 'apple', confidence: 0.6, box: box(0.1, 0.1) },
-      { label: 'apple', confidence: 0.9, box: box(0.11, 0.11) },
-      { label: 'apple', confidence: 0.7, box: box(0.6, 0.6) },
-      { label: 'banana', confidence: 0.5, box: box(0.1, 0.1) },
-    ])
-    expect(kept.map((d) => `${d.label} ${d.confidence}`)).toEqual([
-      'apple 0.9',
-      'apple 0.7',
-      'banana 0.5',
-    ])
+  it('refuses an output that is not YOLO26 end-to-end (like YOLO11)', () => {
+    const yolo11 = { data: new Float32Array(6 * 8400), dims: [1, 6, 8400] }
+    expect(() => decode(yolo11.data, yolo11.dims, LABELS, fit, 1280, 720, 0.35)).toThrow(
+      /Export a YOLO26 model/,
+    )
   })
 })

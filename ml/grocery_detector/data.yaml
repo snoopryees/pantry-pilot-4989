@@ -1,6 +1,8 @@
-# Ultralytics dataset config. Paths are relative to `path`.
-# Export the Roboflow dataset in "YOLOv8/YOLO11" format into ml/data/grocery/ and edit the names below.
-path: ../data/grocery
+# Ultralytics dataset config for YOLO26. train/val/test are relative to `path`, and `path` is
+# relative to ml/ (train.py always runs from there).
+# Export the dataset from Roboflow in YOLO format (listed as "YOLO26", "YOLO11" or "YOLOv8": the
+# label files are the same) into ml/data/grocery/, and make the names below match its classes.
+path: data/grocery
 train: images/train
 val: images/val
 test: images/test

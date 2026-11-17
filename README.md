@@ -44,7 +44,7 @@ flowchart LR
 
   subgraph ml["ml/ (training only)"]
     D["Donut receipt reader"]
-    Y["YOLO grocery detector"]
+    Y["YOLO26 grocery detector"]
   end
 
   UI -->|"/api/* via Vite proxy"| R
@@ -63,7 +63,7 @@ flowchart LR
 3. Card numbers and store IDs are stripped out before any LLM sees the text.
 4. Each UPC is looked up in **Open Food Facts**. If it isn't found, the LLM decodes the abbreviated name.
 5. **USDA FoodKeeper** shelf-life data turns the purchase date into an estimated best-before date. For fast-spoiling items, the app asks for the package date, which overrides the estimate.
-6. Loose produce and store-weighed meat have no UPC, so the **YOLO** detector finds them with the camera instead. It runs on the phone (live boxes while you aim, then a still photo), and only the labels it found go to the API, which adds FoodKeeper best-before dates.
+6. Loose produce and store-weighed meat have no UPC, so the **YOLO26** detector finds them with the camera instead. It runs on the phone (live boxes while you aim, then a still photo), and only the labels it found go to the API, which adds FoodKeeper best-before dates.
 
 **Planning (pantry → meals):**
 1. The **planner** (an LLM step) builds a 7-day plan that uses the soonest-expiring items first.
@@ -99,7 +99,7 @@ The screens, login, pantry and meal planner work. The receipt reader is still a 
 | `/receipts` | 🟡 Returns a fixed stub receipt in the real shape (today's date, FoodKeeper estimates), so Review receipt can already save it to the pantry | `api/app/routers/receipts.py` |
 | Pantry database and `/pantry` endpoints | ✅ Working on the team's Supabase Postgres (Alembic migrations, RLS on). Add, edit, freeze, thaw, refreeze and used/tossed logs. Home, Pantry and Check-in share one cached pantry | `api/app/db.py`, `api/app/routers/pantry.py`, `web/src/lib/usePantry.js` |
 | Donut receipt reader | 🟡 Baseline script only; fine-tuning not started | `ml/receipt_reader/` |
-| YOLO grocery detector | 🟡 Runs live in the browser (ONNX Runtime Web, WebGPU or WebAssembly) on the Add loose items screen, with a photo upload fallback. Uses the pretrained COCO model (apple, banana, orange, broccoli, carrot) until ours is trained. Export with `ml/grocery_detector/export_web.py` | `ml/grocery_detector/`, `web/src/lib/detector.js`, `api/app/routers/hauls.py` |
+| YOLO grocery detector | 🟡 Runs live in the browser (ONNX Runtime Web, WebGPU or WebAssembly) on the Add loose items screen, with a photo upload fallback. Uses YOLO26n (only YOLO26 models work: the app reads its end-to-end output, so there is no NMS step in the browser). Until ours is trained it's the pretrained COCO model (apple, banana, orange, broccoli, carrot). Export with `ml/grocery_detector/export_web.py`, and run it again after pulling the switch from YOLO11 | `ml/grocery_detector/`, `web/src/lib/detector.js`, `api/app/routers/hauls.py` |
 | Recipes (TheMealDB / RecipeNLG) | 🟡 TheMealDB recipe ideas go into the planner prompt (free test key). RecipeNLG not started | `api/app/services/mealdb.py` |
 
 ---
@@ -159,7 +159,7 @@ pantry-pilot-4989/
 └── ml/                        ── model training (Python, separate venv) ──
     ├── requirements.txt       torch, transformers, ultralytics, …
     ├── receipt_reader/        Donut: try_cord_v2.py baseline + fine-tuning plan
-    ├── grocery_detector/      YOLO: train.py + data.yaml + export_web.py
+    ├── grocery_detector/      YOLO26: train.py + data.yaml + export_web.py
     ├── data/                  receipts and photos (gitignored, share them on Drive)
     └── weights/               trained models (gitignored)
 ```
@@ -481,7 +481,7 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 Full details are in [ml/README.md](ml/README.md) and [ml/receipt_reader/README.md](ml/receipt_reader/README.md). In short:
 
 - **Receipt reader (Donut):** first run `try_cord_v2.py` on our receipts to get a baseline. Then label 30 to 50 receipts in Label Studio, fine-tune, and measure item precision and recall on held-out receipts.
-- **Grocery detector (YOLO):** start from a Roboflow grocery dataset that has bounding boxes, then add our haul photos and train with `train.py`.
+- **Grocery detector (YOLO26n):** start from a Roboflow grocery dataset that has bounding boxes, then add our haul photos, train with `train.py` (starts from `yolo26n.pt`) and put it in the app with `export_web.py`. Steps in [ml/README.md](ml/README.md#grocery-detector-yolo26).
 - **Data and weights are never committed.** Put them in `ml/data/` and `ml/weights/` (both gitignored) and share them through the team Drive or Hugging Face Hub. Blur card numbers and loyalty IDs on receipts before you share them.
 
 ---
@@ -587,6 +587,6 @@ Rough order, following the proposal:
 1. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_receipt_code`, and save the confirmed items to the pantry.
 2. **Planner.** The LLM planner, TheMealDB ideas and the critic work. Still to do: RecipeNLG and a supporter key for TheMealDB before any public release.
 3. **Connect the remaining screens to the API.** Home, Pantry, Check-in and Meal plan are done, so that leaves Review receipt and Add loose items (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
-4. **Grocery detector.** Train YOLO on our haul photos, export it with `export_web.py`, and add any new classes to `LABELS` in `api/app/services/haul.py` and `web/src/data/haulFoods.js`.
+4. **Grocery detector.** Train YOLO26n on our haul photos, export it with `export_web.py`, and add any new classes to `LABELS` in `api/app/services/haul.py` and `web/src/data/haulFoods.js`.
 5. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
 6. **Stretch goal:** a produce freshness classifier.

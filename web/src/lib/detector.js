@@ -1,9 +1,10 @@
 // The grocery detector, running on the device with ONNX Runtime Web (WebGPU when the browser has
 // it, WebAssembly otherwise). Photos never leave the phone: only the labels go to the API.
 //
-// The model is web/public/models/grocery.onnx plus grocery.labels.json (the class names), made by
-// ml/grocery_detector/export_web.py. They're gitignored like other weights, so each developer
-// exports them once. VITE_DETECTOR_MODEL can point somewhere else (e.g. a Hugging Face URL).
+// The model is a YOLO26 export: web/public/models/grocery.onnx plus grocery.labels.json (the class
+// names), made by ml/grocery_detector/export_web.py. They're gitignored like other weights, so each
+// developer exports them once. VITE_DETECTOR_MODEL can point somewhere else (e.g. a Hugging Face
+// URL). Any other model (YOLO11, YOLOv8) is treated as not set up.
 import { FOOD_LABELS } from '../data/haulFoods'
 import { decode, INPUT_SIZE, letterbox, PAD_GREY, toInput } from './yolo'
 
@@ -74,11 +75,18 @@ export function detect(source) {
     const input = new ort.Tensor('float32', toInput(pixels), [1, 3, INPUT_SIZE, INPUT_SIZE])
     const outputs = await session.run({ [session.inputNames[0]]: input })
     const output = outputs[session.outputNames[0]]
-    const data = await output.getData()
-    const found = decode(data, output.dims, labels, fit, w, h, MIN_CONFIDENCE)
-    input.dispose()
-    output.dispose()
-    return found.filter((d) => FOOD_LABELS.has(d.label))
+    try {
+      const data = await output.getData()
+      const found = decode(data, output.dims, labels, fit, w, h, MIN_CONFIDENCE)
+      return found.filter((d) => FOOD_LABELS.has(d.label))
+    } catch (err) {
+      // The wrong kind of model (e.g. an old YOLO11 export): not set up, as far as the user goes.
+      if (import.meta.env.DEV) console.warn('[detector]', err.message)
+      throw new DetectorUnavailable(err.message)
+    } finally {
+      input.dispose()
+      output.dispose()
+    }
   })
   queue = run.catch(() => {})
   return run
