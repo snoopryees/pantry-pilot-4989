@@ -152,7 +152,10 @@ export const api = {
   thawPantryItem: (id) =>
     request(`/pantry/${encodeURIComponent(id)}/thaw`, { method: 'POST' }).then(toPantryItem),
 
-  /** @param {'used' | 'tossed' | 'kept'} outcome The check-in answer. */
+  /**
+   * @param {'used' | 'tossed' | 'kept' | 'still_good'} outcome The check-in answer. 'still_good'
+   * moves a past-date item's best-before to tomorrow.
+   */
   logPantryItem: (id, outcome) =>
     request(`/pantry/${encodeURIComponent(id)}/log`, {
       method: 'POST',

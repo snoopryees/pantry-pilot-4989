@@ -11,7 +11,9 @@ from app.services.shopping import MAX_EVERY_WEEKS, TripStatus
 Storage = Literal["fridge", "freezer", "pantry"]
 Source = Literal["upc", "plu", "detector", "manual"]
 ChipVariant = Literal["urgent", "soon", "fresh", "neutral"]
-Outcome = Literal["used", "tossed", "kept"]  # "kept" is the "Still have some" check-in answer
+# "kept" is the "Still have some" check-in answer. "still_good" is the answer to a past-date
+# prompt: the item looks fine, so its best-before moves to tomorrow and it is asked about again.
+Outcome = Literal["used", "tossed", "kept", "still_good"]
 ReviewReason = Literal["name", "date"]  # what a receipt line needs from the user
 ItemName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 

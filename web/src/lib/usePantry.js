@@ -13,6 +13,10 @@ export function byBestBefore(a, b) {
   return a.bestBefore - b.bestBefore
 }
 
+/** Items past their best-before date, oldest first. Freezer food is left out: it keeps. */
+export const expiredItems = (items) =>
+  items.filter((item) => item.storage !== 'freezer' && (daysLeft(item) ?? 0) < 0).sort(byBestBefore)
+
 export function summarize(items) {
   const dated = items.map(daysLeft).filter((days) => days != null)
   return {

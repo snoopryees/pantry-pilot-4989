@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -42,7 +42,10 @@ function renderAt(path) {
   return router
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+})
 
 describe('pantry data from the API', () => {
   it('keeps the same calendar day when parsing API dates', async () => {
@@ -132,7 +135,8 @@ describe('pantry data from the API', () => {
     stubApi([{ ...apiItem('a', 'Food', days), freezerDays }])
     renderAt('/app')
 
-    expect(await screen.findByText('Food')).toBeInTheDocument()
+    // A past-date item is also listed in the past best-before prompt.
+    expect((await screen.findAllByText('Food')).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: 'Freeze it' })).not.toBeInTheDocument()
   })
 
@@ -202,5 +206,73 @@ describe('shared pantry cache', () => {
     // A still-cached copy would come back without fetching; an empty cache asks the API again.
     stubApi([])
     expect(await loadPantry()).toEqual([])
+  })
+})
+
+describe('past best-before prompt', () => {
+  const posts = (fetchMock) =>
+    fetchMock.mock.calls
+      .filter(([, options]) => options?.method === 'POST')
+      .map(([url, options]) => [url, JSON.parse(options.body)])
+
+  it('lists past-date items, oldest first, and leaves out today, freezer and undated food', async () => {
+    stubApi([
+      apiItem('a', 'Milk', -1),
+      apiItem('b', 'Spinach', -3),
+      apiItem('c', 'Bread', 0),
+      apiItem('d', 'Rice', null),
+      { ...apiItem('e', 'Frozen peas', -5), storage: 'freezer' },
+    ])
+    renderAt('/app')
+
+    const dialog = await screen.findByRole('dialog', { name: '2 items are past best-before' })
+    const names = within(dialog)
+      .getAllByRole('listitem')
+      .map((row) => row.querySelector('p').textContent)
+    expect(names).toEqual(['Spinach', 'Milk'])
+  })
+
+  it('throws an item away and closes once nothing is left', async () => {
+    const fetchMock = stubApi([apiItem('a', 'Milk', -1)])
+    renderAt('/app')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Throw away Milk' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(posts(fetchMock)).toEqual([['/api/pantry/a/log', { outcome: 'tossed' }]])
+  })
+
+  it('moves a still-good item to tomorrow and keeps it in the pantry', async () => {
+    const fetchMock = stubApi([apiItem('a', 'Milk', -1), apiItem('b', 'Spinach', -2)], {
+      postResult: apiItem('a', 'Milk', 1),
+    })
+    renderAt('/app/pantry')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Milk is still good' }))
+
+    const dialog = await screen.findByRole('dialog', { name: '1 item is past best-before' })
+    expect(within(dialog).queryByText('Milk')).not.toBeInTheDocument()
+    expect(posts(fetchMock)).toEqual([['/api/pantry/a/log', { outcome: 'still_good' }]])
+    expect(screen.getAllByText('Milk').length).toBeGreaterThan(0)
+  })
+
+  it('shows an error and keeps the item when the save fails', async () => {
+    stubApi([apiItem('a', 'Milk', -1)], { failWrites: true })
+    renderAt('/app')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Milk is still good' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("That didn't save")
+    expect(screen.getByRole('button', { name: 'Throw away Milk' })).toBeEnabled()
+  })
+
+  it('Later hides it for the rest of the visit', async () => {
+    stubApi([apiItem('a', 'Milk', -1)])
+    renderAt('/app')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Later' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(sessionStorage.getItem('pp-expired-later')).toBe('yes')
   })
 })

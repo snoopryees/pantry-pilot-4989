@@ -133,7 +133,8 @@ def test_patch_unknown_item_is_404():
 
 
 @pytest.mark.parametrize(
-    ("outcome", "still_listed"), [("used", False), ("tossed", False), ("kept", True)]
+    ("outcome", "still_listed"),
+    [("used", False), ("tossed", False), ("kept", True), ("still_good", True)],
 )
 def test_log_outcome(outcome, still_listed, session_factory):
     item = add()
@@ -164,6 +165,17 @@ def test_kept_item_can_be_logged_again():
 
     assert res.status_code == 200
     assert names() == []
+
+
+def test_still_good_moves_best_before_to_tomorrow():
+    item = add(bestBefore=str(date.today() - timedelta(days=2)))
+
+    res = client.post(f"/pantry/{item['id']}/log", json={"outcome": "still_good"})
+
+    assert res.status_code == 200
+    tomorrow = str(date.today() + timedelta(days=1))
+    assert res.json()["bestBefore"] == tomorrow
+    assert client.get("/pantry").json()[0]["bestBefore"] == tomorrow
 
 
 def test_log_unknown_item_is_404():

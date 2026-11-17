@@ -138,12 +138,15 @@ def thaw_item(item_id: str, session: SessionDep, user_id: UserDep) -> PantryItem
 def log_item(
     item_id: str, body: ItemLogCreate, session: SessionDep, user_id: UserDep
 ) -> PantryItemRow:
-    """Record a check-in answer. "used" and "tossed" take the item out of the pantry."""
+    """Record a check-in answer. "used" and "tossed" take the item out of the pantry, and
+    "still_good" moves its best-before to tomorrow so it is checked again then."""
     item = _get_active_item(session, item_id, user_id)
 
     now = datetime.now(UTC)
     session.add(ItemLogRow(item_id=item.id, outcome=body.outcome, logged_at=now))
-    if body.outcome != "kept":
+    if body.outcome == "still_good":
+        item.best_before = date.today() + timedelta(days=1)
+    elif body.outcome != "kept":
         item.removed_at = now
     session.commit()
     return item
