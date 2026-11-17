@@ -20,22 +20,31 @@ The receipts and weights aren't in git (`ml/data/` and `ml/weights/` are gitigno
    | `labelled_public_receipts` | `data/labelled/public_receipts/` | train + validation (`metadata.jsonl` is the labels) |
    | `Nathan receipts` | `data/raw/my_receipts/` | 3 Walmart test receipts, Costco in train (`ground_truth.json`) |
    | `Allen Receipts` | `data/raw/allen_receipts/` | 3 Walmart test receipts (`ground_truth.json`) |
+   | `Jonathan Receipts` | `data/raw/jonathan_receipts/` | 1 Walmart test receipt (`ground_truth.json`) |
    | `receipt_reader_synth weights … BEST` | `weights/receipt_reader_synth_clean/` | the trained model, all 8 files (~806 MB) |
 
-   **Rename Allen's photos**, because the labels use these names: `IMG_3109.png` → `walmart-allen-1.png`, `IMG_3110.png` → `walmart-allen-2.png`, `IMG_3111.png` → `walmart-allen-3.png`. Anthony's folder is empty so far.
+   **Rename the photos** to the names the labels use (each folder's `ground_truth.json` says so in `_about`):
+   - Allen: `IMG_3109.png` → `walmart-allen-1.png`, `IMG_3110.png` → `walmart-allen-2.png`, `IMG_3111.png` → `walmart-allen-3.png`
+   - Jonathan: `IMG_4797.HEIC` is an iPhone photo, so convert it to an upright PNG (needs `pillow-heif`, in `requirements.txt`):
+     ```bash
+     .venv/Scripts/python -c "from PIL import Image, ImageOps; from pillow_heif import register_heif_opener as r; r(); ImageOps.exif_transpose(Image.open('data/raw/jonathan_receipts/IMG_4797.HEIC')).convert('RGB').save('data/raw/jonathan_receipts/walmart-jonathan-1.png')"
+     ```
+     Then delete the `.HEIC`. The crop box in the labels is for the upright PNG.
+
+   Anthony's folder is empty so far.
 3. **Make the synthetic receipts and the splits** (no training; ~10 min for the synthetic ones):
    ```bash
    .venv/Scripts/python receipt_reader/synth.py 400
    .venv/Scripts/python receipt_reader/prepare_data.py --synthetic   # -> data/donut/{train,validation,test}
    ```
-   Expect `train 430 / validation 2 / test 6`, then "Held-out receipts not found: walmart-on-1079.png". That receipt isn't on the Drive yet; the splits are still written.
-4. **Check the model works** (reads the 6 test receipts, a few seconds each on a GPU):
+   Expect `train 430 / validation 2 / test 7`, then "Held-out receipts not found: walmart-on-1079.png". That receipt isn't on the Drive yet; the splits are still written.
+4. **Check the model works** (reads the 7 test receipts, a few seconds each on a GPU):
    ```bash
    .venv/Scripts/python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_synth_clean
    .venv/Scripts/python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_synth_clean --tiles --only allen
    ../api/.venv/Scripts/python receipt_reader/chain_eval.py data/donut/test --predictions predictions-receipt_reader_synth_clean
    ```
-   The scores should match [Bigger test set](#bigger-test-set-long-receipts-break-it-2026-11-17) below: 15 of 49 items read whole (0 of 34 on `walmart-allen-3`), 25 of 34 on it with `--tiles`. Very different numbers mean a file is missing or misnamed.
+   The scores should match [Bigger test set](#bigger-test-set-long-receipts-break-it-2026-11-17) below: 17 of 51 items read whole (0 of 34 on `walmart-allen-3`), 25 of 34 on it with `--tiles`. Very different numbers mean a file is missing or misnamed.
 
 ## Run it (from `ml/`, with the ml venv)
 ```bash
@@ -120,19 +129,19 @@ python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_synth_cl
 - **The test set is small** (30 items, mostly from one receipt), so treat the numbers as a strong direction, not a final score.
 
 ## Bigger test set: long receipts break it (2026-11-17)
-Allen's 3 Walmart Canada receipts (Drive: Allen Receipts) joined the test set as `data/raw/allen_receipts/walmart-allen-{1,2,3}.png`, with their own `ground_truth.json` (`chain_eval.py` knows them as `walmart_ca` by name). The test set is now our 3 + Allen's 3 + `walmart-on-1079.png` from `web_receipts/`, which isn't on the Drive yet, so `prepare_data.py` still builds the splits but ends with "Held-out receipts not found" until someone adds it. Allen's add 43 items: a short one, one with no food at all (film and trading cards, to check the reader doesn't invent groceries) and a crumpled **34-item** receipt.
+Allen's 3 and Jonathan's 1 Walmart Canada receipts (Drive: Allen Receipts, Jonathan Receipts) joined the test set as `data/raw/allen_receipts/walmart-allen-{1,2,3}.png` and `data/raw/jonathan_receipts/walmart-jonathan-1.png`, each folder with its own `ground_truth.json`. `chain_eval.py` knows every `walmart-*.png` as `walmart_ca` by name. The test set is now our 3 + Allen's 3 + Jonathan's 1 + `walmart-on-1079.png` from `web_receipts/`, which isn't on the Drive yet, so `prepare_data.py` still builds the splits but ends with "Held-out receipts not found" until someone adds it. The new ones add 45 items: two short ones, one with no food at all (film and trading cards, to check the reader doesn't invent groceries) and a crumpled **34-item** receipt.
 
-Same `receipt_reader_synth_clean` weights, no retraining, 6 receipts / 42 food items:
+Same `receipt_reader_synth_clean` weights, no retraining, 7 receipts / 51 items / 44 food items:
 
-| 42 food items | Whole photo (today) | `--tiles` on the 34-item receipt only |
+| 44 food items | Whole photo (today) | `--tiles` on the 34-item receipt only |
 |---|---|---|
-| Line read | 8 (19%) | 33 (79%) |
-| Right Open Food Facts product | 4 (10%) | 19 (45%) |
+| Line read | 10 (23%) | 35 (80%) |
+| Right Open Food Facts product | 6 (14%) | 21 (48%) |
 | Wrong product | 1 | 1 |
-| **Usable now** | **4 (10%)** | **24 (57%)** |
-| Usable with name decoding | up to 19% | up to 79% |
+| **Usable now** | **6 (14%)** | **26 (59%)** |
+| Usable with name decoding | up to 23% | up to 80% |
 
-- **Long receipts fail when read whole.** The 34-item receipt is about 5× taller than wide. Donut shrinks it to 1280 px high, so each line is a few pixels tall: it read 0 of 34 items and made up 7 lines. Short receipts are fine (15 of 15 items, nothing made up).
+- **Long receipts fail when read whole.** The 34-item receipt is about 5× taller than wide. Donut shrinks it to 1280 px high, so each line is a few pixels tall: it read 0 of 34 items and made up 7 lines. Short receipts are fine (17 of 17 items). On Jonathan's it read every line exactly, but also read the subtotal as an item.
 - **Tiles fix it.** Read in tiles, the 34-item receipt gave 25 of 34 lines, every code read exactly, 20 usable and 0 wrong products. On short receipts tiles add 3 to 4 junk lines at the tile edges (the model never trained on partial receipts), so tile only tall photos.
 - **The right column is an estimate:** two runs combined by hand after seeing the scores. Nothing picks tiles automatically yet.
 - **Name decoding matters even more here:** about a third of the correctly read codes on the long receipt aren't on Open Food Facts (chips, pork belly, white beans).

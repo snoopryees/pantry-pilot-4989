@@ -8,3 +8,4 @@ sentencepiece>=0.2
 pillow>=10
 ultralytics>=8.3
 jupyter>=1.1
+pillow-heif>=0.18           # iPhone photos (.HEIC)
