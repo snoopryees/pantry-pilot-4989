@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.agents.critic_rules import check_plan, first_clash, in_pantry
 from app.llm.router import get_llm
-from app.models import ChipVariant, GroceryItem, Meal, MealPlan, MealUse
+from app.models import MEAL_SLOTS, ChipVariant, GroceryItem, Meal, MealPlan, MealUse
 from app.services.mealdb import Recipe, find_recipes
 
 log = logging.getLogger("uvicorn.error")  # shows up in the uvicorn console without extra setup
@@ -43,6 +43,7 @@ class PlanState(TypedDict, total=False):
     cuisines: list[str]
     recipes: list[Recipe]
     shopping_day: int | None  # days from today to the next shopping trip, if one is set
+    slots: list[tuple[int, str]]  # the (day, meal) pairs to plan, see plan_slots
     plan_with_groceries: bool
     plan: MealPlan | None
     problems: list[str]
@@ -54,7 +55,8 @@ class PlanState(TypedDict, total=False):
 
 
 class DraftMeal(BaseModel):
-    day: int | None = None  # 0 is tonight. Missing means the meals are one a day, in order.
+    day: int | None = None  # 0 is today. Missing means the meals fill the slots in order.
+    meal: str | None = None  # "breakfast", "lunch" or "dinner". Missing means the day's slot.
     when: str = ""  # ignored: the label is built from `day`
     title: str
     ingredients: list[str]
@@ -140,11 +142,40 @@ def groceries_from_day(shopping_day: int | None, plan_with_groceries: bool) -> i
     return shopping_day or 0
 
 
-def meal_label(day: int, today: date) -> str:
-    """'Tonight · Dinner' or 'Thu · Dinner'."""
+def meal_label(day: int, today: date, meal: str = "dinner") -> str:
+    """'Tonight · Dinner', 'Today · Lunch' or 'Thu · Breakfast'."""
     if day == 0:
-        return "Tonight · Dinner"
-    return f"{(today + timedelta(days=day)).strftime('%a')} · Dinner"
+        return "Tonight · Dinner" if meal == "dinner" else f"Today · {meal.title()}"
+    return f"{(today + timedelta(days=day)).strftime('%a')} · {meal.title()}"
+
+
+def plan_slots(today: date, schedule: list[list[str]] | None = None) -> list[tuple[int, str]]:
+    """The (day, meal) pairs to plan over the next PLAN_DAYS days, from the weekly schedule
+    (Monday first, like date.weekday()). Today only gets dinner: a plan asked for in the evening
+    can't use today's breakfast or lunch. No schedule means dinner every day."""
+    slots = []
+    for day in range(PLAN_DAYS):
+        meals = schedule[(today + timedelta(days=day)).weekday()] if schedule else ["dinner"]
+        for meal in MEAL_SLOTS:
+            if meal in meals and (day > 0 or meal == "dinner"):
+                slots.append((day, meal))
+    return slots
+
+
+def _how_many(count: int) -> str:
+    return "this 1 meal" if count == 1 else f"these {count} meals"
+
+
+def _slot_lines(slots: list[tuple[int, str]], today: date) -> str:
+    """'- day 0 (tonight): dinner' and '- day 1 (Wed): breakfast, lunch, dinner'."""
+    by_day: dict[int, list[str]] = {}
+    for day, meal in slots:
+        by_day.setdefault(day, []).append(meal)
+    lines = []
+    for day, meals in by_day.items():
+        name = "tonight" if day == 0 else (today + timedelta(days=day)).strftime("%a")
+        lines.append(f"- day {day} ({name}): {', '.join(meals)}")
+    return "\n".join(lines)
 
 
 def _find_item(name: str, pantry: list[dict]) -> dict | None:
@@ -169,7 +200,9 @@ def build_prompt(
     cuisines: list[str] | None = None,
     shopping_day: int | None = None,
     plan_with_groceries: bool = True,
+    slots: list[tuple[int, str]] | None = None,
 ) -> str:
+    slots = slots if slots is not None else plan_slots(today)
     lines = []
     for item in ranked[:MAX_PROMPT_ITEMS]:
         days = days_left(item, today)
@@ -178,13 +211,16 @@ def build_prompt(
     pantry_list = "\n".join(lines)
 
     prompt = f"""You are a meal planner that helps a household waste less food.
-Plan {PLAN_DAYS} days of dinners, starting tonight. Use the items with the fewest days left first.
+Plan exactly {_how_many(len(slots))} over the next {PLAN_DAYS} days, one for each meal listed:
+{_slot_lines(slots, today)}
+Use the items with the fewest days left first.
 
 Pantry, soonest-expiring first:
 {pantry_list}
 
 Rules:
-- "day" is 0 for tonight, 1 for tomorrow, up to {PLAN_DAYS - 1}. Plan one dinner per day.
+- "day" is the day number above (0 is today) and "meal" is "breakfast", "lunch" or "dinner".
+  Plan one meal for each one listed and nothing else. Breakfasts and lunches can be lighter.
 - Every ingredient must be either a pantry item (use its exact name) or listed in "groceries".
 - "uses" lists the pantry item names (exact) that the meal uses up.
 - "groceries" is the shopping list. Keep it short: only things the household must buy. Choose
@@ -231,7 +267,7 @@ Rules:
 
     prompt += """
 Reply with JSON only, no other text, in exactly this shape:
-{"meals": [{"day": 0, "title": "...", "ingredients": ["..."], "uses": ["..."],
+{"meals": [{"day": 0, "meal": "dinner", "title": "...", "ingredients": ["..."], "uses": ["..."],
             "recipe_id": "..." or null, "steps": ["..."]}],
  "groceries": [{"item": "...", "uses": ["..."]}]}
 "steps" is 3 to 6 short cooking steps. Leave it [] when "recipe_id" is set."""
@@ -283,33 +319,41 @@ def to_meal_plan(
     shopping_day: int | None = None,
     plan_with_groceries: bool = True,
     recipes: list[Recipe] | None = None,
+    slots: list[tuple[int, str]] | None = None,
 ) -> MealPlan:
     """Turn the LLM's draft into the app's MealPlan.
 
     Day counts, chip colours, meal labels and the grocery ranking come from the pantry data and
     the shopping date, never from the LLM. A recipe id the LLM made up (not one we offered) is
-    dropped, so a meal never shows another dish's photo.
+    dropped, so a meal never shows another dish's photo. Only the scheduled meals (`slots`) are
+    kept: a meal for a slot that isn't scheduled, or a second meal for a filled slot, is dropped.
     """
+    slots = slots if slots is not None else plan_slots(today)
+    open_slots = list(slots)
     offered = {rec.id: rec for rec in recipes or []}
     pantry_names = [item["name"] for item in pantry]
     meals = []
     used_ids: set[str] = set()
     for i, draft_meal in enumerate(draft.meals, start=1):
+        slot = _pick_slot(draft_meal, i, slots, open_slots)
+        if slot is None:
+            continue
+        open_slots.remove(slot)
+        day, meal = slot
         uses = []
         for name in draft_meal.uses:
             item = _find_item(name, pantry)
             if item is not None:
                 uses.append(_use_chip(item, today))
                 used_ids.add(item["id"])
-        day = draft_meal.day if draft_meal.day is not None else i - 1
-        day = max(day, 0)
         source = offered.get(draft_meal.recipe_id or "")
         # TheMealDB's own method beats the LLM's summary when the meal is built from a recipe.
         steps = list(source.steps) if source and source.steps else draft_meal.steps
         meals.append(
             Meal(
                 id=f"meal{i}",
-                when=meal_label(day, today),
+                when=meal_label(day, today, meal),
+                meal=meal,
                 title=draft_meal.title,
                 uses=uses,
                 ingredients=draft_meal.ingredients,
@@ -323,7 +367,7 @@ def to_meal_plan(
                 steps=steps[:MAX_STEPS],
             )
         )
-    meals.sort(key=lambda meal: meal.day)
+    meals.sort(key=lambda meal: (meal.day, MEAL_SLOTS.index(meal.meal)))
 
     expiring = [i for i in pantry if (d := days_left(i, today)) is not None and d <= PLAN_DAYS]
     used_expiring = sum(1 for item in expiring if item["id"] in used_ids)
@@ -340,6 +384,27 @@ def to_meal_plan(
         shopping_on=None if shopping_day is None else today + timedelta(days=shopping_day),
         plan_with_groceries=plan_with_groceries,
     )
+
+
+def _pick_slot(
+    draft_meal: DraftMeal,
+    position: int,
+    slots: list[tuple[int, str]],
+    open_slots: list[tuple[int, str]],
+) -> tuple[int, str] | None:
+    """The (day, meal) slot a drafted meal fills, or None to drop it.
+
+    A meal with no day takes the slot at its position in the list (older replies were one dinner a
+    day, in order). A meal with a day but no recognisable meal takes that day's first open slot.
+    """
+    if draft_meal.day is None:
+        slot = slots[position - 1] if position <= len(slots) else None
+        return slot if slot in open_slots else None
+    meal = (draft_meal.meal or "").strip().lower()
+    if meal in MEAL_SLOTS:
+        slot = (draft_meal.day, meal)
+        return slot if slot in open_slots else None
+    return next((s for s in open_slots if s[0] == draft_meal.day), None)
 
 
 # --- Graph nodes ---
@@ -365,6 +430,7 @@ def planner(state: PlanState) -> PlanState:
         state.get("cuisines", []),
         shopping_day,
         plan_with_groceries,
+        state.get("slots"),
     )
     revisions = state.get("revisions", 0) + 1
 
@@ -392,7 +458,13 @@ def planner(state: PlanState) -> PlanState:
         }
 
     plan = to_meal_plan(
-        draft, pantry, today, shopping_day, plan_with_groceries, state.get("recipes", [])
+        draft,
+        pantry,
+        today,
+        shopping_day,
+        plan_with_groceries,
+        state.get("recipes", []),
+        state.get("slots"),
     )
     return {"plan": plan, "revisions": revisions, "reply_error": None}
 
@@ -464,15 +536,23 @@ def run_planner(
     cuisines: list[str] | None = None,
     shopping_on: date | None = None,
     plan_with_groceries: bool = True,
+    schedule: list[list[str]] | None = None,
 ) -> MealPlan:
-    """Plan the week. `shopping_on` is the next shopping trip; a date in the past is ignored."""
+    """Plan the week. `shopping_on` is the next shopping trip; a date in the past is ignored.
+    `schedule` is which meals to plan on each weekday, Monday first (None is dinner every day)."""
     today = date.today()
     shopping_day = None
     if shopping_on is not None and shopping_on >= today:
         shopping_day = (shopping_on - today).days
-    if not pantry:  # nothing to plan with, so don't spend an LLM call
+    slots = plan_slots(today, schedule)
+    empty = None
+    if not pantry:
+        empty = "Add food to your pantry to get a meal plan"
+    elif not slots:
+        empty = "No meals to plan this week. Pick which meals to plan on the Profile tab"
+    if empty:  # nothing to plan, so don't spend an LLM call
         return MealPlan(
-            summary="Add food to your pantry to get a meal plan",
+            summary=empty,
             meals=[],
             shopping_on=None if shopping_day is None else shopping_on,
             plan_with_groceries=plan_with_groceries,
@@ -492,6 +572,7 @@ def run_planner(
             "recipes": recipes,
             "shopping_day": shopping_day,
             "plan_with_groceries": plan_with_groceries,
+            "slots": slots,
             "revisions": 0,
         }
     )

@@ -65,11 +65,14 @@ function remove(key) {
   }
 }
 
-/** Same wording as meal_label in api/app/agents/graph.py. */
-export function mealLabel(day, today = new Date()) {
-  if (day === 0) return 'Tonight · Dinner'
+const MEAL_NAMES = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner' }
+
+/** Same wording as meal_label in api/app/agents/graph.py. Plans saved before `meal` are dinners. */
+export function mealLabel(day, today = new Date(), meal = 'dinner') {
+  const name = MEAL_NAMES[meal] ?? 'Dinner'
+  if (day === 0) return meal === 'dinner' ? 'Tonight · Dinner' : `Today · ${name}`
   const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + day)
-  return `${date.toLocaleDateString('en-US', { weekday: 'short' })} · Dinner`
+  return `${date.toLocaleDateString('en-US', { weekday: 'short' })} · ${name}`
 }
 
 /**
@@ -95,7 +98,7 @@ export function rollForward(plan, today = new Date()) {
           variant: expiryVariant(daysLeft),
         }
       })
-      return { ...meal, day, when: mealLabel(day, today), uses }
+      return { ...meal, day, when: mealLabel(day, today, meal.meal), uses }
     })
   return { ...plan, meals, madeOn: today }
 }

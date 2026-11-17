@@ -1,5 +1,6 @@
 import App from './App'
 import Landing from './landing/Landing'
+import { Navigate } from 'react-router'
 import { AuthProvider, RequireAuth } from './lib/auth'
 import { RequireOnboarding } from './lib/onboarding'
 import AddLooseItems from './screens/AddLooseItems'
@@ -9,7 +10,8 @@ import Login from './screens/Login'
 import MealPlan from './screens/MealPlan'
 import Onboarding from './screens/Onboarding'
 import Pantry from './screens/Pantry'
-import PreferencesSettings from './screens/PreferencesSettings'
+import PersonEditor from './screens/PersonEditor'
+import Profile from './screens/Profile'
 import ReviewReceipt from './screens/ReviewReceipt'
 import ScanReceipt from './screens/ScanReceipt'
 import Splash from './screens/Splash'
@@ -17,6 +19,7 @@ import Splash from './screens/Splash'
 // "/" is the public landing page. The app itself lives under /app.
 // App flow from the Figma wireframes:
 // Splash → (Login) → (Onboarding, first sign-in only) → Home → Scan receipt → Review → Add loose items → Pantry → Meal plan → Check-in
+// Profile tab: household members (each with their own preferences), shopping trip, notifications.
 // Everything under RequireAuth needs a signed-in user; the rest is public.
 export const routes = [
   {
@@ -36,7 +39,14 @@ export const routes = [
               { path: '/app/scan', element: <ScanReceipt /> },
               { path: '/app/scan/review', element: <ReviewReceipt /> },
               { path: '/app/scan/loose', element: <AddLooseItems /> },
-              { path: '/app/settings/preferences', element: <PreferencesSettings /> },
+              // One person's allergies, diet and cuisines (you, a new or an existing member).
+              { path: '/app/profile/you', element: <PersonEditor /> },
+              { path: '/app/profile/members/:memberId', element: <PersonEditor /> },
+              // The old food preferences screen moved to the Profile tab.
+              {
+                path: '/app/settings/preferences',
+                element: <Navigate to="/app/profile/you" replace />,
+              },
               {
                 // Screens with the bottom tab bar
                 path: '/app',
@@ -49,6 +59,7 @@ export const routes = [
                     element: <MealPlan />,
                     children: [{ path: 'check-in', element: <CheckInSheet /> }],
                   },
+                  { path: 'profile', element: <Profile /> },
                 ],
               },
             ],

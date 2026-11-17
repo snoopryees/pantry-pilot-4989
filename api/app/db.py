@@ -129,6 +129,24 @@ class UserPreferencesRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class HouseholdMemberRow(Base):
+    """Someone else the account cooks for, with their own allergies, diets and cuisines. The
+    account holder's own answers stay in user_preferences. Meal plans keep to everyone's rules."""
+
+    __tablename__ = "household_members"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default=_new_id)
+    # Supabase auth user id of the account they belong to, like PantryItemRow.user_id.
+    user_id: Mapped[str] = mapped_column(index=True)
+    name: Mapped[str]
+    allergies: Mapped[list[str]] = mapped_column(JSON, default=list)
+    custom_allergies: Mapped[list[str]] = mapped_column(JSON, default=list)
+    diets: Mapped[list[str]] = mapped_column(JSON, default=list)
+    cuisines: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class ShoppingSettingsRow(Base):
     """How the user shops: their usual weekday, a date that overrides it, and whether meals may
     count on what they'll buy. See app/services/shopping.py for how the next trip is worked out.
@@ -147,6 +165,18 @@ class ShoppingSettingsRow(Base):
     shopping_on_saved: Mapped[date | None]  # when they picked it
     last_shopped_on: Mapped[date | None]  # the last "I went shopping" (receipts count too)
     plan_with_groceries: Mapped[bool] = mapped_column(default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class MealScheduleRow(Base):
+    """Which meals the user wants planned on each weekday (see MealSchedule). No row means the
+    default: dinner every day."""
+
+    __tablename__ = "meal_schedules"
+
+    # Supabase auth user id, like PantryItemRow.user_id.
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    days: Mapped[list[list[str]]] = mapped_column(JSON)  # 7 lists, Monday first
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

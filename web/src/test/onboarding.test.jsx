@@ -128,39 +128,3 @@ describe('first sign-in', () => {
     expect(router.state.location.pathname).toBe('/app/onboarding')
   })
 })
-
-describe('food preferences settings', () => {
-  it('opens from Home', async () => {
-    const user = userEvent.setup()
-    stubApi({ onboarded: true })
-    const router = renderAt('/app')
-
-    await user.click(await screen.findByRole('link', { name: 'Food preferences' }))
-
-    expect(router.state.location.pathname).toBe('/app/settings/preferences')
-  })
-
-  it('shows saved preferences and saves changes', async () => {
-    const user = userEvent.setup()
-    const fetchMock = stubApi({
-      onboarded: true,
-      preferences: { ...EMPTY_PREFERENCES, allergies: ['sesame'], cuisines: ['korean'] },
-    })
-    renderAt('/app/settings/preferences')
-
-    const sesame = await screen.findByRole('button', { name: 'Sesame' })
-    expect(sesame).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: 'Korean' })).toHaveAttribute('aria-pressed', 'true')
-
-    await user.click(sesame)
-    await user.click(screen.getByRole('button', { name: 'Vegan' }))
-    await user.click(screen.getByRole('button', { name: 'Save' }))
-
-    expect(await screen.findByRole('status')).toHaveTextContent('Saved')
-    expect(savedBody(fetchMock)).toEqual({
-      ...EMPTY_PREFERENCES,
-      diets: ['vegan'],
-      cuisines: ['korean'],
-    })
-  })
-})

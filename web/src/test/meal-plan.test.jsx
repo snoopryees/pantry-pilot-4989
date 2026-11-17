@@ -518,87 +518,17 @@ describe('meal plan screen with a shopping trip', () => {
     expect(screen.getByText('· after shopping')).toBeInTheDocument()
   })
 
-  it('shows the usual day and when the next trip is', async () => {
+  it('says when the next trip is, and links to the Profile tab to change it', async () => {
     stubApi()
     renderMeals()
 
-    await waitFor(() =>
-      expect(screen.getByLabelText('I usually shop on')).toHaveValue(String(usualDay)),
+    const trip = await screen.findByRole('region', { name: 'Shopping trip' })
+    await waitFor(() => expect(trip).toHaveTextContent(/^Next trip: /))
+    expect(within(trip).getByRole('link', { name: 'Change shopping trip' })).toHaveAttribute(
+      'href',
+      '/app/profile',
     )
-    expect(screen.getByText(/^Next trip: /)).toBeInTheDocument()
-    expect(screen.getByLabelText('Different date this time')).toHaveValue('')
-  })
-
-  it('saves how often you shop, from every week to every 4 weeks', async () => {
-    const { saved, planCalls } = stubApi()
-    renderMeals()
-    await acceptAll()
-
-    const howOften = screen.getByLabelText('How often')
-    expect([...howOften.options].map((o) => o.textContent)).toEqual([
-      'Every week',
-      'Every 2 weeks',
-      'Every 3 weeks',
-      'Every 4 weeks (monthly)',
-    ])
-    await userEvent.selectOptions(howOften, 'Every 2 weeks')
-
-    await waitFor(() => expect(planCalls()).toBe(2))
-    expect(saved).toEqual([
-      {
-        shoppingWeekday: usualDay,
-        shoppingEveryWeeks: 2,
-        shoppingOn: null,
-        planWithGroceries: true,
-      },
-    ])
-  })
-
-  it('hides how often until a usual day is picked', async () => {
-    stubApi({ shopping: { shoppingWeekday: null, nextTrip: null, tripStatus: 'none' } })
-    renderMeals()
-    await acceptAll()
-
-    expect(screen.queryByLabelText('How often')).not.toBeInTheDocument()
-  })
-
-  it('saves a new usual day and replans', async () => {
-    const { saved, planCalls } = stubApi()
-    renderMeals()
-    await acceptAll()
-
-    await userEvent.selectOptions(screen.getByLabelText('I usually shop on'), 'Thursday')
-
-    await waitFor(() => expect(planCalls()).toBe(2))
-    expect(saved).toEqual([
-      { shoppingWeekday: 3, shoppingEveryWeeks: 1, shoppingOn: null, planWithGroceries: true },
-    ])
-  })
-
-  it('overrides the usual day with a picked date, and goes back to it', async () => {
-    const { saved } = stubApi()
-    renderMeals()
-    await acceptAll()
-
-    fireEvent.change(screen.getByLabelText('Different date this time'), {
-      target: { value: inDays(5) },
-    })
-    await userEvent.click(await screen.findByRole('button', { name: 'Use usual day' }))
-
-    await waitFor(() => expect(saved).toHaveLength(2))
-    expect(saved.map((body) => body.shoppingOn)).toEqual([inDays(5), null])
-    expect(saved.every((body) => body.shoppingWeekday === usualDay)).toBe(true)
-  })
-
-  it('records a trip with "I went shopping" and replans', async () => {
-    const { posted, planCalls } = stubApi()
-    renderMeals()
-    await acceptAll()
-
-    await userEvent.click(screen.getByRole('button', { name: 'I went shopping' }))
-
-    await waitFor(() => expect(planCalls()).toBe(2))
-    expect(posted).toHaveLength(1)
+    expect(screen.queryByLabelText('I usually shop on')).not.toBeInTheDocument()
   })
 
   it('says when a trip is overdue', async () => {
@@ -608,38 +538,6 @@ describe('meal plan screen with a shopping trip', () => {
     expect(
       await screen.findByText(/you were due to shop on .*planning as if you'll go tomorrow/i),
     ).toBeInTheDocument()
-  })
-
-  it('saves the setting to plan only from what you have', async () => {
-    const { saved } = stubApi()
-    renderMeals()
-    await acceptAll()
-
-    await userEvent.click(screen.getByRole('switch', { name: /plan meals with what i'll buy/i }))
-
-    await waitFor(() =>
-      expect(saved).toEqual([
-        {
-          shoppingWeekday: usualDay,
-          shoppingEveryWeeks: 1,
-          shoppingOn: null,
-          planWithGroceries: false,
-        },
-      ]),
-    )
-    expect(screen.getByText(/every meal uses only what you have now/i)).toBeInTheDocument()
-  })
-
-  it('puts the setting back and says so when the save fails', async () => {
-    stubApi({ failSave: true })
-    renderMeals()
-    await acceptAll()
-    const toggle = screen.getByRole('switch', { name: /plan meals with what i'll buy/i })
-
-    await userEvent.click(toggle)
-
-    expect(await screen.findByRole('alert')).toHaveTextContent("That didn't save")
-    expect(toggle).toBeChecked()
   })
 })
 

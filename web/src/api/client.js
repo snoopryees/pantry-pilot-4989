@@ -90,6 +90,14 @@ function toMealPlan(plan) {
   }
 }
 
+function toMe(me) {
+  // Anything that isn't a profile (a proxy error page) falls back to the mock like other reads.
+  if (typeof me?.preferences !== 'object' || me.preferences === null)
+    throw new Error('GET /me returned something that is not a profile')
+  // An API from before household members has no `members`.
+  return { ...me, members: me.members ?? [] }
+}
+
 export const api = {
   health: () => request('/health'),
 
@@ -192,8 +200,11 @@ export const api = {
   /** "I went shopping" today, for a trip with no receipt to scan. Resolves like getShopping. */
   markShopped: () => request('/me/shopping/done', { method: 'POST' }).then(toShopping),
 
-  /** { onboarded, preferences }. `onboarded` is false until the first-sign-in prompt is saved. */
-  getMe: () => withMock(() => request('/me'), mock.me),
+  /**
+   * { onboarded, preferences, members }. `onboarded` is false until the first-sign-in prompt is
+   * saved. `preferences` are the user's own; `members` are the other people they cook for.
+   */
+  getMe: () => withMock(() => request('/me').then(toMe), mock.me),
 
   /** The VAPID public key to subscribe with. Fails (503) while push isn't set up on the server. */
   getPushKey: () => request('/me/push/key').then((res) => res.publicKey),
@@ -208,4 +219,23 @@ export const api = {
   /** Replaces all of the user's food preferences (and finishes onboarding). Resolves to `me`. */
   savePreferences: (preferences) =>
     request('/me/preferences', { method: 'PUT', body: JSON.stringify(preferences) }),
+
+  /** { days }: which meals to plan each weekday, Monday first. Dinner every day by default. */
+  getMealSchedule: () => withMock(() => request('/me/meal-schedule'), mock.mealSchedule),
+
+  /** Replaces the weekly schedule: 7 lists of 'breakfast' | 'lunch' | 'dinner'. */
+  saveMealSchedule: (days) =>
+    request('/me/meal-schedule', { method: 'PUT', body: JSON.stringify({ days }) }),
+
+  /** Add a household member: { name, allergies, customAllergies, diets, cuisines }. */
+  addMember: (member) => request('/me/members', { method: 'POST', body: JSON.stringify(member) }),
+
+  /** Replaces a member's name and preferences. */
+  updateMember: (id, member) =>
+    request(`/me/members/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(member),
+    }),
+
+  removeMember: (id) => request(`/me/members/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }

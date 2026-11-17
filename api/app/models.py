@@ -14,6 +14,9 @@ ChipVariant = Literal["urgent", "soon", "fresh", "neutral"]
 # "kept" is the "Still have some" check-in answer. "still_good" is the answer to a past-date
 # prompt: the item looks fine, so its best-before moves to tomorrow and it is asked about again.
 Outcome = Literal["used", "tossed", "kept", "still_good"]
+# Which meal of the day. MEAL_SLOTS is the order they come in.
+MealSlot = Literal["breakfast", "lunch", "dinner"]
+MEAL_SLOTS: tuple[MealSlot, ...] = ("breakfast", "lunch", "dinner")
 ReviewReason = Literal["name", "date"]  # what a receipt line needs from the user
 ItemName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -163,6 +166,7 @@ class MealUse(ApiModel):
 class Meal(ApiModel):
     id: str
     when: str
+    meal: MealSlot = "dinner"
     title: str
     uses: list[MealUse]
     ingredients: list[str] = []
@@ -202,6 +206,40 @@ class Preferences(ApiModel):
         return list(dict.fromkeys(values))
 
 
+MemberName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
+class MemberCreate(Preferences):
+    """A household member's name and their own preferences (same rules as the account holder's)."""
+
+    name: MemberName
+
+
+class Member(MemberCreate):
+    id: str
+
+
+def _dinner_every_day() -> list[list[MealSlot]]:
+    return [["dinner"] for _ in range(7)]
+
+
+class MealSchedule(ApiModel):
+    """Which meals to plan on each day of the week. `days[0]` is Monday (like date.weekday())
+    and each day lists its meals in MEAL_SLOTS order. The default is dinner every day."""
+
+    days: list[list[MealSlot]] = Field(
+        default_factory=_dinner_every_day, min_length=7, max_length=7
+    )
+
+    @field_validator("days")
+    @classmethod
+    def _tidy(cls, days: list[list[str]]) -> list[list[str]]:
+        tidied = [[slot for slot in MEAL_SLOTS if slot in day] for day in days]
+        if not any(tidied):
+            raise ValueError("Pick at least one meal to plan")
+        return tidied
+
+
 class ShoppingSettings(ApiModel):
     """How the user shops. `shopping_weekday` is their usual day (0 is Monday), every
     `shopping_every_weeks` weeks (1 to 4; 4 is about once a month). `shopping_on` is a date that
@@ -227,10 +265,12 @@ class ShoppingStatus(ShoppingSettings):
 
 
 class Me(ApiModel):
-    """The signed-in user. `onboarded` is False until they save or skip the first-sign-in prompt."""
+    """The signed-in user. `onboarded` is False until they save or skip the first-sign-in prompt.
+    `preferences` are the account holder's own; `members` are the other people they cook for."""
 
     onboarded: bool
     preferences: Preferences
+    members: list[Member] = []
 
 
 class PushKeys(ApiModel):
