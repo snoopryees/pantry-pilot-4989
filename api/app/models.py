@@ -3,13 +3,23 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from app.services.shopping import MAX_EVERY_WEEKS, TripStatus
 
 Storage = Literal["fridge", "freezer", "pantry"]
 Source = Literal["upc", "plu", "detector", "manual"]
+# What an amount is measured in: grams (rice), millilitres (milk) or a count (apples).
+Unit = Literal["g", "ml", "count"]
+Quantity = Annotated[float, Field(ge=0, le=1_000_000)]
 ChipVariant = Literal["urgent", "soon", "fresh", "neutral"]
 # "kept" is the "Still have some" check-in answer. "still_good" is the answer to a past-date
 # prompt: the item looks fine, so its best-before moves to tomorrow and it is asked about again.
@@ -70,6 +80,9 @@ class PantryItem(ApiModel):
     freezer_days: int | None = None
     # Thawed at least once. Refreezing it is allowed but can cost some texture.
     thawed: bool = False
+    # How much is left, e.g. 500 and "g". Both null when the amount isn't tracked.
+    quantity: float | None = None
+    unit: Unit | None = None
 
 
 class PantryItemCreate(ApiModel):
@@ -80,6 +93,14 @@ class PantryItemCreate(ApiModel):
     source: Source = "manual"
     upc: str | None = None
     purchased_on: date | None = None
+    quantity: Quantity | None = None
+    unit: Unit | None = None
+
+    @model_validator(mode="after")
+    def _amount_has_a_unit(self) -> "PantryItemCreate":
+        if (self.quantity is None) != (self.unit is None):
+            raise ValueError("quantity and unit go together: send both or neither")
+        return self
 
 
 class PantryItemUpdate(ApiModel):
@@ -96,6 +117,18 @@ class PantryItemUpdate(ApiModel):
     source: Source = Field(default=None)
     upc: str | None = None
     purchased_on: date | None = None
+    # Send both to set the amount, or both as null to stop tracking it.
+    quantity: Quantity | None = None
+    unit: Unit | None = None
+
+    @model_validator(mode="after")
+    def _amount_has_a_unit(self) -> "PantryItemUpdate":
+        sent = self.model_fields_set
+        if ("quantity" in sent) != ("unit" in sent):
+            raise ValueError("quantity and unit go together: send both or neither")
+        if (self.quantity is None) != (self.unit is None):
+            raise ValueError("quantity and unit go together: both set or both null")
+        return self
 
 
 class ItemLogCreate(ApiModel):

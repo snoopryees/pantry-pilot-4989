@@ -319,3 +319,60 @@ def test_seed_fills_an_empty_pantry_once(session_factory):
 
     assert len(names()) == len(DEMO_ITEMS)
     assert names()[0] == "Spinach, bagged"
+
+
+# --- Amounts (quantity + unit) ---
+
+
+def test_items_start_with_no_amount():
+    item = add()
+
+    assert (item["quantity"], item["unit"]) == (None, None)
+
+
+def test_add_with_an_amount():
+    item = add(name="Rice", storage="pantry", quantity=2000, unit="g")
+
+    assert (item["quantity"], item["unit"]) == (2000, "g")
+    assert client.get("/pantry").json()[0]["quantity"] == 2000
+
+
+def test_patch_changes_the_amount_and_date():
+    item = add(name="Apples", quantity=6, unit="count")
+    new_date = str(date.today() + timedelta(days=3))
+
+    res = client.patch(
+        f"/pantry/{item['id']}", json={"quantity": 4, "unit": "count", "bestBefore": new_date}
+    )
+
+    assert res.status_code == 200
+    assert (res.json()["quantity"], res.json()["unit"], res.json()["bestBefore"]) == (
+        4,
+        "count",
+        new_date,
+    )
+
+
+def test_patch_can_stop_tracking_the_amount():
+    item = add(name="Milk", quantity=1000, unit="ml")
+
+    res = client.patch(f"/pantry/{item['id']}", json={"quantity": None, "unit": None})
+
+    assert (res.json()["quantity"], res.json()["unit"]) == (None, None)
+
+
+def test_amount_needs_a_known_unit_and_cant_be_negative():
+    item = add()
+    bad = [
+        {"quantity": 5},  # no unit
+        {"unit": "g"},  # no quantity
+        {"quantity": 5, "unit": None},
+        {"quantity": -1, "unit": "g"},
+        {"quantity": 5, "unit": "cups"},
+    ]
+    for body in bad:
+        assert client.patch(f"/pantry/{item['id']}", json=body).status_code == 422, body
+        assert (
+            client.post("/pantry", json={"name": "X", "storage": "fridge", **body}).status_code
+            == 422
+        ), body
