@@ -4,6 +4,7 @@ Run once a day by a scheduler (see .github/workflows/notify.yml):
 
     python -m app.notify            # send today's notifications
     python -m app.notify --dry-run  # only print who would get one
+    python -m app.notify --again you@example.com  # resend to one user today, for testing
     python -m app.notify --keys     # print a new VAPID key pair for api/.env
 
 Each user with at least one past-date item gets one notification on each of their devices. Food in
@@ -24,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import PantryItemRow, PushSubscriptionRow, SessionLocal
+from app.seed import find_user_id
 
 log = logging.getLogger("app.notify")
 
@@ -77,7 +79,8 @@ def message(names: list[str]) -> dict[str, str]:
         "title": title,
         "body": f"{listed}. Tap to throw away or keep what's still good.",
         "tag": TAG,
-        "url": "/app",
+        # Opens the app with the past best-before prompt showing (ExpiredFoodPrompt.jsx).
+        "url": "/app?check=expired",
         "count": count,
     }
 
@@ -110,18 +113,30 @@ def send(subscription: PushSubscriptionRow, payload: dict, settings: Settings) -
     return True
 
 
-def run(session: Session, settings: Settings, today: date, *, dry_run: bool = False) -> int:
-    """Send today's notifications. Returns how many devices were sent to."""
+def run(
+    session: Session,
+    settings: Settings,
+    today: date,
+    *,
+    dry_run: bool = False,
+    again_for: str | None = None,
+) -> int:
+    """Send today's notifications. Returns how many devices were sent to.
+
+    `again_for` (a user id) sends only to that user, even if they were already told today.
+    """
     sent = 0
     for user in past_best_before(session, today):
+        if again_for is not None and user.user_id != again_for:
+            continue
         payload = message(user.names)
-        devices = session.scalars(
-            select(PushSubscriptionRow).where(
-                PushSubscriptionRow.user_id == user.user_id,
+        query = select(PushSubscriptionRow).where(PushSubscriptionRow.user_id == user.user_id)
+        if again_for is None:
+            query = query.where(
                 (PushSubscriptionRow.last_notified_on.is_(None))
-                | (PushSubscriptionRow.last_notified_on < today),
+                | (PushSubscriptionRow.last_notified_on < today)
             )
-        ).all()
+        devices = session.scalars(query).all()
         for device in devices:
             if dry_run:
                 print(f"{user.user_id}: {payload['title']}")
@@ -154,6 +169,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="print, don't send")
     parser.add_argument("--keys", action="store_true", help="print a new VAPID key pair")
+    parser.add_argument(
+        "--again",
+        metavar="USER",
+        help="email or Supabase user id: send to only this user, even if already sent today",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
 
@@ -166,7 +186,14 @@ def main() -> None:
     if not settings.push_enabled and not args.dry_run:
         raise SystemExit("Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY in api/.env first.")
     with SessionLocal() as session:
-        sent = run(session, settings, today_for(settings), dry_run=args.dry_run)
+        again_for = None
+        if args.again:
+            again_for = find_user_id(session, args.again)
+            if again_for is None:
+                raise SystemExit(f"No user {args.again!r}. Check the email they signed up with.")
+        sent = run(
+            session, settings, today_for(settings), dry_run=args.dry_run, again_for=again_for
+        )
     log.info("Sent %d notification(s)", sent)
 
 

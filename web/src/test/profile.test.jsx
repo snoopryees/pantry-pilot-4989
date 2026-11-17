@@ -70,7 +70,13 @@ function stubApi({
     }
     const body = options.body ? JSON.parse(options.body) : null
     if (path === '/me/shopping/done') {
-      trip = { ...trip, shoppingOn: null, lastTrip: inDays(0), nextTrip: inDays(7) }
+      trip = {
+        ...trip,
+        shoppingOn: null,
+        lastTrip: inDays(0),
+        nextTrip: inDays(7),
+        outOfStaples: [],
+      }
       return json(trip)
     }
     if (path === '/me/shopping') {
@@ -336,6 +342,26 @@ describe('shopping trip on the Profile tab', () => {
         },
       ],
     ])
+  })
+
+  it('marks basics as run out, and a shopping trip restocks them', async () => {
+    const { writes } = stubApi({ shopping: { outOfStaples: [] } })
+    renderAt('/app/profile')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Water' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Salt' }))
+
+    const salt = await screen.findByRole('button', { name: 'Out of salt' })
+    expect(salt).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Out of water' })).toBeInTheDocument()
+    // Kept in the order they're shown, whatever order they were tapped in.
+    expect(shoppingWrites(writes).at(-1)[2].outOfStaples).toEqual(['salt', 'water'])
+
+    await userEvent.click(screen.getByRole('button', { name: 'I went shopping' }))
+    expect(await screen.findByRole('button', { name: 'Salt' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
   })
 
   it('hides how often until a usual day is picked', async () => {

@@ -146,7 +146,7 @@ describe('meal plan screen', () => {
     const list = await screen.findByRole('list', { name: "This week's meals" })
     expect(
       within(list)
-        .getAllByRole('heading')
+        .getAllByRole('heading', { level: 3 })
         .map((h) => h.textContent),
     ).toEqual(['Tomato pasta'])
   })
@@ -238,7 +238,8 @@ describe('meal plan screen', () => {
     // Yesterday's dinner is gone; yesterday's "tomorrow" is tonight, with a day less on the chip.
     expect(await screen.findByText('1 meal planned')).toBeInTheDocument()
     expect(screen.queryByText('Spinach rice')).not.toBeInTheDocument()
-    expect(screen.getByText('Tonight · Dinner')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /^Today/ })).toBeInTheDocument()
+    expect(screen.getByText('Dinner')).toBeInTheDocument()
     expect(screen.getByText('Chicken thighs · 3 days')).toBeInTheDocument()
     expect(planCalls(fetchMock)).toBe(0)
   })
@@ -516,6 +517,33 @@ describe('meal plan screen with a shopping trip', () => {
     ])
     expect(screen.getByText(/^Shopping day/)).toBeInTheDocument()
     expect(screen.getByText('· after shopping')).toBeInTheDocument()
+  })
+
+  it('groups the planned meals by day', async () => {
+    stubApi()
+    renderMeals()
+    await openDeck()
+    // One meal tonight and one in 3 days, after the shopping trip.
+    for (const title of ['Spinach rice', 'Lemon chicken']) {
+      await userEvent.click(await screen.findByRole('button', { name: `Add ${title}` }))
+    }
+    const week = await screen.findByRole('list', { name: "This week's meals" })
+
+    const inThree = addDays(3).toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    })
+    expect(
+      within(week)
+        .getAllByRole('heading', { level: 2 })
+        .map((h) => h.textContent),
+    ).toEqual(['Today', `${inThree} · after shopping`])
+    const today = screen.getByRole('list', { name: "Today's meals" })
+    expect(within(today).getByText('Spinach rice')).toBeInTheDocument()
+    expect(within(today).getByText('Dinner')).toBeInTheDocument()
+    const later = screen.getByRole('list', { name: `${inThree}'s meals` })
+    expect(within(later).getByText('Lemon chicken')).toBeInTheDocument()
   })
 
   it('says when the next trip is, and links to the Profile tab to change it', async () => {

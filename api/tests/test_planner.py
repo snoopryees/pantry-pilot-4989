@@ -70,14 +70,38 @@ def test_chips_come_from_pantry_dates_not_llm(monkeypatch):
 
 
 def test_chips_say_today_and_past_date_like_the_web_app(monkeypatch):
-    plan = {**GOOD_PLAN, "meals": [{**GOOD_PLAN["meals"][0], "uses": ["Spinach, bagged", "Milk"]}]}
+    plan = {**GOOD_PLAN, "meals": [{**GOOD_PLAN["meals"][0], "uses": ["Spinach, bagged"]}]}
     use_fake_llm(monkeypatch, json.dumps(plan))
     add("Spinach, bagged", 0)
-    add("Milk", -2)
 
     uses = client.get("/plan").json()["meals"][0]["uses"]
 
-    assert [u["label"] for u in uses] == ["Spinach · Today", "Milk · Past date"]
+    assert [u["label"] for u in uses] == ["Spinach · Today"]
+    milk = {"id": "m", "name": "Milk", "best_before": TODAY - timedelta(days=2)}
+    assert graph._use_chip(milk, TODAY).label == "Milk · Past date"
+
+
+def test_food_past_its_date_is_left_out_of_the_plan(monkeypatch):
+    # The user hasn't said it's still good ("It's still good" moves the date to tomorrow).
+    prompts = recording_llm(monkeypatch, GOOD_PLAN)
+    add("Spinach, bagged", 1)
+    add("Chicken thighs", 2)
+    add("Old milk", -3)
+
+    client.get("/plan")
+
+    assert "Spinach, bagged" in prompts[0]
+    assert "Old milk" not in prompts[0]
+
+
+def test_nothing_to_plan_when_everything_is_past_its_date(monkeypatch):
+    use_fake_llm(monkeypatch, json.dumps(GOOD_PLAN))
+    add("Old milk", -3)
+
+    body = client.get("/plan").json()
+
+    assert body["meals"] == []
+    assert "past its best-before" in body["summary"]
 
 
 def test_reply_wrapped_in_code_fence_is_accepted(monkeypatch):
@@ -430,3 +454,22 @@ def test_prompt_asks_for_steps(monkeypatch):
     client.get("/plan")
 
     assert '"steps"' in prompts[0]
+
+
+def test_draft_drops_the_prompt_note_a_model_copies_into_names():
+    # The prompt lists "- Chicken thighs (fridge, 3 days left)"; models sometimes copy all of it.
+    draft = graph.DraftPlan.model_validate(
+        {
+            "meals": [
+                {
+                    "title": "Chicken and spinach",
+                    "ingredients": ["Chicken thighs (fridge, -4 days left)", "Milk 2%, 4 L"],
+                    "uses": ["Spinach, bagged (Fridge, no date)"],
+                }
+            ],
+            "groceries": [{"item": "Garlic", "uses": ["Spaghetti (pantry, 26 days left)"]}],
+        }
+    )
+    assert draft.meals[0].ingredients == ["Chicken thighs", "Milk 2%, 4 L"]
+    assert draft.meals[0].uses == ["Spinach, bagged"]
+    assert draft.groceries[0].uses == ["Spaghetti"]

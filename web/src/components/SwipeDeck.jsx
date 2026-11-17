@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import Chip from './Chip'
 
 const SWIPE_AT = 100 // px of drag that counts as a decision
@@ -34,8 +34,11 @@ export default function SwipeDeck({ meals, onDone, onOpen, paused = false }) {
     }, EXIT_MS)
   }
 
-  // Arrow keys work too, so the deck isn't touch-only.
-  useEffect(() => {
+  // Arrow keys work too, so the deck isn't touch-only. A layout effect, so the listener with the
+  // current card is in place by the time that card is on screen: with useEffect, a key pressed
+  // just after a card appeared could reach the previous listener, which saw a card still leaving
+  // and dropped the key.
+  useLayoutEffect(() => {
     const onKey = (e) => {
       if (paused) return
       if (e.key === 'ArrowRight') decide('right')

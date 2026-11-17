@@ -5,6 +5,8 @@ Allergen and diet matching looks for known ingredient words (ALLERGENS, DIETS). 
 neither is matched as a literal word, so it only catches ingredients named that way.
 """
 
+from collections.abc import Collection
+
 from app.models import MealPlan, Preferences
 from app.services.foodtext import words
 
@@ -173,13 +175,57 @@ def _has_allergen(ingredient: str, restriction: str) -> bool:
     return any(_contains(text, word) for word in _RULES.get(key, {key}))
 
 
+# Basics every kitchen is assumed to have (Staple in app/models.py), by the names recipes use.
+# Only these exact phrases count: "brown sugar" or "bell pepper" are real ingredients.
+STAPLE_NAMES: dict[str, set[str]] = {
+    "salt": {"salt", "sea salt", "kosher salt", "table salt"},
+    "pepper": {"pepper", "black pepper", "white pepper"},
+    "sugar": {"sugar", "white sugar", "granulated sugar", "caster sugar"},
+    "water": {"water", "cold water", "warm water", "hot water", "boiling water", "ice water"},
+}
+_STAPLE_OF = {
+    _normalize(phrase): staple for staple, phrases in STAPLE_NAMES.items() for phrase in phrases
+}
+# Amounts and wording around a staple: "1 tsp salt", "freshly ground black pepper to taste".
+_STAPLE_FILLER = {
+    *words("a some pinch dash to taste freshly ground fine coarse cracked of for seasoning"),
+    *words("tsp tbsp teaspoon tablespoon cup ml l g handful splash"),
+}
+
+
+def staples_in(ingredient: str) -> set[str] | None:
+    """The staples an ingredient is made of ("Salt and pepper" -> salt, pepper), or None if it's
+    anything more than staples."""
+    text = _normalize(ingredient).split()
+    kept = [w for w in text if w not in _STAPLE_FILLER and not w.isdigit() and w != "and"]
+    found: set[str] = set()
+    i = 0
+    while i < len(kept):  # longest phrase first: "black pepper" before "pepper"
+        two, one = " ".join(kept[i : i + 2]), kept[i]
+        if i + 1 < len(kept) and two in _STAPLE_OF:
+            found.add(_STAPLE_OF[two])
+            i += 2
+        elif one in _STAPLE_OF:
+            found.add(_STAPLE_OF[one])
+            i += 1
+        else:
+            return None  # something that isn't a staple, like "brown sugar"
+    return found or None
+
+
 def _is_stocked(ingredient: str, stock: list[set[str]]) -> bool:
     needed = set(_normalize(ingredient).split())
     return bool(needed) and any(needed <= available for available in stock)
 
 
-def in_pantry(ingredient: str, pantry_names: list[str]) -> bool:
-    """Whether the pantry covers this ingredient, by the critic's strict word match."""
+def in_pantry(
+    ingredient: str, pantry_names: list[str], out_of_staples: Collection[str] = ()
+) -> bool:
+    """Whether the pantry covers this ingredient, by the critic's strict word match. Staples the
+    user hasn't run out of always count."""
+    staples = staples_in(ingredient)
+    if staples is not None:
+        return not staples & set(out_of_staples)
     return _is_stocked(ingredient, [set(_normalize(name).split()) for name in pantry_names])
 
 
@@ -201,11 +247,13 @@ def check_plan(
     pantry_names: list[str],
     restrictions: list[str],
     groceries_from_day: int | None = 0,
+    out_of_staples: Collection[str] = (),
 ) -> list[str]:
     """Return every problem with the plan. An empty list means it passed.
 
     Meals before `groceries_from_day` (the shopping trip) may use only the pantry. None means no
-    meal may use the grocery list.
+    meal may use the grocery list. Staples (salt, pepper, sugar, water) count as in the pantry,
+    except those in `out_of_staples`, which must come from the grocery list like anything else.
     """
     pantry_stock = [set(_normalize(name).split()) for name in pantry_names]
     grocery_stock = [set(_normalize(name).split()) for name in plan.extras]
@@ -225,9 +273,18 @@ def check_plan(
                     break
         can_use_groceries = groceries_from_day is not None and meal.day >= groceries_from_day
         for ingredient in meal.ingredients:
-            if _is_stocked(ingredient, pantry_stock):
-                continue
-            if not _is_stocked(ingredient, grocery_stock):
+            staples = staples_in(ingredient)
+            if staples is not None:
+                missing = staples & set(out_of_staples)
+                if not missing:
+                    continue  # every kitchen has these
+                # Out of it: it has to be on the grocery list, by its plain name.
+                stocked = all(_is_stocked(name, grocery_stock) for name in missing)
+            else:
+                if _is_stocked(ingredient, pantry_stock):
+                    continue
+                stocked = _is_stocked(ingredient, grocery_stock)
+            if not stocked:
                 problems.append(f'"{meal.title}" needs {ingredient}, which is not in the pantry')
             elif groceries_from_day is None:
                 problems.append(

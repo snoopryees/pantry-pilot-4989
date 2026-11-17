@@ -58,6 +58,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   delete navigator.serviceWorker
@@ -119,7 +120,9 @@ describe('Notify me', () => {
 
     await userEvent.click(toggle)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent("That didn't work")
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent("That didn't work")
+    expect(alert).toHaveTextContent('Getting the key from the API failed')
     expect(toggle).not.toBeChecked()
   })
 
@@ -132,7 +135,31 @@ describe('Notify me', () => {
     expect(screen.getByRole('switch', { name: 'Notify me' })).toBeDisabled()
   })
 
-  it('is disabled where there is no service worker (the dev server)', async () => {
+  it('on a first visit, waits for the service worker to finish registering', async () => {
+    vi.stubEnv('DEV', false)
+    const { pushManager } = fakeBrowser()
+    let registered
+    navigator.serviceWorker.getRegistration = async () => undefined
+    navigator.serviceWorker.ready = new Promise((resolve) => (registered = resolve))
+    render(<NotifySetting />)
+    const toggle = await screen.findByRole('switch', { name: 'Notify me' })
+    expect(toggle).toBeDisabled()
+
+    registered({ pushManager })
+
+    await waitFor(() => expect(toggle).toBeEnabled())
+  })
+
+  it('on the dev server, says to use the built app', async () => {
+    fakeBrowser()
+    navigator.serviceWorker.getRegistration = async () => undefined
+    render(<NotifySetting />)
+
+    expect(await screen.findByText(/npm run build, then npm run preview/)).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Notify me' })).toBeDisabled()
+  })
+
+  it('is disabled in a browser with no service workers', async () => {
     fakeBrowser()
     delete navigator.serviceWorker
     render(<NotifySetting />)
@@ -171,18 +198,21 @@ describe('service worker push handlers (public/push-sw.js)', () => {
 
     expect(self.registration.showNotification).toHaveBeenCalledWith(
       '2 items are past best-before',
-      expect.objectContaining({ body: 'Milk and Eggs.', data: { url: '/app' } }),
+      expect.objectContaining({
+        body: 'Milk and Eggs.',
+        data: { url: '/app?check=expired' },
+      }),
     )
     expect(self.navigator.setAppBadge).toHaveBeenCalledWith(2)
   })
 
-  it('a tap opens the app, or focuses the window that is already open', async () => {
+  it('a tap opens the app at the past best-before prompt, or focuses the open window', async () => {
     const { handlers, clients } = loadWorker()
-    const notification = { close: vi.fn(), data: { url: '/app' } }
+    const notification = { close: vi.fn(), data: { url: '/app?check=expired' } }
 
     await fire(handlers.notificationclick, { notification })
     expect(notification.close).toHaveBeenCalled()
-    expect(clients.openWindow).toHaveBeenCalledWith('https://pantry.test/app')
+    expect(clients.openWindow).toHaveBeenCalledWith('https://pantry.test/app?check=expired')
 
     const open = {
       url: 'https://pantry.test/app/pantry',
@@ -192,6 +222,6 @@ describe('service worker push handlers (public/push-sw.js)', () => {
     clients.matchAll.mockResolvedValue([open])
     await fire(handlers.notificationclick, { notification })
     expect(open.focus).toHaveBeenCalled()
-    expect(open.navigate).toHaveBeenCalledWith('https://pantry.test/app')
+    expect(open.navigate).toHaveBeenCalledWith('https://pantry.test/app?check=expired')
   })
 })

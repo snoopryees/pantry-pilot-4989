@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
+import ExpiredBanner from '../components/ExpiredBanner'
 import { LockupCompact } from '../components/Brand'
 import Button from '../components/Button'
 import ItemRow from '../components/ItemRow'
@@ -79,6 +80,8 @@ export default function Home({ demo = false }) {
         <p className="text-[13px] font-medium text-ink-muted">{formatLongDate(today)}</p>
         <h1 className="text-[26px] leading-tight font-bold">Your pantry</h1>
       </header>
+
+      {!demo && <ExpiredBanner />}
 
       <section className="flex flex-col gap-2.5 rounded-card bg-primary-soft p-4">
         <h2 className="text-[17px] font-semibold">{expiring} in the next 3 days</h2>

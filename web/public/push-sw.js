@@ -17,7 +17,7 @@ self.addEventListener('push', (event) => {
     renotify: true,
     icon: '/brand/pwa-192x192.png',
     badge: '/brand/pwa-64x64.png',
-    data: { url: data.url || '/app' },
+    data: { url: data.url || '/app?check=expired' },
   })
   // The number on the installed app's icon, like ExpiredFoodPrompt sets while the app is open.
   const badge =
@@ -29,13 +29,17 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const url = new URL(event.notification.data?.url || '/app', self.location.origin).href
+  const url = new URL(
+    event.notification.data?.url || '/app?check=expired',
+    self.location.origin,
+  ).href
   event.waitUntil(openApp(url))
 })
 
 async function openApp(url) {
   const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true })
-  // Reuse an open Pantry Pilot window. The app shows the past best-before prompt (App.jsx).
+  // Reuse an open Pantry Pilot window. ?check=expired makes the app show the past best-before
+  // prompt (ExpiredFoodPrompt.jsx), even if Later was picked before.
   const open = windows.find((w) => new URL(w.url).origin === self.location.origin)
   if (!open) return clients.openWindow(url)
   await open.focus()

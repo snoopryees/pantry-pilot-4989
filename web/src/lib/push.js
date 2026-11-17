@@ -1,6 +1,6 @@
 // Web Push for the daily "items are past best-before" notification (api/app/notify.py).
 // The service worker's push handlers are in public/push-sw.js.
-import { api } from '../api/client'
+import { api, AuthError } from '../api/client'
 import { isStandalone } from './install'
 
 /** iPhone and iPad (iPadOS says it's a Mac but has touch). */
@@ -9,10 +9,19 @@ export function isIos() {
   return /iPad|iPhone|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
 }
 
+// The built app registers its service worker after the page loads, so on a first visit it can
+// still be on its way. Wait this long for it before deciding there isn't one.
+const WAIT_FOR_WORKER_MS = 10_000
+
 /** The service worker, or null where there isn't one (dev server, unsupported browser). */
 async function registration() {
   if (!('serviceWorker' in navigator)) return null
-  return (await navigator.serviceWorker.getRegistration()) ?? null
+  const existing = await navigator.serviceWorker.getRegistration()
+  if (existing) return existing
+  // `npm run dev` has no service worker (devOptions.enabled is false in vite.config.js).
+  if (import.meta.env.DEV) return null
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(null), WAIT_FOR_WORKER_MS))
+  return Promise.race([navigator.serviceWorker.ready, timeout])
 }
 
 /** The key as bytes, for pushManager.subscribe (it's base64url text on the wire). */
@@ -26,15 +35,17 @@ function keyBytes(base64url) {
 /**
  * Where this device stands:
  * - 'install': iOS outside the installed app (Safari only allows push from a home-screen app)
- * - 'unsupported': no push here (an old browser, or the dev server, which has no service worker)
+ * - 'dev': the dev server, which has no service worker (use npm run build && npm run preview)
+ * - 'unsupported': no push here (an old browser)
  * - 'denied': the user blocked notifications for this site in the browser's settings
  * - 'on' / 'off'
  */
 export async function pushStatus() {
   if (isIos() && !isStandalone()) return 'install'
-  if (!('Notification' in window) || !('PushManager' in window)) return 'unsupported'
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window
+  if (!supported || !('Notification' in window)) return 'unsupported'
   const reg = await registration()
-  if (!reg?.pushManager) return 'unsupported'
+  if (!reg?.pushManager) return import.meta.env.DEV ? 'dev' : 'unsupported'
   if (Notification.permission === 'denied') return 'denied'
   const subscription = await reg.pushManager.getSubscription()
   return subscription && Notification.permission === 'granted' ? 'on' : 'off'
@@ -49,18 +60,18 @@ export async function enablePush() {
   if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'off'
 
   const reg = await registration()
-  const key = await api.getPushKey()
+  const key = await step('Getting the key from the API', api.getPushKey())
   let subscription = await reg.pushManager.getSubscription()
   // A subscription made with an older key can't be sent to with the current one.
   if (subscription && !sameKey(subscription, key)) {
     await subscription.unsubscribe()
     subscription = null
   }
-  subscription ??= await reg.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: keyBytes(key),
-  })
-  await api.savePushSubscription(subscription.toJSON())
+  subscription ??= await step(
+    "The browser's push service",
+    reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }),
+  )
+  await step('Saving this device', api.savePushSubscription(subscription.toJSON()))
   return 'on'
 }
 
@@ -72,6 +83,23 @@ export async function disablePush() {
     await subscription.unsubscribe()
   }
   return 'off'
+}
+
+/** Which step failed, so the setting can say more than "that didn't work". */
+export class PushStepError extends Error {
+  constructor(label, cause) {
+    super(`${label} failed: ${cause?.message || cause}`, { cause })
+    this.label = label
+  }
+}
+
+async function step(label, promise) {
+  try {
+    return await promise
+  } catch (err) {
+    if (err instanceof AuthError) throw err
+    throw new PushStepError(label, err)
+  }
 }
 
 function sameKey(subscription, key) {

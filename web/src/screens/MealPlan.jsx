@@ -163,7 +163,7 @@ export default function MealPlan({ demo = false }) {
 function MealSummary({ meal, onOpen }) {
   const body = (
     <>
-      <h2 className="mt-1.5 text-lg font-semibold">{meal.title}</h2>
+      <h3 className="mt-1.5 text-lg font-semibold">{meal.title}</h3>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {meal.uses.map((u) => (
           <Chip key={u.label} variant={u.variant}>
@@ -189,6 +189,39 @@ function MealSummary({ meal, onOpen }) {
   )
 }
 
+/**
+ * The meals split into days, in order: [{ key, heading, meals }]. `day` is days from today (the
+ * saved plan is rolled forward, so it stays right). Plans saved before `day` existed fall back to
+ * the day part of `when` ("Thu · Dinner").
+ */
+function groupByDay(meals, today = new Date()) {
+  const groups = []
+  for (const meal of meals) {
+    const key = meal.day ?? meal.when?.split(' · ')[0] ?? ''
+    let group = groups.find((g) => g.key === key)
+    if (!group) {
+      group = { key, heading: dayHeading(key, today), meals: [] }
+      groups.push(group)
+    }
+    group.meals.push(meal)
+  }
+  return groups
+}
+
+function dayHeading(day, today) {
+  if (typeof day !== 'number') return day === 'Tonight' ? 'Today' : day
+  if (day === 0) return 'Today'
+  if (day === 1) return 'Tomorrow'
+  const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + day)
+  return date.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })
+}
+
+/** "Dinner", from the meal slot, or the end of `when` for plans saved before slots existed. */
+function slotName(meal) {
+  const slot = meal.meal ?? meal.when?.split(' · ')[1] ?? ''
+  return slot.charAt(0).toUpperCase() + slot.slice(1)
+}
+
 function subtitle(plan, status) {
   if (status === 'loading') return 'Planning your week…'
   if (!plan?.meals.length) return plan?.summary
@@ -200,7 +233,7 @@ function Planning() {
   return (
     <div role="status" className="rounded-card bg-primary-soft p-4">
       <p className="font-semibold">Finding meals that use your soonest-expiring food…</p>
-      <p className="mt-1.5 text-sm text-ink-muted">This can take up to half a minute.</p>
+      <p className="mt-1.5 text-sm text-ink-muted">This can take up to a minute.</p>
     </div>
   )
 }
@@ -209,7 +242,7 @@ function PlanError({ onRetry }) {
   return (
     <div role="status" className="flex flex-col gap-3 rounded-card bg-urgent-bg p-4">
       <p className="font-semibold text-urgent-fg">Couldn&apos;t make a meal plan right now.</p>
-      <p className="text-sm text-ink-muted">Check your connection, then try again in a minute.</p>
+      <p className="text-sm text-ink-muted">The meal planner is busy. Try again in a minute.</p>
       <Button variant="secondary" onClick={onRetry}>
         Try again
       </Button>
@@ -233,38 +266,46 @@ function PlanBody({ plan, demo, onOpen, onRemove, onStartOver }) {
     )
   }
 
-  const tripStarts = plan.meals.findIndex((meal) => meal.afterShopping)
+  const days = groupByDay(plan.meals)
+  const tripStarts = days.findIndex((group) => group.meals.some((meal) => meal.afterShopping))
 
   return (
     <>
-      <ul aria-label="This week's meals" className="flex flex-col gap-3">
-        {plan.meals.map((meal, i) => (
-          <li key={meal.id} className="flex flex-col gap-3">
+      <ul aria-label="This week's meals" className="flex flex-col gap-5">
+        {days.map((group, i) => (
+          <li key={group.key} className="flex flex-col gap-2.5">
             {i === tripStarts && (
               <p className="text-xs font-semibold tracking-wide text-primary uppercase">
                 Shopping day
                 {plan.shoppingOn && ` · ${formatShortDate(plan.shoppingOn)}`}
               </p>
             )}
-            <div className="rounded-card border border-line bg-surface p-4">
-              <div className="flex items-center justify-between text-xs text-ink-muted">
-                <span>
-                  {meal.when}
-                  {meal.afterShopping && <span className="text-primary"> · after shopping</span>}
-                </span>
-                {!demo && (
-                  <button
-                    type="button"
-                    className="text-sm font-medium text-primary"
-                    aria-label={`Remove ${meal.title}`}
-                    onClick={() => onRemove(meal.id)}
-                  >
-                    Remove
-                  </button>
-                )}
-              </div>
-              <MealSummary meal={meal} onOpen={demo ? null : onOpen} />
-            </div>
+            <h2 className="text-[15px] font-semibold">
+              {group.heading}
+              {group.meals.some((meal) => meal.afterShopping) && (
+                <span className="text-xs font-normal text-primary"> · after shopping</span>
+              )}
+            </h2>
+            <ul aria-label={`${group.heading}'s meals`} className="flex flex-col gap-3">
+              {group.meals.map((meal) => (
+                <li key={meal.id} className="rounded-card border border-line bg-surface p-4">
+                  <div className="flex items-center justify-between text-xs text-ink-muted">
+                    <span>{slotName(meal)}</span>
+                    {!demo && (
+                      <button
+                        type="button"
+                        className="text-sm font-medium text-primary"
+                        aria-label={`Remove ${meal.title}`}
+                        onClick={() => onRemove(meal.id)}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <MealSummary meal={meal} onOpen={demo ? null : onOpen} />
+                </li>
+              ))}
+            </ul>
           </li>
         ))}
       </ul>

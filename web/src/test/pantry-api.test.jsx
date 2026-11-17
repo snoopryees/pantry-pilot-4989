@@ -266,6 +266,43 @@ describe('past best-before prompt', () => {
     expect(screen.getByRole('button', { name: 'Throw away Milk' })).toBeEnabled()
   })
 
+  it('the Check them banner brings it back after Later', async () => {
+    stubApi([apiItem('a', 'Milk', -1), apiItem('b', 'Rice', 30)])
+    const router = renderAt('/app/pantry')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Later' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const banner = screen.getByRole('region', { name: 'Past best-before' })
+    expect(banner).toHaveTextContent('1 item is past best-before')
+    await userEvent.click(within(banner).getByRole('link', { name: 'Check them' }))
+
+    expect(
+      await screen.findByRole('dialog', { name: '1 item is past best-before' }),
+    ).toBeInTheDocument()
+    // The URL is tidied, and Later is forgotten.
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(router.state.location.pathname).toBe('/app/pantry')
+    expect(sessionStorage.getItem('pp-expired-later')).toBeNull()
+  })
+
+  it('opening the notification shows it even after Later', async () => {
+    sessionStorage.setItem('pp-expired-later', 'yes')
+    stubApi([apiItem('a', 'Milk', -2)])
+    renderAt('/app?check=expired')
+
+    expect(
+      await screen.findByRole('dialog', { name: '1 item is past best-before' }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows no banner when nothing is past its date', async () => {
+    stubApi([apiItem('a', 'Milk', 2)])
+    renderAt('/app')
+
+    await screen.findByText('Milk')
+    expect(screen.queryByRole('region', { name: 'Past best-before' })).not.toBeInTheDocument()
+  })
+
   it('Later hides it for the rest of the visit', async () => {
     stubApi([apiItem('a', 'Milk', -1)])
     renderAt('/app')

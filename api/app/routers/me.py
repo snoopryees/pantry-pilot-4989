@@ -208,6 +208,7 @@ def load_shopping(session: Session, user_id: str) -> ShoppingStatus:
         # Only while the picked date is still in charge, so the app shows what's being used.
         shopping_on=trip.next_trip if trip.status == "override" else None,
         plan_with_groceries=row.plan_with_groceries if row else True,
+        out_of_staples=list(row.out_of_staples or []) if row else [],
         next_trip=trip.next_trip,
         trip_status=trip.status,
         last_trip=trip.last_trip,
@@ -217,7 +218,7 @@ def load_shopping(session: Session, user_id: str) -> ShoppingStatus:
 def _settings_row(session: Session, user_id: str) -> ShoppingSettingsRow:
     row = session.get(ShoppingSettingsRow, user_id)
     if row is None:
-        row = ShoppingSettingsRow(user_id=user_id, plan_with_groceries=True)
+        row = ShoppingSettingsRow(user_id=user_id, plan_with_groceries=True, out_of_staples=[])
         session.add(row)
     return row
 
@@ -230,7 +231,8 @@ def get_shopping(session: SessionDep, user_id: UserDep) -> ShoppingStatus:
 @router.put("/shopping", response_model=ShoppingStatus)
 def save_shopping(body: ShoppingSettings, session: SessionDep, user_id: UserDep) -> ShoppingStatus:
     """Replace the usual weekday, how many weeks apart trips are, the date override (null goes
-    back to the usual day) and the plan-with-groceries setting."""
+    back to the usual day) and the plan-with-groceries setting. The basics the user is out of
+    are replaced too, unless they're left out (null)."""
     today = date.today()
     if body.shopping_on is not None and body.shopping_on < today:
         raise HTTPException(
@@ -243,6 +245,8 @@ def save_shopping(body: ShoppingSettings, session: SessionDep, user_id: UserDep)
     row.shopping_every_weeks = body.shopping_every_weeks
     row.shopping_on = body.shopping_on
     row.plan_with_groceries = body.plan_with_groceries
+    if body.out_of_staples is not None:
+        row.out_of_staples = list(body.out_of_staples)
     row.updated_at = datetime.now(UTC)
     session.commit()
     return load_shopping(session, user_id)
@@ -250,9 +254,11 @@ def save_shopping(body: ShoppingSettings, session: SessionDep, user_id: UserDep)
 
 @router.post("/shopping/done", response_model=ShoppingStatus)
 def record_trip(session: SessionDep, user_id: UserDep) -> ShoppingStatus:
-    """ "I went shopping": a trip today, for when there's no receipt to scan. Ends any override."""
+    """ "I went shopping": a trip today, for when there's no receipt to scan. Ends any override,
+    and the basics the user was out of count as bought."""
     row = _settings_row(session, user_id)
     row.last_shopped_on = date.today()
+    row.out_of_staples = []
     row.shopping_on = None
     row.shopping_on_saved = None
     row.updated_at = datetime.now(UTC)

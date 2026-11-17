@@ -168,6 +168,8 @@ class ShoppingSettingsRow(Base):
     shopping_on_saved: Mapped[date | None]  # when they picked it
     last_shopped_on: Mapped[date | None]  # the last "I went shopping" (receipts count too)
     plan_with_groceries: Mapped[bool] = mapped_column(default=True)
+    # Basics (salt, pepper, sugar, water) the user has run out of. "I went shopping" clears it.
+    out_of_staples: Mapped[list[str]] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

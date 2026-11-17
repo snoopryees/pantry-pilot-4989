@@ -78,6 +78,7 @@ def test_no_trip_until_a_usual_day_is_picked():
         "shoppingEveryWeeks": 1,
         "shoppingOn": None,
         "planWithGroceries": True,
+        "outOfStaples": [],
         "nextTrip": None,
         "tripStatus": "none",
         "lastTrip": None,
@@ -195,8 +196,9 @@ def test_users_have_their_own_shopping_settings():
 
 
 def test_plan_uses_the_usual_day_with_no_date_picked(monkeypatch):
-    prompts = record_prompts(monkeypatch, {"meals": [meal(0, "Rice bowl", ["rice"], ["Rice"])]})
-    add_receipt_item("Rice", in_days(-8))
+    plan = {"meals": [meal(0, "Cheese toast", ["cheddar cheese"], ["Cheddar cheese"])]}
+    prompts = record_prompts(monkeypatch, plan)
+    add_receipt_item("Cheddar cheese", in_days(-8))  # keeps for months, so it's still in date
     save(shoppingWeekday=in_days(-8).weekday())  # missed yesterday, so assumed tomorrow
 
     body = client.get("/plan").json()
@@ -391,3 +393,81 @@ def test_plan_endpoint_uses_the_saved_trip(monkeypatch):
         }
     ]
     assert body["meals"][0]["afterShopping"] is False
+
+
+# --- Kitchen basics (salt, pepper, sugar, water) ---
+
+
+def test_basics_count_as_in_the_kitchen(monkeypatch):
+    ingredients = ["spinach", "1 tsp sea salt", "black pepper to taste", "water"]
+    prompts = record_prompts(
+        monkeypatch, {"meals": [meal(0, "Wilted spinach", ingredients, ["Spinach, bagged"])]}
+    )
+
+    plan = graph.run_planner(PANTRY, schedule=[["dinner"]] * 7)
+
+    assert plan.critic.startswith("Checked"), plan.critic
+    assert plan.grocery_list == []
+    assert plan.meals[0].need == []
+    assert "The kitchen has salt, pepper, sugar and water" in prompts[0]
+
+
+def test_similar_names_are_not_basics(monkeypatch):
+    record_prompts(
+        monkeypatch,
+        {
+            "meals": [
+                meal(0, "Spinach", ["spinach", "brown sugar", "bell pepper"], ["Spinach, bagged"])
+            ]
+        },
+    )
+
+    plan = graph.run_planner(PANTRY)
+
+    assert "needs brown sugar" in plan.critic
+    assert "needs bell pepper" in plan.critic
+
+
+def test_a_basic_the_user_ran_out_of_goes_on_the_grocery_list(monkeypatch):
+    prompts = record_prompts(
+        monkeypatch,
+        {"meals": [meal(2, "Salted spinach", ["spinach", "salt"], ["Spinach, bagged"])]},
+    )
+
+    plan = graph.run_planner(PANTRY, out_of_staples=["salt"])
+
+    assert plan.critic.startswith("Checked"), plan.critic
+    assert [g.name for g in plan.grocery_list] == ["Salt"]
+    assert plan.meals[0].need == ["salt"]
+    assert "run out of salt" in prompts[0]
+    assert "The kitchen has pepper, sugar and water" in prompts[0]
+
+
+def test_a_basic_the_user_ran_out_of_waits_for_the_trip(monkeypatch):
+    record_prompts(
+        monkeypatch,
+        {"meals": [meal(1, "Salted spinach", ["spinach", "salt"], ["Spinach, bagged"])]},
+    )
+
+    plan = graph.run_planner(PANTRY, shopping_on=in_days(3), out_of_staples=["salt"])
+
+    assert "salt from the grocery list, before the shopping trip" in plan.critic
+
+
+def test_out_of_basics_are_saved_and_cleared_by_a_trip():
+    assert save(outOfStaples=["salt", "water", "salt"]).json()["outOfStaples"] == ["salt", "water"]
+    # A save without the field (an older web app) leaves them alone.
+    assert save(planWithGroceries=False).json()["outOfStaples"] == ["salt", "water"]
+    assert save(outOfStaples=["oil"]).status_code == 422
+
+    assert client.post("/me/shopping/done").json()["outOfStaples"] == []
+
+
+def test_plan_endpoint_uses_the_saved_basics(monkeypatch):
+    prompts = record_prompts(monkeypatch, {"meals": [meal(0, "Cheese toast", ["cheddar"], [])]})
+    add_receipt_item("Cheddar cheese", in_days(-1))
+    save(outOfStaples=["sugar"])
+
+    client.get("/plan")
+
+    assert "run out of sugar" in prompts[0]

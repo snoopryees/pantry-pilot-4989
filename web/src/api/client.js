@@ -195,9 +195,15 @@ export const api = {
    */
   getShopping: () => withMock(() => request('/me/shopping').then(toShopping), mock.shopping),
 
-  /** Replaces the usual day and how often, the picked date (null goes back to the usual day) and
-   * the setting. */
-  saveShopping: ({ shoppingWeekday, shoppingEveryWeeks, shoppingOn, planWithGroceries }) =>
+  /** Replaces the usual day and how often, the picked date (null goes back to the usual day), the
+   * setting, and the basics the user is out of (left as they are when not given). */
+  saveShopping: ({
+    shoppingWeekday,
+    shoppingEveryWeeks,
+    shoppingOn,
+    planWithGroceries,
+    outOfStaples,
+  }) =>
     request('/me/shopping', {
       method: 'PUT',
       body: JSON.stringify({
@@ -205,6 +211,7 @@ export const api = {
         shoppingEveryWeeks: shoppingEveryWeeks ?? 1,
         shoppingOn: isoDate(shoppingOn),
         planWithGroceries,
+        outOfStaples,
       }),
     }).then(toShopping),
 
