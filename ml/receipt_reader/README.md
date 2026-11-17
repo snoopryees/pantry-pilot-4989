@@ -2,6 +2,41 @@
 
 Goal: receipt photo → JSON lines with `upc`, `name`, `weight`, `price`, plus `purchase_date`.
 
+## Set it up
+The receipts and weights aren't in git (`ml/data/` and `ml/weights/` are gitignored). They're in the team Drive folder **PantryPilot Receipts**.
+
+1. **Make the ml venv** (from `ml/`). For an NVIDIA GPU, install CUDA torch first ([pytorch.org](https://pytorch.org/get-started/locally/)); without a GPU it still runs, just slower.
+   ```bash
+   python -m venv .venv
+   .venv/Scripts/python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128   # GPU only
+   .venv/Scripts/python -m pip install -r requirements.txt
+   .venv/Scripts/python -c "import torch; print(torch.cuda.is_available())"   # True = GPU in use
+   ```
+   macOS/Linux: `.venv/bin/python`. `chain_eval.py` runs with the API's venv instead (`../api/.venv`), so set up `api/` too (`npm run setup` from the repo root).
+2. **Download the Drive folders** (select them all in Drive → Download gives one zip) and put each one here, relative to `ml/`:
+
+   | Drive folder | Put its files in | Used for |
+   |---|---|---|
+   | `labelled_public_receipts` | `data/labelled/public_receipts/` | train + validation (`metadata.jsonl` is the labels) |
+   | `Nathan receipts` | `data/raw/my_receipts/` | 3 Walmart test receipts, Costco in train (`ground_truth.json`) |
+   | `Allen Receipts` | `data/raw/allen_receipts/` | 3 Walmart test receipts (`ground_truth.json`) |
+   | `receipt_reader_synth weights … BEST` | `weights/receipt_reader_synth_clean/` | the trained model, all 8 files (~806 MB) |
+
+   **Rename Allen's photos**, because the labels use these names: `IMG_3109.png` → `walmart-allen-1.png`, `IMG_3110.png` → `walmart-allen-2.png`, `IMG_3111.png` → `walmart-allen-3.png`. Anthony's folder is empty so far.
+3. **Make the synthetic receipts and the splits** (no training; ~10 min for the synthetic ones):
+   ```bash
+   .venv/Scripts/python receipt_reader/synth.py 400
+   .venv/Scripts/python receipt_reader/prepare_data.py --synthetic   # -> data/donut/{train,validation,test}
+   ```
+   Expect `train 430 / validation 2 / test 6`, then "Held-out receipts not found: walmart-on-1079.png". That receipt isn't on the Drive yet; the splits are still written.
+4. **Check the model works** (reads the 6 test receipts, a few seconds each on a GPU):
+   ```bash
+   .venv/Scripts/python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_synth_clean
+   .venv/Scripts/python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_synth_clean --tiles --only allen
+   ../api/.venv/Scripts/python receipt_reader/chain_eval.py data/donut/test --predictions predictions-receipt_reader_synth_clean
+   ```
+   The scores should match [Bigger test set](#bigger-test-set-long-receipts-break-it-2026-11-17) below: 15 of 49 items read whole (0 of 34 on `walmart-allen-3`), 25 of 34 on it with `--tiles`. Very different numbers mean a file is missing or misnamed.
+
 ## Run it (from `ml/`, with the ml venv)
 ```bash
 python receipt_reader/prepare_data.py                        # -> data/donut/{train,validation,test}
@@ -9,7 +44,7 @@ python receipt_reader/baseline.py data/donut/test            # score the CORD mo
 python receipt_reader/train.py                               # ~10 min on an RTX 2080 Ti
 python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader   # after
 ```
-- **Data:** `prepare_data.py` combines `data/labelled/public_receipts/metadata.jsonl` (30 public receipts, Donut `gt_parse` format) with our own receipts in `data/raw/my_receipts/ground_truth.json` (format in `baseline.py`). The 6 test receipts are fixed in `TEST` so scores stay comparable: 2 of ours (Walmart Canada, Costco) and 4 public ones. Add new receipts to `ground_truth.json` and rerun it.
+- **Data:** `prepare_data.py` combines `data/labelled/public_receipts/metadata.jsonl` (30 public receipts, Donut `gt_parse` format) with the `ground_truth.json` in each folder of `OWN` (`my_receipts`, `web_receipts`, `allen_receipts`; format in `baseline.py`). The test receipts are fixed in `TEST` so scores stay comparable: every real Walmart Canada receipt we have (see [Bigger test set](#bigger-test-set-long-receipts-break-it-2026-11-17)). Add new receipts to a `ground_truth.json` and rerun it; a new folder also needs a line in `OWN`.
 - **Adding a receipt to `ground_truth.json`:** give each line `kind`, `code`, `name`, `price` and `"food": false` for non-food, plus a `"crop": [left, top, right, bottom]` box around the receipt in pixels. Our photos are cropped to that box (it stands in for the scan screen's frame); `--no-crop` keeps them whole.
 - **Scoring:** an item counts as read when a predicted line has the right price and a similar name (codes may be in the name). `baseline.py` also works on any folder with a `ground_truth.json`.
 - **Weights** go to `ml/weights/receipt_reader/` (gitignored, ~800 MB). Share them through Hugging Face Hub or Drive.
@@ -104,7 +139,7 @@ Same `receipt_reader_synth_clean` weights, no retraining, 6 receipts / 42 food i
 - `MB FLVR SML` (walmart-allen-3) is labelled food, but it's charged PST, so check it.
 
 ## Next (training)
-1. **Setup on the GPU machine:** make the venv (`Setup` in `../README.md`, CUDA torch first). Download the Drive folder into `data/labelled/public_receipts/`, `data/raw/my_receipts/` and `data/raw/allen_receipts/`, and the best weights into `weights/receipt_reader_synth_clean/`. Check the setup before changing anything: `prepare_data.py --synthetic`, then `baseline.py data/donut/test --model weights/receipt_reader_synth_clean` should match the "Whole photo" column above.
+1. **Set up the GPU machine** with [Set it up](#set-it-up) and check the scores match before changing anything.
 2. **Make long synthetic receipts.** `synth.py` draws 1 to 25 items, mostly short (`random.choices(range(1, 26), ...)`), and real receipts reach 34+. Add long ones (25 to 45 items) and some crumpled-paper photos, then regenerate.
 3. **Train on tiles of long receipts.** Cut long synthetic receipts with `tile_boxes` (in `try_cord_v2.py`) and label each tile with only the lines inside it; `synth.py` drew the lines, so it knows where each one is. Keep whole short receipts in the mix too. Then the model knows what a partial receipt looks like, which should stop the junk lines at tile edges.
 4. **Train to a new folder** so the shared best weights stay: `python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_long` (~35 min for 430 receipts on an RTX 2080 Ti; longer with more). Validation loss is lowest early and then rises, so watch it.
