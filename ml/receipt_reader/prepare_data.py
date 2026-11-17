@@ -30,13 +30,27 @@ from PIL import Image
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 PUBLIC = DATA / "labelled" / "public_receipts"
-OWN = [DATA / "raw" / "my_receipts", DATA / "raw" / "web_receipts"]
+OWN = [
+    DATA / "raw" / "my_receipts",
+    DATA / "raw" / "web_receipts",
+    DATA / "raw" / "allen_receipts",
+]
 SYNTHETIC = DATA / "synthetic"
 OUT = DATA / "donut"
 
 # Held out from training: every real Walmart Canada receipt with food on it. (Until 2026-11-14 the
-# test set was 2 of ours and 4 public receipts; scores from before then aren't comparable.)
-TEST = {"walmart-1.png", "walmart-2.png", "walmart-3.png", "walmart-on-1079.png"}
+# test set was 2 of ours and 4 public receipts; scores from before then aren't comparable.) Allen's
+# 3 Walmart Canada receipts joined on 2026-11-17; walmart-allen-2 has no food, so it tests whether
+# the reader invents lines.
+TEST = {
+    "walmart-1.png",
+    "walmart-2.png",
+    "walmart-3.png",
+    "walmart-on-1079.png",
+    "walmart-allen-1.png",
+    "walmart-allen-2.png",
+    "walmart-allen-3.png",
+}
 VALIDATION = {"walmart_123.jpg", "hit_20200703.jpg"}
 
 # Non-food lines on the public Walmart test receipts (our own receipts carry a food flag).

@@ -38,7 +38,7 @@ from app.services.receipt_codes import ReceiptFormat, code_format, parse_receipt
 
 # Costco receipts are known by name; for Walmart the codes Donut read decide (code_format), as
 # the app will do: newer Canadian receipts end every code in 0, older ones print US-style codes.
-FORMATS: dict[str, ReceiptFormat] = {"costco-": "costco"}
+FORMATS: dict[str, ReceiptFormat] = {"costco-": "costco", "walmart-allen-": "walmart_ca"}
 PAUSE_SECONDS = 1.5  # between real lookups, to stay under Open Food Facts' rate limit
 CACHE = Path(__file__).resolve().parents[1] / "data" / "off_cache.json"
 COLUMNS = ("items", "read", "code", "in_off", "right", "wrong", "usable")

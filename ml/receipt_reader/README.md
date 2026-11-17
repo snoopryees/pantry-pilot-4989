@@ -84,10 +84,37 @@ python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_synth_cl
 - **A wrong product appeared:** a code read one digit short matched a different product. Before connecting to `/receipts`, accept an Open Food Facts match only when it resembles the receipt name, and treat a code of the wrong length as unread.
 - **The test set is small** (30 items, mostly from one receipt), so treat the numbers as a strong direction, not a final score.
 
-## Next
-1. **Label more Walmart receipts** (30 to 50, Walmart Canada especially) in `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`. Black out card numbers and the TC# first.
-2. Retrain and compare on the same test receipts. Then measure on a bigger held-out set for the report (proposal: evaluation).
-3. Run the model inside `POST /receipts`.
+## Bigger test set: long receipts break it (2026-11-17)
+Allen's 3 Walmart Canada receipts (Drive: Allen Receipts) joined the test set as `data/raw/allen_receipts/walmart-allen-{1,2,3}.png`, with their own `ground_truth.json` (`chain_eval.py` knows them as `walmart_ca` by name). The test set is now our 3 + Allen's 3 + `walmart-on-1079.png` from `web_receipts/`, which isn't on the Drive yet, so `prepare_data.py` still builds the splits but ends with "Held-out receipts not found" until someone adds it. Allen's add 43 items: a short one, one with no food at all (film and trading cards, to check the reader doesn't invent groceries) and a crumpled **34-item** receipt.
+
+Same `receipt_reader_synth_clean` weights, no retraining, 6 receipts / 42 food items:
+
+| 42 food items | Whole photo (today) | `--tiles` on the 34-item receipt only |
+|---|---|---|
+| Line read | 8 (19%) | 33 (79%) |
+| Right Open Food Facts product | 4 (10%) | 19 (45%) |
+| Wrong product | 1 | 1 |
+| **Usable now** | **4 (10%)** | **24 (57%)** |
+| Usable with name decoding | up to 19% | up to 79% |
+
+- **Long receipts fail when read whole.** The 34-item receipt is about 5× taller than wide. Donut shrinks it to 1280 px high, so each line is a few pixels tall: it read 0 of 34 items and made up 7 lines. Short receipts are fine (15 of 15 items, nothing made up).
+- **Tiles fix it.** Read in tiles, the 34-item receipt gave 25 of 34 lines, every code read exactly, 20 usable and 0 wrong products. On short receipts tiles add 3 to 4 junk lines at the tile edges (the model never trained on partial receipts), so tile only tall photos.
+- **The right column is an estimate:** two runs combined by hand after seeing the scores. Nothing picks tiles automatically yet.
+- **Name decoding matters even more here:** about a third of the correctly read codes on the long receipt aren't on Open Food Facts (chips, pork belly, white beans).
+- `MB FLVR SML` (walmart-allen-3) is labelled food, but it's charged PST, so check it.
+
+## Next (training)
+1. **Setup on the GPU machine:** make the venv (`Setup` in `../README.md`, CUDA torch first). Download the Drive folder into `data/labelled/public_receipts/`, `data/raw/my_receipts/` and `data/raw/allen_receipts/`, and the best weights into `weights/receipt_reader_synth_clean/`. Check the setup before changing anything: `prepare_data.py --synthetic`, then `baseline.py data/donut/test --model weights/receipt_reader_synth_clean` should match the "Whole photo" column above.
+2. **Make long synthetic receipts.** `synth.py` draws 1 to 25 items, mostly short (`random.choices(range(1, 26), ...)`), and real receipts reach 34+. Add long ones (25 to 45 items) and some crumpled-paper photos, then regenerate.
+3. **Train on tiles of long receipts.** Cut long synthetic receipts with `tile_boxes` (in `try_cord_v2.py`) and label each tile with only the lines inside it; `synth.py` drew the lines, so it knows where each one is. Keep whole short receipts in the mix too. Then the model knows what a partial receipt looks like, which should stop the junk lines at tile edges.
+4. **Train to a new folder** so the shared best weights stay: `python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_long` (~35 min for 430 receipts on an RTX 2080 Ti; longer with more). Validation loss is lowest early and then rises, so watch it.
+5. **Score both ways on the same test set:** `baseline.py` with and without `--tiles`, then `chain_eval.py` on each predictions folder. Compare **usable now** on food items against the table above. Replace the shared weights only if it's clearly better, and upload the new folder to the Drive with a `README.txt` saying what changed.
+6. **Label more real Walmart Canada receipts** (30 to 50) in a `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`, especially long ones. Black out card numbers and the TC# first. Every new receipt goes in test or train, never both.
+
+## Next (app)
+1. Run the model inside `POST /receipts`, falling back to the sample receipt when the weights aren't there.
+2. Read in tiles only when the photo is tall (about 2.5× taller than wide or more), and drop duplicate lines where tiles overlap.
+3. Accept an Open Food Facts match only when it resembles the receipt name, and treat a code of the wrong length as unread.
 
 ## Links
 - Model: https://huggingface.co/naver-clova-ix/donut-base-finetuned-cord-v2
