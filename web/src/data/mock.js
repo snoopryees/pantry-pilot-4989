@@ -163,7 +163,7 @@ export const haulResult = {
 }
 
 /**
- * GET /plan. `day` 0 is tonight. `groceryList` is ranked by how soon the food each item helps use
+ * GET /plan. `day` 0 is today and `meal` is 'breakfast', 'lunch' or 'dinner'. `groceryList` is ranked by how soon the food each item helps use
  * expires, and `extras` holds the same names. `shoppingOn` is a Date (or null) after the client.
  */
 export const mealPlan = {
@@ -189,6 +189,7 @@ export const mealPlan = {
         'Season with soy sauce and serve.',
       ],
       day: 0,
+      meal: 'dinner',
       afterShopping: false,
     },
     {
@@ -211,6 +212,7 @@ export const mealPlan = {
         'Toss the pasta in the sauce.',
       ],
       day: 1,
+      meal: 'dinner',
       afterShopping: false,
     },
     {
@@ -229,6 +231,7 @@ export const mealPlan = {
       need: ['oats'],
       steps: ['Blend the bananas, milk and oats.', 'Fry spoonfuls in a hot pan, turning once.'],
       day: 2,
+      meal: 'dinner',
       afterShopping: false,
     },
   ],
@@ -260,15 +263,23 @@ export const shopping = {
   lastTrip: null,
 }
 
+/** GET /me/meal-schedule: which meals to plan each weekday, Monday first. */
+export const mealSchedule = { days: Array.from({ length: 7 }, () => ['dinner']) }
+
 /**
  * GET /me. `onboarded` is true here so the app never gets stuck on the first-sign-in prompt when
- * the API isn't running.
+ * the API isn't running. `members` are the other people in the household (each a Preferences with
+ * an `id` and a `name`).
  * @typedef {{
  *   allergies: string[], customAllergies: string[], diets: string[], cuisines: string[]
  * }} Preferences
- * @type {{ onboarded: boolean, preferences: Preferences }}
+ * @type {{
+ *   onboarded: boolean, preferences: Preferences,
+ *   members: (Preferences & { id: string, name: string })[]
+ * }}
  */
 export const me = {
   onboarded: true,
   preferences: { allergies: [], customAllergies: [], diets: [], cuisines: [] },
+  members: [],
 }

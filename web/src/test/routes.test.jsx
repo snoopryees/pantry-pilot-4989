@@ -45,7 +45,11 @@ describe('app routes', () => {
     ['/app/pantry', 'Pantry'],
     ['/app/meals', 'This week'],
     ['/app/onboarding', 'Any food allergies?'],
-    ['/app/settings/preferences', 'Food preferences'],
+    ['/app/profile', 'Profile'],
+    ['/app/profile/you', 'Your food preferences'],
+    ['/app/profile/members/new', 'Add a family member'],
+    // The old food preferences screen moved to the Profile tab.
+    ['/app/settings/preferences', 'Your food preferences'],
   ])('%s renders "%s"', async (path, heading) => {
     renderAt(path)
     // Signed-in screens appear once the login session has loaded.

@@ -85,9 +85,9 @@ describe('login', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid login credentials')
   })
 
-  it('signs out from Home', async () => {
+  it('signs out from the Profile tab', async () => {
     stubFetch(200)
-    const router = renderAt('/app')
+    const router = renderAt('/app/profile')
 
     await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
 

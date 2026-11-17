@@ -6,6 +6,7 @@ from langchain_core.language_models import FakeListChatModel
 
 from app.agents import graph
 from app.main import app
+from app.routers.me import MAX_MEMBERS
 from tests.conftest import sign_in_as
 
 client = TestClient(app)
@@ -20,7 +21,7 @@ def save(**preferences) -> dict:
 
 
 def test_new_user_is_not_onboarded():
-    assert client.get("/me").json() == {"onboarded": False, "preferences": EMPTY}
+    assert client.get("/me").json() == {"onboarded": False, "preferences": EMPTY, "members": []}
 
 
 def test_saved_preferences_come_back():
@@ -32,7 +33,7 @@ def test_saved_preferences_come_back():
 
 
 def test_skipping_saves_empty_preferences_and_finishes_onboarding():
-    assert save() == {"onboarded": True, "preferences": EMPTY}
+    assert save() == {"onboarded": True, "preferences": EMPTY, "members": []}
     assert client.get("/me").json()["onboarded"] is True
 
 
@@ -66,7 +67,7 @@ def test_users_have_their_own_preferences():
 
     sign_in_as("someone-else")
 
-    assert client.get("/me").json() == {"onboarded": False, "preferences": EMPTY}
+    assert client.get("/me").json() == {"onboarded": False, "preferences": EMPTY, "members": []}
 
 
 STIR_FRY_PLAN = {
@@ -128,3 +129,116 @@ def test_plan_passes_when_preferences_allow_it():
         "Checked: every ingredient is in your pantry or list, "
         "and none match your allergies or diet."
     )
+
+
+# --- Household members ---------------------------------------------------------------------
+
+
+def add_member(name="Sam", **preferences) -> dict:
+    res = client.post("/me/members", json={**EMPTY, "name": name, **preferences})
+    assert res.status_code == 201, res.text
+    return res.json()
+
+
+def test_members_are_listed_on_me_in_the_order_added():
+    save()
+    sam = add_member("Sam", allergies=["peanut"])
+    ava = add_member("  Ava ", diets=["vegan"], cuisines=["thai"])
+
+    me = client.get("/me").json()
+
+    assert [m["name"] for m in me["members"]] == ["Sam", "Ava"]
+    assert me["members"][0] == {**EMPTY, "allergies": ["peanut"], "name": "Sam", "id": sam["id"]}
+    assert me["members"][1]["id"] == ava["id"]
+    assert me["preferences"] == EMPTY
+
+
+def test_update_member_replaces_everything():
+    sam = add_member("Sam", allergies=["egg"], cuisines=["italian"])
+
+    res = client.put(
+        f"/me/members/{sam['id']}", json={**EMPTY, "name": "Samuel", "diets": ["halal"]}
+    )
+
+    assert res.status_code == 200
+    assert res.json() == {**EMPTY, "name": "Samuel", "diets": ["halal"], "id": sam["id"]}
+    assert client.get("/me").json()["members"] == [res.json()]
+
+
+def test_remove_member():
+    sam = add_member()
+
+    assert client.delete(f"/me/members/{sam['id']}").status_code == 204
+    assert client.get("/me").json()["members"] == []
+    assert client.delete(f"/me/members/{sam['id']}").status_code == 404
+
+
+def test_member_needs_a_name_and_known_options():
+    for body in ({"name": "   "}, {"name": "x" * 41}, {"name": "Sam", "diets": ["keto?"]}):
+        assert client.post("/me/members", json={**EMPTY, **body}).status_code == 422, body
+
+
+def test_household_size_is_capped():
+    for i in range(MAX_MEMBERS):
+        add_member(f"Person {i}")
+
+    res = client.post("/me/members", json={**EMPTY, "name": "One more"})
+
+    assert res.status_code == 422
+    assert len(client.get("/me").json()["members"]) == MAX_MEMBERS
+
+
+def test_members_belong_to_their_account():
+    sam = add_member()
+
+    sign_in_as("someone-else")
+
+    assert client.get("/me").json()["members"] == []
+    for res in (
+        client.put(f"/me/members/{sam['id']}", json={**EMPTY, "name": "Mine now"}),
+        client.delete(f"/me/members/{sam['id']}"),
+    ):
+        assert res.status_code == 404
+
+
+def test_plan_keeps_to_a_members_allergy():
+    stock_stub_plan_ingredients()
+    save(allergies=["peanut"])
+    add_member("Sam", allergies=["soy"])
+
+    critic = client.get("/plan").json()["critic"]
+
+    assert critic.startswith("Could not confirm")
+    assert "contains soy" in critic
+
+
+def test_plan_keeps_to_a_members_diet():
+    stock_stub_plan_ingredients()
+    add_member("Ava", diets=["vegetarian"])
+
+    assert "doesn't fit vegetarian" in client.get("/plan").json()["critic"]
+
+
+def test_removed_members_rules_no_longer_apply():
+    stock_stub_plan_ingredients()
+    sam = add_member("Sam", allergies=["soy"])
+    client.delete(f"/me/members/{sam['id']}")
+
+    assert client.get("/plan").json()["critic"].startswith("Checked")
+
+
+def test_household_preferences_combine_everyone(session_factory):
+    from app.routers.me import load_household_preferences
+    from tests.conftest import TEST_USER
+
+    save(allergies=["peanut"], cuisines=["thai"])
+    add_member("Sam", allergies=["peanut", "egg"], customAllergies=["kiwi"])
+    add_member("Ava", diets=["vegan"], cuisines=["thai", "korean"])
+
+    with session_factory() as session:
+        combined = load_household_preferences(session, TEST_USER)
+
+    assert combined.allergies == ["peanut", "egg"]
+    assert combined.custom_allergies == ["kiwi"]
+    assert combined.diets == ["vegan"]
+    assert combined.cuisines == ["thai", "korean"]

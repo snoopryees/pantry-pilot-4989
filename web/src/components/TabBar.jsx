@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router'
 
 // Icons are the Figma tab icons (public/icons/tab-*.svg); active variants are the green versions.
+// tab-profile was drawn to match them (the Figma file has no profile icon yet).
 const tabs = [
   {
     key: 'home',
@@ -25,6 +26,13 @@ const tabs = [
     icon: 'tab-meals',
     activeIcon: 'tab-meals-active',
   },
+  {
+    key: 'profile',
+    to: '/app/profile',
+    label: 'Profile',
+    icon: 'tab-profile',
+    activeIcon: 'tab-profile-active',
+  },
 ]
 
 /**
@@ -35,7 +43,7 @@ export default function TabBar({ active }) {
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-20 mx-auto min-h-tabbar max-w-md border-t border-line bg-surface px-7 pt-2.5 pb-[max(24px,env(safe-area-inset-bottom))]"
+      className="fixed inset-x-0 bottom-0 z-20 mx-auto min-h-tabbar max-w-md border-t border-line bg-surface px-5 pt-2.5 pb-[max(24px,env(safe-area-inset-bottom))]"
     >
       <ul className="flex items-start justify-between">
         {tabs.map((tab) => (

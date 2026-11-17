@@ -6,7 +6,7 @@ from app.agents.critic_rules import restrictions_for
 from app.agents.graph import LLMUnavailableError, run_planner
 from app.auth import UserDep
 from app.models import MealPlan, PantryItem
-from app.routers.me import load_preferences, load_shopping
+from app.routers.me import load_household_preferences, load_meal_schedule, load_shopping
 from app.routers.pantry import SessionDep, list_pantry
 
 router = APIRouter(prefix="/plan", tags=["plan"])
@@ -15,12 +15,14 @@ logger = logging.getLogger(__name__)
 
 @router.get("", response_model=MealPlan)
 def get_plan(session: SessionDep, user_id: UserDep) -> MealPlan:
-    """Run the planner -> critic loop over the user's pantry, keeping to their preferences and
+    """Run the planner -> critic loop over the user's pantry, keeping to the preferences of
+    everyone in the household, the meals they want planned (see /me/meal-schedule) and
     their next shopping trip (see /me/shopping)."""
     rows = list_pantry(session, user_id)
     pantry = [PantryItem.model_validate(row).model_dump() for row in rows]
-    preferences = load_preferences(session, user_id)
+    preferences = load_household_preferences(session, user_id)
     shopping = load_shopping(session, user_id)
+    schedule = load_meal_schedule(session, user_id)
     try:
         return run_planner(
             pantry=pantry,
@@ -28,6 +30,7 @@ def get_plan(session: SessionDep, user_id: UserDep) -> MealPlan:
             cuisines=list(preferences.cuisines),
             shopping_on=shopping.next_trip,
             plan_with_groceries=shopping.plan_with_groceries,
+            schedule=schedule.days,
         )
     except LLMUnavailableError as err:
         # The cause is for whoever runs the server, not for the person asking for a plan.

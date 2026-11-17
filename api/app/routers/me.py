@@ -1,5 +1,6 @@
-"""The signed-in user's food preferences (asked for on first sign-in and editable later), their
-next shopping trip and the devices that get push notifications."""
+"""The signed-in user's food preferences (asked for on first sign-in and editable later), the other
+household members they cook for, their next shopping trip and the devices that get push
+notifications."""
 
 from datetime import UTC, date, datetime
 
@@ -9,9 +10,19 @@ from sqlalchemy.orm import Session
 
 from app.auth import UserDep
 from app.config import get_settings
-from app.db import PantryItemRow, PushSubscriptionRow, ShoppingSettingsRow, UserPreferencesRow
+from app.db import (
+    HouseholdMemberRow,
+    MealScheduleRow,
+    PantryItemRow,
+    PushSubscriptionRow,
+    ShoppingSettingsRow,
+    UserPreferencesRow,
+)
 from app.models import (
     Me,
+    MealSchedule,
+    Member,
+    MemberCreate,
     Preferences,
     PushKey,
     PushSubscription,
@@ -24,6 +35,9 @@ from app.services.shopping import next_trip
 
 router = APIRouter(prefix="/me", tags=["me"])
 
+# More people than any household cooks for. Stops one account from adding thousands of rows.
+MAX_MEMBERS = 12
+
 
 def load_preferences(session: Session, user_id: str) -> Preferences:
     """The user's saved preferences, or empty ones if they haven't saved any."""
@@ -31,11 +45,42 @@ def load_preferences(session: Session, user_id: str) -> Preferences:
     return Preferences.model_validate(row) if row else Preferences()
 
 
-@router.get("", response_model=Me)
-def get_me(session: SessionDep, user_id: UserDep) -> Me:
+def load_members(session: Session, user_id: str) -> list[Member]:
+    """The other people the user cooks for, oldest first."""
+    rows = session.scalars(
+        select(HouseholdMemberRow)
+        .where(HouseholdMemberRow.user_id == user_id)
+        .order_by(HouseholdMemberRow.created_at, HouseholdMemberRow.id)
+    )
+    return [Member.model_validate(row) for row in rows]
+
+
+def load_household_preferences(session: Session, user_id: str) -> Preferences:
+    """Everyone's preferences together, for the meal planner. Every meal has to fit everyone, so
+    any member's allergy or diet is a rule for the whole plan. Cuisines are everyone's favourites.
+    """
+    people = [load_preferences(session, user_id), *load_members(session, user_id)]
+    return Preferences(
+        **{
+            field: [value for person in people for value in getattr(person, field)]
+            for field in ("allergies", "custom_allergies", "diets", "cuisines")
+        }
+    )
+
+
+def _me(session: Session, user_id: str) -> Me:
     row = session.get(UserPreferencesRow, user_id)
     preferences = Preferences.model_validate(row) if row else Preferences()
-    return Me(onboarded=row is not None, preferences=preferences)
+    return Me(
+        onboarded=row is not None,
+        preferences=preferences,
+        members=load_members(session, user_id),
+    )
+
+
+@router.get("", response_model=Me)
+def get_me(session: SessionDep, user_id: UserDep) -> Me:
+    return _me(session, user_id)
 
 
 @router.put("/preferences", response_model=Me)
@@ -51,7 +96,81 @@ def save_preferences(body: Preferences, session: SessionDep, user_id: UserDep) -
     row.cuisines = list(body.cuisines)
     row.updated_at = datetime.now(UTC)
     session.commit()
-    return Me(onboarded=True, preferences=Preferences.model_validate(row))
+    return _me(session, user_id)
+
+
+def _get_member(session: Session, member_id: str, user_id: str) -> HouseholdMemberRow:
+    """The user's member. Someone else's is a 404 too, so ids don't reveal other households."""
+    row = session.get(HouseholdMemberRow, member_id)
+    if row is None or row.user_id != user_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Household member not found")
+    return row
+
+
+def _fill_member(row: HouseholdMemberRow, body: MemberCreate) -> None:
+    row.name = body.name
+    row.allergies = list(body.allergies)
+    row.custom_allergies = list(body.custom_allergies)
+    row.diets = list(body.diets)
+    row.cuisines = list(body.cuisines)
+    row.updated_at = datetime.now(UTC)
+
+
+@router.post("/members", response_model=Member, status_code=status.HTTP_201_CREATED)
+def add_member(body: MemberCreate, session: SessionDep, user_id: UserDep) -> HouseholdMemberRow:
+    """Add someone the user cooks for. Their allergies and diets apply to every meal plan."""
+    if len(load_members(session, user_id)) >= MAX_MEMBERS:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"A household can have up to {MAX_MEMBERS} other people",
+        )
+    row = HouseholdMemberRow(user_id=user_id)
+    _fill_member(row, body)
+    session.add(row)
+    session.commit()
+    return row
+
+
+@router.put("/members/{member_id}", response_model=Member)
+def update_member(
+    member_id: str, body: MemberCreate, session: SessionDep, user_id: UserDep
+) -> HouseholdMemberRow:
+    """Replace a member's name and preferences."""
+    row = _get_member(session, member_id, user_id)
+    _fill_member(row, body)
+    session.commit()
+    return row
+
+
+@router.delete("/members/{member_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_member(member_id: str, session: SessionDep, user_id: UserDep) -> Response:
+    session.delete(_get_member(session, member_id, user_id))
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def load_meal_schedule(session: Session, user_id: str) -> MealSchedule:
+    """Which meals to plan on each weekday. Dinner every day until the user changes it."""
+    row = session.get(MealScheduleRow, user_id)
+    return MealSchedule(days=row.days) if row else MealSchedule()
+
+
+@router.get("/meal-schedule", response_model=MealSchedule)
+def get_meal_schedule(session: SessionDep, user_id: UserDep) -> MealSchedule:
+    return load_meal_schedule(session, user_id)
+
+
+@router.put("/meal-schedule", response_model=MealSchedule)
+def save_meal_schedule(body: MealSchedule, session: SessionDep, user_id: UserDep) -> MealSchedule:
+    """Replace which meals to plan on each weekday (Monday first). At least one is needed."""
+    row = session.get(MealScheduleRow, user_id)
+    if row is None:
+        row = MealScheduleRow(user_id=user_id)
+        session.add(row)
+    row.days = [list(day) for day in body.days]
+    row.updated_at = datetime.now(UTC)
+    session.commit()
+    return load_meal_schedule(session, user_id)
 
 
 # Pantry items with these sources came from a receipt or a haul photo, so each one is a trip.
