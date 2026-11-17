@@ -18,9 +18,19 @@ pip install -r requirements.txt  # GPU: install torch from pytorch.org first
 The detector is **YOLO26n** (Ultralytics 8.4+). The app only reads YOLO26 models: it uses YOLO26's end-to-end output, which gives the final boxes directly, so the browser skips the NMS clean-up step. A YOLO11 or YOLOv8 model is refused by `export_web.py`, and the app won't load one.
 
 ### Train
-1. Label haul photos with a box around every item (Roboflow or Label Studio), and export them in YOLO format into `data/grocery/` as `images/{train,val,test}` and `labels/{train,val,test}`.
-2. Make `names:` in [grocery_detector/data.yaml](grocery_detector/data.yaml) match the dataset's class numbers.
-3. Train (a GPU helps a lot; Google Colab's free T4 works):
+1. **Download the Roboflow datasets.** Put a free Roboflow API key (roboflow.com → Settings → API Keys) in `ml/.env` as `ROBOFLOW_API_KEY=...` (gitignored), then:
+   ```bash
+   python grocery_detector/download_datasets.py
+   ```
+   Each dataset in its `DATASETS` list lands in `data/sources/<project>/`.
+2. **Add our own haul photos** (optional, but they matter most): label them with a box around every item (Roboflow or Label Studio), export in YOLO format, and unzip into their own folder in `data/sources/`.
+3. **Merge them into one dataset.** Every source numbers its classes differently, so [merge_datasets.py](grocery_detector/merge_datasets.py) renames them onto `names:` in [grocery_detector/data.yaml](grocery_detector/data.yaml), turns polygons into boxes, drops duplicate photos and splits 70/20/10:
+   ```bash
+   python grocery_detector/merge_datasets.py --inspect   # see every source's classes first
+   python grocery_detector/merge_datasets.py             # writes data/grocery/
+   ```
+   Photos with a class it doesn't recognise are skipped (training on them without that box would teach the model the food is background). For each one `--inspect` lists, add the suggested name to `names:` in data.yaml, or the source name to `SYNONYMS` (another name for a class we have) or `DROP` (not food) in the script. A new class in data.yaml also needs a line in `LABELS` (`api/app/services/haul.py`) and `web/src/data/haulFoods.js`, or the app ignores it.
+4. Train (a GPU helps a lot; Google Colab's free T4 works):
    ```bash
    python grocery_detector/train.py --epochs 50
    ```
@@ -47,5 +57,14 @@ Both folders are gitignored. Share the files through the team Drive or Hugging F
 ## Datasets
 - CORD v2: https://huggingface.co/datasets/naver-clova-ix/cord-v2
 - Roboflow Universe (search "grocery"): https://universe.roboflow.com/ (example: https://universe.roboflow.com/object-detection-using-yolov5-small-version/grocery-items-mbedj)
+- Grocery detector training sets, all [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (credit them wherever the model is shown). Downloaded by `grocery_detector/download_datasets.py`:
+  - [Vegetables Detection](https://universe.roboflow.com/buatppb/vegetables-detection-ryup0) (version 10) by buatppb
+  - [Grocery Detection](https://universe.roboflow.com/wei-tq4ff/grocery-detection-vud86) (version 1) by wei
+  - [Produce Compilation](https://universe.roboflow.com/kanjana-saijan-mk4jj/produce-compilation) (version 5) by kanjana saijan
+  - [Vegetables](https://universe.roboflow.com/gnu-e7cmw/vegetables-eyyop) (version 5) by gnu
+  - [Vegetables](https://universe.roboflow.com/college-h0vyq/vegetables-8p9jz) (version 3) by college
+  - Not used: [Grocery](https://universe.roboflow.com/aysegul-ceren-koc/grocery-a8xeb) is shelf photos of packaged goods (jam, coffee, canned corn and beans), which come in through receipts and would blur fresh corn and beans.
+
+  Merged, they give about 22,300 photos across the 48 classes in `data.yaml`. Packaged goods (branded milk, juice, eggs), soybeans (12k tiny boxes would swamp every other class), figs, gourds and sapodilla (no FoodKeeper data) are dropped. Thin classes to top up with our own photos: `strawberry` (~180 boxes), `pumpkin` (~130) and `meat_tray` (none: no dataset has it).
 - Grocery Store Dataset (classification only): https://github.com/marcusklasson/GroceryStoreDataset
 - Fresh vs rotten fruit: https://www.kaggle.com/datasets/sriramr/fruits-fresh-and-rotten-for-classification

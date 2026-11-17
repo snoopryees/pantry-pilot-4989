@@ -8,5 +8,7 @@ sentencepiece>=0.2
 pillow>=10
 ultralytics>=8.4             # 8.4 added YOLO26, the grocery detector
 onnx>=1.17                   # grocery_detector/export_web.py checks the exported model
+roboflow>=1.1                # grocery_detector/download_datasets.py
+truststore>=0.9              # use the OS certificate store (works behind antivirus HTTPS scanning)
 jupyter>=1.1
 pillow-heif>=0.18           # iPhone photos (.HEIC)

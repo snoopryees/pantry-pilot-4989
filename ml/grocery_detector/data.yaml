@@ -1,7 +1,9 @@
 # Ultralytics dataset config for YOLO26. train/val/test are relative to `path`, and `path` is
 # relative to ml/ (train.py always runs from there).
-# Export the dataset from Roboflow in YOLO format (listed as "YOLO26", "YOLO11" or "YOLOv8": the
-# label files are the same) into ml/data/grocery/, and make the names below match its classes.
+# Build data/grocery/ with merge_datasets.py, which renames every source dataset's classes onto
+# the names below. Every name the app should add to the pantry also needs a line in LABELS
+# (api/app/services/haul.py) and web/src/data/haulFoods.js.
+# Loose food only: packaged goods have barcodes, so they come in through receipts instead.
 path: data/grocery
 train: images/train
 val: images/val
@@ -16,3 +18,43 @@ names:
   5: carrot
   6: lettuce
   7: meat_tray
+  8: orange
+  9: broccoli
+  10: bell_pepper
+  11: chili_pepper
+  12: cucumber
+  13: corn
+  14: cabbage
+  15: cauliflower
+  16: eggplant
+  17: zucchini
+  18: garlic
+  19: ginger
+  20: spinach
+  21: mushroom
+  22: sweet_potato
+  23: radish
+  24: beet
+  25: turnip
+  26: okra
+  27: pea
+  28: pumpkin
+  29: leek
+  30: lemon
+  31: lime
+  32: grapefruit
+  33: kiwi
+  34: mango
+  35: pear
+  36: peach
+  37: nectarine
+  38: plum
+  39: avocado
+  40: pineapple
+  41: watermelon
+  42: melon
+  43: grape
+  44: pomegranate
+  45: papaya
+  46: passion_fruit
+  47: strawberry
