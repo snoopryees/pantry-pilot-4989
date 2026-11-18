@@ -73,7 +73,7 @@ async def decode_names(names: list[str]) -> list[DecodedName | None]:
     if todo:
         numbered = "\n".join(f"{i}. {name}" for i, name in enumerate(todo, 1))
         try:
-            reply = await get_llm().ainvoke(PROMPT.format(names=numbered))
+            reply = await get_llm(fast=True).ainvoke(PROMPT.format(names=numbered))
             # .text skips Gemma's reasoning blocks (see app/llm/router.py).
             decoded = {r.n: r for r in _parse(reply.text)}
         except Exception as err:  # no LLM reachable, or an unreadable reply: fall back, don't fail

@@ -30,7 +30,8 @@ SPOILS_FAST = "Spoils fast. Add the package date?"
 SPOILS_WITHIN = timedelta(days=3)
 # Bottle deposits, recycling and environmental fees: priced lines that aren't things you bought.
 FEE = re.compile(r"\b(DEPOSIT|CRF|ENVIRO|E-?TOY|FEE|DONATION)\b", re.I)
-LOOKUPS_AT_ONCE = 4
+LOOKUPS_AT_ONCE = 8
+LOOKUP_BUDGET_SECONDS = 8.0
 
 
 async def _products(codes: list[ReceiptCode | None]) -> list[dict | None]:
@@ -50,7 +51,17 @@ async def _products(codes: list[ReceiptCode | None]) -> list[dict | None]:
                     log.warning("Open Food Facts lookup failed for %s: %r", code.value, err)
                     return None
 
-        return list(await asyncio.gather(*(one(code) for code in codes)))
+        # One time budget for the whole receipt: Open Food Facts can take 25 s a lookup on a bad
+        # day, and a product it doesn't answer for in time is still named by decode_names.
+        tasks = [asyncio.create_task(one(code)) for code in codes]
+        if not tasks:
+            return []
+        _, late = await asyncio.wait(tasks, timeout=LOOKUP_BUDGET_SECONDS)
+        for task in late:
+            task.cancel()
+        if late:
+            log.warning("Open Food Facts: %d lookups ran out of time", len(late))
+        return [None if task in late else task.result() for task in tasks]
 
 
 async def build_receipt(lines: list[ReadLine], today: date) -> ReceiptResult:

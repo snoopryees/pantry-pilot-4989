@@ -55,10 +55,14 @@ def _ollama() -> BaseChatModel:
     return ChatOllama(model=s.ollama_model, base_url=s.ollama_base_url)
 
 
-def get_llm() -> BaseChatModel:
+def get_llm(fast: bool = False) -> BaseChatModel:
     """Return a chat model that falls back down the provider list on errors (e.g. rate limits).
+
+    fast=True tries Groq first: quicker for short jobs a user is waiting on (receipt name
+    decoding), where Gemma 4's reasoning adds seconds without helping.
 
     TODO: add response caching and request batching (proposal: free-tier rate limits).
     """
-    primary, *fallbacks = [m for m in (_gemini(), _groq()) if m is not None] + [_ollama()]
+    cloud = (_groq(), _gemini()) if fast else (_gemini(), _groq())
+    primary, *fallbacks = [m for m in cloud if m is not None] + [_ollama()]
     return primary.with_fallbacks(fallbacks) if fallbacks else primary

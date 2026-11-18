@@ -114,6 +114,16 @@ def test_fast_spoiling_food_asks_for_the_package_date(asked):
     assert (line.name, line.storage, line.review) == ("Chicken thighs", "fridge", "date")
 
 
+def test_slow_open_food_facts_runs_out_of_time_but_names_still_decode(asked, monkeypatch):
+    async def slow(upc, client=None):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", slow)
+    monkeypatch.setattr(receipt_pipeline, "LOOKUP_BUDGET_SECONDS", 0.05)
+    receipt = build([ReadLine("VIENNA SAUS", "063100006190", "1.47")])
+    assert [line.name for line in receipt.needs_review] == ["Vienna sausages"]
+
+
 def test_open_food_facts_failing_still_decodes_names(asked, monkeypatch):
     async def down(upc, client=None):
         raise TimeoutError

@@ -53,7 +53,7 @@ def sign_out() -> None:
 def no_real_llm(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail loudly if a test reaches a real LLM. Tests that need one patch in a fake."""
 
-    def refuse():
+    def refuse(*_args, **_kwargs):
         raise RuntimeError("Tests must not call a real LLM. Patch app.agents.graph.get_llm.")
 
     monkeypatch.setattr("app.agents.graph.get_llm", refuse)

@@ -60,6 +60,20 @@ def _load() -> tuple:
     return _loaded
 
 
+def warm_up() -> None:
+    """Start loading the model in a background thread, if the reader is installed."""
+    if not available():
+        return
+
+    def load() -> None:
+        try:
+            _load()
+        except Exception:  # the first scan will try again and report it
+            log.exception("couldn't load the receipt reader")
+
+    threading.Thread(target=load, name="receipt-reader-warm-up", daemon=True).start()
+
+
 def split_line(text: str, price: str) -> ReadLine:
     """CORD output puts the printed code after the name: "TOMATO 057836021900"."""
     text = " ".join(str(text).split())

@@ -33,7 +33,7 @@ def fresh_cache():
 
 def use(monkeypatch, *replies: str | Exception) -> FakeLLM:
     fake = FakeLLM(*replies)
-    monkeypatch.setattr(name_decode, "get_llm", lambda: fake)
+    monkeypatch.setattr(name_decode, "get_llm", lambda **_: fake)
     return fake
 
 
