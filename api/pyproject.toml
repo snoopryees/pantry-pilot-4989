@@ -23,6 +23,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.8"]
+# The receipt reader (app/services/receipt_reader.py). For a GPU, install CUDA torch first.
+reader = ["torch>=2.5", "transformers>=4.46", "sentencepiece>=0.2", "pillow>=10"]
 
 [build-system]
 requires = ["setuptools>=69"]

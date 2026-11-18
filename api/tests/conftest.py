@@ -53,10 +53,18 @@ def sign_out() -> None:
 def no_real_llm(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail loudly if a test reaches a real LLM. Tests that need one patch in a fake."""
 
-    def refuse():
+    def refuse(*_args, **_kwargs):
         raise RuntimeError("Tests must not call a real LLM. Patch app.agents.graph.get_llm.")
 
     monkeypatch.setattr("app.agents.graph.get_llm", refuse)
+    monkeypatch.setattr("app.services.name_decode.get_llm", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_receipt_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never load the real receipt model in tests, even where it's installed: /receipts gives the
+    sample receipt. Pipeline tests call build_receipt with made-up lines instead."""
+    monkeypatch.setattr("app.services.receipt_reader.available", lambda: False)
 
 
 @pytest.fixture(autouse=True)

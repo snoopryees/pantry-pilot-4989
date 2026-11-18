@@ -162,6 +162,8 @@ class ReceiptResult(ApiModel):
     items_read: int
     needs_review: list[ReceiptLine]
     matched: list[ReceiptLine]
+    # The sample receipt (no reader installed): shown, but Review receipt won't save it.
+    sample: bool = False
 
 
 class HaulDetection(ApiModel):

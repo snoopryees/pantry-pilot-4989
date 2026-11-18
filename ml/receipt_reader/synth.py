@@ -22,6 +22,7 @@ import random
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from try_cord_v2 import AUTO_OVERLAP, tile_boxes
 
 ML = Path(__file__).resolve().parent.parent
 OUT = ML / "data" / "synthetic"
@@ -89,10 +90,12 @@ def random_upc11() -> str:
     return (prefix + "".join(random.choice("0123456789") for _ in range(11)))[:11]
 
 
-def make_lines(canadian: bool) -> list[dict]:
+def make_lines(canadian: bool, count: int | None = None) -> list[dict]:
     """Item lines: {"name", "code", "price", "food", "kind", "weight"?}."""
     lines = []
-    for _ in range(random.choices(range(1, 26), weights=[3] * 8 + [2] * 9 + [1] * 8)[0]):
+    if count is None:
+        count = random.choices(range(1, 26), weights=[3] * 8 + [2] * 9 + [1] * 8)[0]
+    for _ in range(count):
         roll = random.random()
         price = round(random.choice([0.97, 1.47, 1.97, 2.27, 2.97, 3.47, 3.97, 4.97, 5.97, 6.97,
                                      7.47, 8.97, 9.97, 12.97, 14.97, 19.97, 24.97])
@@ -127,8 +130,8 @@ def make_lines(canadian: bool) -> list[dict]:
     return lines
 
 
-def receipt_text(lines: list[dict], canadian: bool) -> tuple[list[str], dict]:
-    """The receipt as monospace text rows, plus its totals."""
+def receipt_text(lines: list[dict], canadian: bool) -> tuple[list[str], dict, list[list[int]]]:
+    """The receipt as monospace text rows, its totals, and which rows each item line is on."""
     prov, letter, tax1, rate1, tax2, rate2 = random.choice(STORES[:1] * 3 + STORES[1:]) if canadian \
         else random.choice(STORES[1:2] * 3 + STORES)
     city = random.choice(CITIES[prov])
@@ -145,10 +148,12 @@ def receipt_text(lines: list[dict], canadian: bool) -> tuple[list[str], dict]:
         rows += [f"# ITEMS SOLD {len(lines)}".center(COLUMNS),
                  ("TC# " + " ".join(str(random.randint(1000, 9999)) for _ in range(5))).center(COLUMNS),
                  "@BARCODE", ""]
+    line_rows = []
     for line in lines:
         price = f"${line['price']:.2f}"
         flag = random.choice("DDDJE" if line["food"] else "JEHC")
         name = line["name"][:12].ljust(12)
+        line_rows.append([len(rows), len(rows) + 1] if "weight" in line else [len(rows)])
         if "weight" in line:
             rows.append(f"{name} {line['code']}")
             rows.append(f" {line['weight']}".ljust(COLUMNS - len(price) - 3) + f"{price} {flag}")
@@ -171,11 +176,14 @@ def receipt_text(lines: list[dict], canadian: bool) -> tuple[list[str], dict]:
              f"TRANS ID - {random.randint(10**14, 10**15 - 1)}", "",
              f"{random.randint(1, 12):02d}/{random.randint(1, 28):02d}/{random.randint(23, 26)}"
              f"      {random.randint(8, 21):02d}:{random.randint(0, 59):02d}:{random.randint(0, 59):02d}"]
-    return rows, {"subtotal": subtotal, "total": total}
+    return rows, {"subtotal": subtotal, "total": total}, line_rows
 
 
-def draw_receipt(rows: list[str]) -> Image.Image:
-    """Thermal-print look: off-white paper, dark grey text, a survey box on top."""
+def draw_receipt(rows: list[str]) -> tuple[Image.Image, list[tuple[int, int]]]:
+    """Thermal-print look: off-white paper, dark grey text, a survey box on top.
+
+    Also returns each row's (top, bottom) in pixels, so tiles know which lines they hold.
+    """
     font_file = str(random.choice([f for f in FONTS if f.exists()]))
     font = ImageFont.truetype(font_file, 30)
     # The biggest size (up to a random cap) at which 42 columns still fit on the paper.
@@ -201,19 +209,59 @@ def draw_receipt(rows: list[str]) -> Image.Image:
         draw.text((PAPER_WIDTH - 170, (155 + header - 40) // 2), "WIN!", fill=255, font=big, anchor="mm")
     x0 = max(4, (PAPER_WIDTH - char_w * COLUMNS) / 2)
     y = header + 10
+    spans = []
     for row in rows:
         if row == "@BARCODE":
             for bx in range(70, PAPER_WIDTH - 70, 3):
                 if random.random() < 0.55:
                     draw.rectangle((bx, y, bx + random.choice([1, 2]), y + row_h * 2), fill=ink)
+            spans.append((y, y + row_h * 2))
             y += row_h * 2 + 6
             continue
         draw.text((x0, y), row, fill=ink + random.randint(-10, 25), font=font)
+        spans.append((y, y + row_h))
         y += row_h
     # Thermal fading: print a little lighter in some places than others.
     fade = soft_field((PAPER_WIDTH, height), 0.0, random.uniform(0, 0.35))
     paper = Image.composite(Image.new("L", paper.size, 245), paper, fade)
-    return paper.convert("RGB")
+    return paper.convert("RGB"), spans
+
+
+def crumple(paper: Image.Image) -> Image.Image:
+    """Crumpled paper: a gentle wobble of the print plus a few soft crease shadows.
+
+    Points move at most 3 px up or down, so the row spans from draw_receipt still hold.
+    """
+    width, height = paper.size
+    cell = 48
+    cols, rows = width // cell + 2, height // cell + 2
+    jitter = [[(random.uniform(-4, 4), random.uniform(-3, 3)) for _ in range(cols)] for _ in range(rows)]
+
+    def point(cx: int, cy: int) -> tuple[float, float]:
+        dx, dy = jitter[cy][cx]
+        return cx * cell + dx, cy * cell + dy
+
+    mesh = []
+    for cy in range(rows - 1):
+        for cx in range(cols - 1):
+            box = (cx * cell, cy * cell, (cx + 1) * cell, (cy + 1) * cell)
+            quad = (*point(cx, cy), *point(cx, cy + 1), *point(cx + 1, cy + 1), *point(cx + 1, cy))
+            mesh.append((box, quad))
+    background = paper.getpixel((width - 2, height - 2))
+    paper = paper.transform(paper.size, Image.MESH, mesh, Image.BICUBIC, fillcolor=background)
+    creases = Image.new("L", paper.size, 0)
+    draw = ImageDraw.Draw(creases)
+    for _ in range(random.randint(2, 7)):
+        y1, y2 = random.uniform(0, height), random.uniform(0, height)
+        if random.random() < 0.5:  # mostly across the roll, sometimes along it
+            y2 = y1 + random.uniform(-150, 150)
+            draw.line((0, y1, width, y2), fill=random.randint(40, 110), width=random.randint(2, 6))
+        else:
+            x = random.uniform(0, width)
+            draw.line((x, 0, x + random.uniform(-80, 80), height), fill=random.randint(40, 90), width=3)
+    creases = creases.filter(ImageFilter.GaussianBlur(random.uniform(3, 9)))
+    shadow = Image.new("RGB", paper.size, (90, 90, 90))
+    return Image.composite(shadow, paper, creases)
 
 
 def soft_field(size: tuple[int, int], low: float, high: float) -> Image.Image:
@@ -238,13 +286,19 @@ def curl(image: Image.Image) -> Image.Image:
     return out
 
 
-def photograph(receipt: Image.Image) -> Image.Image:
-    """Put the receipt on a desk and take a slightly bad phone photo of it, usually cropped."""
+def photograph(receipt: Image.Image, tile: bool = False) -> Image.Image:
+    """Put the receipt on a desk and take a slightly bad phone photo of it, usually cropped.
+
+    tile=True is a piece cut from the middle of a long receipt, as read_auto sees it: the paper
+    runs off the top and bottom, so there's no desk above or below it.
+    """
     receipt = curl(receipt)
     scale = random.uniform(1.2, 2.2)
     receipt = receipt.resize((int(receipt.width * scale), int(receipt.height * scale)), Image.BICUBIC)
-    receipt = receipt.rotate(random.uniform(-3, 3), expand=True, resample=Image.BICUBIC)
-    margin_x, margin_y = int(receipt.width * random.uniform(0.05, 0.6)), int(receipt.height * random.uniform(0.02, 0.1))
+    receipt = receipt.rotate(random.uniform(-1.5, 1.5) if tile else random.uniform(-3, 3),
+                             expand=True, resample=Image.BICUBIC)
+    margin_x = int(receipt.width * random.uniform(0.05, 0.6))
+    margin_y = 0 if tile else int(receipt.height * random.uniform(0.02, 0.1))
     desk = random.choice([(110, 80, 50), (40, 40, 45), (200, 200, 195), (150, 120, 90), (20, 20, 25)])
     photo = Image.new("RGB", (receipt.width + 2 * margin_x, receipt.height + 2 * margin_y), desk)
     noise = Image.effect_noise(photo.size, random.uniform(5, 25)).convert("RGB")
@@ -264,11 +318,39 @@ def photograph(receipt: Image.Image) -> Image.Image:
     return photo.resize((int(photo.width * ratio), int(photo.height * ratio)), Image.LANCZOS)
 
 
+def long_receipt_tiles(index: int):
+    """A long receipt (25-45 items, often crumpled) cut into the tiles read_auto would read.
+
+    Each tile is labelled with only the item lines printed wholly inside it, so the model learns
+    that a line cut off at the edge belongs to the next tile, and that a tile of header or
+    payment lines has no items. Yields (file name, photo, lines).
+    """
+    canadian = random.random() < 0.7
+    lines = make_lines(canadian, count=random.randint(25, 45))
+    rows, _, line_rows = receipt_text(lines, canadian)
+    paper, spans = draw_receipt(rows)
+    if random.random() < 0.5:
+        paper = crumple(paper)
+    slack = 3  # crumple moves rows up to 3 px
+    for k, (left, top, right, bottom) in enumerate(
+        tile_boxes(paper.width, paper.height, overlap=AUTO_OVERLAP)
+    ):
+        inside = [
+            {key: value for key, value in line.items() if key != "weight"}
+            for line, row_ids in zip(lines, line_rows)
+            if all(spans[r][0] >= top - slack and spans[r][1] <= bottom + slack for r in row_ids)
+        ]
+        photo = photograph(paper.crop((left, top, right, bottom)), tile=True)
+        yield f"synth-long-{index:04d}-{k}.jpg", photo, inside
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("count", type=int)
     parser.add_argument("--seed", type=int, default=4989)
     parser.add_argument("--preview", action="store_true", help="also write preview.png")
+    parser.add_argument("--long", type=int, default=0, metavar="N",
+                        help="also N long receipts (25-45 items), saved as read_auto's tiles")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -278,8 +360,8 @@ def main() -> None:
     for i in range(args.count):
         canadian = random.random() < 0.7
         lines = make_lines(canadian)
-        rows, totals = receipt_text(lines, canadian)
-        photo = photograph(draw_receipt(rows))
+        rows, totals, _ = receipt_text(lines, canadian)
+        photo = photograph(draw_receipt(rows)[0])
         name = f"synth-{i:04d}.jpg"
         photo.save(OUT / name, quality=random.randint(55, 92))
         truth[name] = {
@@ -290,6 +372,14 @@ def main() -> None:
         }
         if args.preview and len(previews) < 4:
             previews.append(photo)
+    tiles = 0
+    for i in range(args.long):
+        for name, photo, lines in long_receipt_tiles(i):
+            photo.save(OUT / name, quality=random.randint(55, 92))
+            truth[name] = {"store": "Walmart", "purchased_on": "", "lines": lines}
+            tiles += 1
+            if args.preview and len(previews) < 6 and i == 0:
+                previews.append(photo)
     (OUT / "ground_truth.json").write_text(json.dumps(truth, indent=1), encoding="utf-8")
     if previews:
         sheet = Image.new("RGB", (len(previews) * 400, 900), "white")
@@ -297,7 +387,7 @@ def main() -> None:
             photo.thumbnail((400, 900))
             sheet.paste(photo, (i * 400, 0))
         sheet.save(OUT / "preview.png")
-    print(f"{args.count} synthetic receipts in {OUT}")
+    print(f"{args.count} synthetic receipts and {args.long} long ones ({tiles} tiles) in {OUT}")
 
 
 if __name__ == "__main__":

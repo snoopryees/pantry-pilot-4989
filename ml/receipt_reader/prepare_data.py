@@ -35,14 +35,15 @@ OWN = [
     DATA / "raw" / "web_receipts",
     DATA / "raw" / "allen_receipts",
     DATA / "raw" / "jonathan_receipts",
+    DATA / "raw" / "anthony_receipts",
 ]
 SYNTHETIC = DATA / "synthetic"
 OUT = DATA / "donut"
 
 # Held out from training: every real Walmart Canada receipt with food on it. (Until 2026-11-14 the
 # test set was 2 of ours and 4 public receipts; scores from before then aren't comparable.) Allen's
-# 3 Walmart Canada receipts and Jonathan's 1 joined on 2026-11-17; walmart-allen-2 has no food, so
-# it tests whether the reader invents lines.
+# 3 Walmart Canada receipts and Jonathan's 1 joined on 2026-11-17, and Anthony's 1 on 2026-11-18;
+# walmart-allen-2 has no food, so it tests whether the reader invents lines.
 TEST = {
     "walmart-1.png",
     "walmart-2.png",
@@ -52,6 +53,7 @@ TEST = {
     "walmart-allen-2.png",
     "walmart-allen-3.png",
     "walmart-jonathan-1.png",
+    "walmart-anthony-1.png",
 }
 VALIDATION = {"walmart_123.jpg", "hit_20200703.jpg"}
 

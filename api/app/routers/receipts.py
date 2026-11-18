@@ -1,10 +1,21 @@
 from datetime import date
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from app.auth import UserDep
 from app.models import ReceiptLine, ReceiptResult, Source, Storage
+from app.services import receipt_reader
 from app.services.foodkeeper import estimate_best_before
+from app.services.receipt_pipeline import build_receipt
+
+try:
+    from PIL import UnidentifiedImageError
+except ImportError:  # Pillow comes with the reader extra; without it the reader is off anyway
+
+    class UnidentifiedImageError(Exception):
+        pass
+
 
 router = APIRouter(prefix="/receipts", tags=["receipts"])
 
@@ -51,6 +62,7 @@ def _stub_receipt(today: date) -> ReceiptResult:
         items_read=len(needs_review) + len(matched),
         needs_review=needs_review,
         matched=matched,
+        sample=True,
     )
 
 
@@ -58,14 +70,19 @@ def _stub_receipt(today: date) -> ReceiptResult:
 async def upload_receipt(_user_id: UserDep, image: UploadFile = File(...)) -> ReceiptResult:
     """Receipt photo -> parsed lines, ready for the Review receipt screen to save.
 
-    TODO (ingestion pipeline):
-      1. Donut receipt reader (ml/receipt_reader) -> UPC, name, weight, purchase date per line
-      2. services.privacy.strip_sensitive() before anything reaches an LLM
-      3. services.openfoodfacts.lookup_receipt_code() per code, LLM name decoding as fallback
-      4. services.foodkeeper.estimate_best_before() per item
+    The receipt reader (services.receipt_reader) reads the lines, then services.receipt_pipeline
+    looks up each code, decodes names with one LLM call (names are stripped of private details
+    first) and estimates best-before dates. Without the reader installed this returns the sample
+    receipt, marked sample so it can't be saved.
     """
     if not (image.content_type or "").startswith("image/"):
         raise HTTPException(status_code=415, detail="Upload an image of the receipt")
+    if not receipt_reader.available():
+        return _stub_receipt(date.today())
 
-    # Stub response until the Donut model is wired in: a typical Walmart shop bought today.
-    return _stub_receipt(date.today())
+    data = await image.read()
+    try:
+        lines = await run_in_threadpool(receipt_reader.read_lines, data)
+    except UnidentifiedImageError as err:
+        raise HTTPException(status_code=415, detail="That photo couldn't be opened") from err
+    return await build_receipt(lines, date.today())
