@@ -57,6 +57,7 @@ def no_real_llm(monkeypatch: pytest.MonkeyPatch) -> None:
         raise RuntimeError("Tests must not call a real LLM. Patch app.agents.graph.get_llm.")
 
     monkeypatch.setattr("app.agents.graph.get_llm", refuse)
+    monkeypatch.setattr("app.services.name_decode.get_llm", refuse)
 
 
 @pytest.fixture(autouse=True)

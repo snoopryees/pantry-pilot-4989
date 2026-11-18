@@ -201,7 +201,7 @@ Scored on the 8 Drive test receipts (our 3, Allen's 3, Jonathan's 1, Anthony's 1
 ## Next (app)
 1. Run the model inside `POST /receipts` with `read_auto` (tiles when tall, junk dropped), falling back to the sample receipt when the weights aren't there.
 2. Accept an Open Food Facts match only when it resembles the receipt name, and treat a code of the wrong length as unread (in-store weighed codes read with an extra 0 are the usual case).
-3. Name decoding with an LLM for items Open Food Facts doesn't have (`strip_sensitive` first). That's the remaining 18% of food items on the test set.
+3. Name decoding with an LLM for items Open Food Facts doesn't have: **built** as `api/app/services/name_decode.py` (`decode_names`), not wired into `/receipts` yet. On the 8 unusable test-set food items it gave 7 sensible names (ground pork, pork belly, persimmon, goatfish, white beans, vienna sausages, yellow onion) and left `MB FLVR SML` undecoded rather than guess.
 
 ## Links
 - Model: https://huggingface.co/naver-clova-ix/donut-base-finetuned-cord-v2

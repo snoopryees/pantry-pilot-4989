@@ -1,0 +1,95 @@
+"""Receipt name decoding: one LLM call per receipt, private details stripped, failures fall back."""
+
+import asyncio
+
+import pytest
+from langchain_core.messages import AIMessage
+
+from app.services import name_decode
+from app.services.name_decode import DecodedName, decode_names
+
+
+class FakeLLM:
+    """Records each prompt and answers with the given replies in order."""
+
+    def __init__(self, *replies: str | Exception):
+        self.replies = list(replies)
+        self.prompts: list[str] = []
+
+    async def ainvoke(self, prompt: str) -> AIMessage:
+        self.prompts.append(prompt)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return AIMessage(content=reply)
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache():
+    name_decode.clear_cache()
+    yield
+    name_decode.clear_cache()
+
+
+def use(monkeypatch, *replies: str | Exception) -> FakeLLM:
+    fake = FakeLLM(*replies)
+    monkeypatch.setattr(name_decode, "get_llm", lambda: fake)
+    return fake
+
+
+def decode(names: list[str]) -> list[DecodedName | None]:
+    return asyncio.run(decode_names(names))
+
+
+def test_decodes_names_in_order(monkeypatch):
+    use(
+        monkeypatch,
+        '```json\n{"items":[{"n":2,"name":"pork belly","storage":"fridge","food":true},'
+        '{"n":1,"name":"vienna sausages","storage":"pantry","food":true},'
+        '{"n":3,"name":"reusable bag","storage":"pantry","food":false}]}\n```',
+    )
+    assert decode(["VIENNA SAUS", "PK BELLIES", "REUSABLE BAG"]) == [
+        DecodedName(name="vienna sausages", storage="pantry", food=True),
+        DecodedName(name="pork belly", storage="fridge", food=True),
+        DecodedName(name="reusable bag", storage="pantry", food=False),
+    ]
+
+
+def test_only_stripped_names_reach_the_llm(monkeypatch):
+    fake = use(monkeypatch, '{"items":[{"n":1,"name":"pork belly","storage":"fridge"}]}')
+    decode(["PK BELLIES TC# 4789-6463"])
+    assert "PK BELLIES" in fake.prompts[0]
+    assert "4789" not in fake.prompts[0]
+
+
+def test_an_unknown_or_bad_item_is_none_and_the_rest_still_decode(monkeypatch):
+    use(
+        monkeypatch,
+        '{"items":[{"n":1,"name":null},{"n":2,"name":"persimmon","storage":"cupboard"},'
+        '{"n":3,"name":"white beans","storage":"pantry"}]}',
+    )
+    assert decode(["MB FLVR SML", "PERSIMMON VA", "WHT BEANS"]) == [
+        None,
+        None,
+        DecodedName(name="white beans", storage="pantry", food=True),
+    ]
+
+
+@pytest.mark.parametrize("reply", ["Sorry, I can't help with that.", RuntimeError("no provider")])
+def test_a_failure_falls_back_to_none(monkeypatch, reply):
+    use(monkeypatch, reply)
+    assert decode(["VIENNA SAUS", "PK BELLIES"]) == [None, None]
+
+
+def test_repeated_names_are_asked_once(monkeypatch):
+    fake = use(monkeypatch, '{"items":[{"n":1,"name":"mushrooms","storage":"fridge"}]}')
+    first = decode(["MUSHROOM", "MUSHROOM"])
+    again = decode(["MUSHROOM"])
+    assert first == [DecodedName(name="mushrooms", storage="fridge", food=True)] * 2
+    assert again == first[:1]
+    assert len(fake.prompts) == 1
+    assert fake.prompts[0].count("MUSHROOM") == 1
+
+
+def test_no_names_means_no_llm_call():
+    assert decode([]) == []  # the autouse no_real_llm fixture would raise if it were called
