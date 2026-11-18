@@ -21,6 +21,7 @@ The receipts and weights aren't in git (`ml/data/` and `ml/weights/` are gitigno
    | `Nathan receipts` | `data/raw/my_receipts/` | 3 Walmart test receipts, Costco in train (`ground_truth.json`) |
    | `Allen Receipts` | `data/raw/allen_receipts/` | 3 Walmart test receipts (`ground_truth.json`) |
    | `Jonathan Receipts` | `data/raw/jonathan_receipts/` | 1 Walmart test receipt (`ground_truth.json`) |
+   | `Anthony Receipts` | `data/raw/anthony_receipts/` | 1 Walmart test receipt (`ground_truth.json`) |
    | `receipt_reader_synth weights … BEST` | `weights/receipt_reader_synth_clean/` | the trained model, all 8 files (~806 MB) |
 
    **Rename the photos** to the names the labels use (each folder's `ground_truth.json` says so in `_about`):
@@ -30,14 +31,13 @@ The receipts and weights aren't in git (`ml/data/` and `ml/weights/` are gitigno
      .venv/Scripts/python -c "from PIL import Image, ImageOps; from pillow_heif import register_heif_opener as r; r(); ImageOps.exif_transpose(Image.open('data/raw/jonathan_receipts/IMG_4797.HEIC')).convert('RGB').save('data/raw/jonathan_receipts/walmart-jonathan-1.png')"
      ```
      Then delete the `.HEIC`. The crop box in the labels is for the upright PNG.
-
-   Anthony's folder is empty so far.
+   - Anthony: `IMG_7310.HEIC` is an iPhone photo too. Convert it the same way to `data/raw/anthony_receipts/walmart-anthony-1.png`.
 3. **Make the synthetic receipts and the splits** (no training; ~10 min for the synthetic ones):
    ```bash
    .venv/Scripts/python receipt_reader/synth.py 400
    .venv/Scripts/python receipt_reader/prepare_data.py --synthetic   # -> data/donut/{train,validation,test}
    ```
-   Expect `train 430 / validation 2 / test 7`, then "Held-out receipts not found: walmart-on-1079.png". That receipt isn't on the Drive yet; the splits are still written.
+   Expect `train 430 / validation 2 / test 8`, then "Held-out receipts not found: walmart-on-1079.png". That receipt isn't on the Drive yet; the splits are still written. (`synth.py 400 --long 120` adds 542 tiles of long receipts to train; see [Long receipts as tiles](#long-synthetic-receipts-as-tiles-2026-11-18).)
 4. **Check the model works** (reads the 7 test receipts, a few seconds each on a GPU):
    ```bash
    .venv/Scripts/python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_synth_clean
@@ -46,7 +46,7 @@ The receipts and weights aren't in git (`ml/data/` and `ml/weights/` are gitigno
    .venv/Scripts/python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_synth_clean --auto
    ../api/.venv/Scripts/python receipt_reader/chain_eval.py data/donut/test --predictions predictions-receipt_reader_synth_clean-auto
    ```
-   The scores should match the results sections below: 17 of 51 items read whole (0 of 34 on `walmart-allen-3`), 25 of 34 on it with `--tiles`, and 51 of 51 with `--auto` (36 of 44 food items usable). Very different numbers mean a file is missing or misnamed. Rerunning `prepare_data.py` deletes `data/donut/`, saved predictions included.
+   The scores should match the results sections below: 17 of 51 items read whole (0 of 34 on `walmart-allen-3`), 25 of 34 on it with `--tiles`, and 51 of 51 with `--auto` (36 of 44 food items usable). Those tables predate Anthony's receipt, which adds 4 items (all food): both modes read all 4, and in auto mode all 4 are usable, so expect 21 of 55 whole, 55 of 55 with `--auto` and 40 of 48 food items usable. Very different numbers mean a file is missing or misnamed. Rerunning `prepare_data.py` deletes `data/donut/`, saved predictions included.
 
 ## Run it (from `ml/`, with the ml venv)
 ```bash
@@ -172,14 +172,31 @@ Same weights, 7 test receipts:
 - **Caveat:** the join and junk rules were written after looking at these test receipts. They're generic receipt structure, not item-specific, but new receipts are the real check. Label some before trusting 82%.
 - `walmart-2`'s broccoli, the old wrong product, now reads exactly in auto mode.
 
+## Long synthetic receipts as tiles (2026-11-18)
+`synth.py --long N` draws N long receipts (25 to 45 items, half of them crumpled), cuts each into the tiles `read_auto` reads (`tile_boxes` with `AUTO_OVERLAP`, imported from `try_cord_v2.py`), and photographs each tile. A tile is labelled with only the item lines printed wholly inside it, so a line cut off at the edge belongs to the next tile, and a header or payment tile has no items. The regular receipts come out the same as before for the same seed.
+
+```bash
+python receipt_reader/synth.py 400 --long 120     # 400 receipts + 542 tiles, ~15 min
+python receipt_reader/prepare_data.py --synthetic # train 973
+python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_long   # ~75 min, best epoch 8
+```
+
+Scored on the 8 Drive test receipts (our 3, Allen's 3, Jonathan's 1, Anthony's 1), auto mode:
+
+| | `receipt_reader_synth_clean` (shared) | `receipt_reader_long` |
+|---|---|---|
+| Items read | 55 of 55 | 55 of 55 |
+| Food items: right product | 33 of 48 | 32 of 48 |
+| Food items: wrong product | 0 | 0 |
+| **Food items: usable now** | **40 of 48** | **39 of 48** |
+
+- **A tie.** The one item apart is a dropped digit in one onion code on `walmart-allen-3`. Read whole, the long-trained model still reads 0 of 34 on that receipt (it never saw a whole long receipt, by design). The shared weights stay `receipt_reader_synth_clean`.
+- With auto mode already reading every test item, the test set can't show a gain from training. More real receipts come first.
+- Open Food Facts can take 25 s or more per lookup, longer than the API client's 10 s timeout. If `chain_eval.py` fails with `ReadTimeout`, rerun it: answers are cached, so each run gets further.
+
 ## Next (training)
-1. **Set up the GPU machine** with [Set it up](#set-it-up) and check the scores match before changing anything.
-2. **Label more real receipts first** (step 7 below). Auto mode already reads every test item, so the test set is now too small to show whether training helps.
-3. **Make long synthetic receipts.** `synth.py` draws 1 to 25 items, mostly short (`random.choices(range(1, 26), ...)`), and real receipts reach 34+. Add long ones (25 to 45 items) and some crumpled-paper photos, then regenerate.
-4. **Train on tiles of long receipts.** Cut long synthetic receipts with `tile_boxes` (in `try_cord_v2.py`, use `overlap=AUTO_OVERLAP`) and label each tile with only the lines inside it; `synth.py` drew the lines, so it knows where each one is. Keep whole short receipts in the mix too. Then the model knows what a partial receipt looks like, so tiles shouldn't come back empty and fewer junk lines reach `tidy_lines`.
-5. **Train to a new folder** so the shared best weights stay: `python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_long` (~35 min for 430 receipts on an RTX 2080 Ti; longer with more). Validation loss is lowest early and then rises, so watch it.
-6. **Score on the same test set:** `baseline.py --auto` (and plain, to see the whole-photo reading), then `chain_eval.py` on each predictions folder. Compare **usable now** on food items against the auto-mode table above. Replace the shared weights only if it's clearly better, and upload the new folder to the Drive with a `README.txt` saying what changed.
-7. **Label more real Walmart Canada receipts** (30 to 50) in a `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`, especially long ones. Black out card numbers and the TC# first. Every new receipt goes in test or train, never both.
+1. **Label more real Walmart Canada receipts** (30 to 50) in a `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`, especially long ones. Black out card numbers and the TC# first. Every new receipt goes in test or train, never both. Auto mode already reads every test item, so the test set is too small to show whether training helps.
+2. **Then retrain and compare** with `--long` tiles in the mix (above): train to a new folder, score with `baseline.py --auto` and `chain_eval.py`, and replace the shared weights only if **usable now** is clearly better. Upload a new folder to the Drive with a `README.txt` saying what changed.
 
 ## Next (app)
 1. Run the model inside `POST /receipts` with `read_auto` (tiles when tall, junk dropped), falling back to the sample receipt when the weights aren't there.
