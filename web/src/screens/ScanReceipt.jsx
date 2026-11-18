@@ -4,6 +4,15 @@ import { api } from '../api/client'
 
 const GUIDE_LINES = [120, 194, 160, 194, 140, 194, 170, 100]
 
+// How to take a photo the receipt reader reads well (it was trained on flat, cropped receipts).
+const PHOTO_TIPS = [
+  'Lay the receipt flat on a dark table, not in your hand.',
+  'Hold your phone straight above it, so the receipt fills the frame side to side.',
+  'Use good light with no shadows. Skip the flash if it makes a shiny spot.',
+  'Long receipt? Still take one photo of the whole thing, without folding it.',
+  'Tap the item lines to focus before you take the photo.',
+]
+
 // 02 Scan receipt
 // MVP: the shutter opens the phone camera through a file input (capture="environment").
 // A live getUserMedia viewfinder can replace this later.
@@ -12,6 +21,7 @@ export default function ScanReceipt() {
   const cameraInput = useRef(null)
   const uploadInput = useRef(null)
   const [busy, setBusy] = useState(false)
+  const [showTips, setShowTips] = useState(false)
 
   async function handleFile(e) {
     const file = e.target.files?.[0]
@@ -33,17 +43,32 @@ export default function ScanReceipt() {
         </button>
       </div>
 
-      <div className="flex h-[420px] w-[250px] max-w-full flex-col gap-3 rounded-xl border-2 border-dashed border-white bg-white/6 px-7 pt-8">
-        {GUIDE_LINES.map((w, i) => (
-          <span key={i} className="h-1.5 rounded-full bg-white/18" style={{ width: w }} />
-        ))}
-      </div>
+      {showTips ? (
+        // Shown in the frame's place so the shutter stays on screen.
+        <section
+          aria-label="Photo tips"
+          className="w-full rounded-card bg-white/10 px-5 py-4 text-left text-[14px]"
+        >
+          <h2 className="mb-2 font-semibold">For a photo that reads well</h2>
+          <ul className="flex list-disc flex-col gap-1.5 pl-5">
+            {PHOTO_TIPS.map((tip) => (
+              <li key={tip}>{tip}</li>
+            ))}
+          </ul>
+        </section>
+      ) : (
+        <div className="flex h-[420px] w-[250px] max-w-full flex-col gap-3 rounded-xl border-2 border-dashed border-white bg-white/6 px-7 pt-8">
+          {GUIDE_LINES.map((w, i) => (
+            <span key={i} className="h-1.5 rounded-full bg-white/18" style={{ width: w }} />
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-col items-center gap-1 text-center">
         <p className="text-base font-semibold">
           {busy ? 'Reading receipt…' : 'Fit the whole receipt in the frame'}
         </p>
-        <p className="text-[13px] text-scan-muted">Works best with receipts that print UPCs</p>
+        <p className="text-[13px] text-scan-muted">Flat on a table, phone straight above it</p>
       </div>
 
       <div className="mt-auto flex w-full items-center justify-between px-6">
@@ -63,9 +88,14 @@ export default function ScanReceipt() {
         >
           <img src="/icons/shutter.svg" alt="" className="absolute -inset-[8.33%] size-[116.67%]" />
         </button>
-        <Link to="/app/scan/loose" className="text-[15px] font-medium">
+        <button
+          type="button"
+          aria-expanded={showTips}
+          onClick={() => setShowTips((open) => !open)}
+          className="text-[15px] font-medium"
+        >
           Tips
-        </Link>
+        </button>
       </div>
 
       <input
