@@ -18,8 +18,8 @@ ML_DIR = Path(__file__).resolve().parents[1]
 
 
 def main() -> None:
-    # Ultralytics reads the dataset `path` in data.yaml (and writes `project`) relative to the
-    # current folder, so always work from ml/, wherever the script was started.
+    # Ultralytics reads the dataset `path` in data.yaml relative to the current folder, so always
+    # work from ml/, wherever the script was started.
     os.chdir(ML_DIR)
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", default="grocery_detector/data.yaml")
@@ -34,9 +34,12 @@ def main() -> None:
         data=args.data,
         epochs=args.epochs,
         imgsz=args.imgsz,
-        project="weights/grocery_detector",
+        # Absolute on purpose: Ultralytics 8.4 nests a relative project under runs/detect/, which
+        # misses the ml/weights folder (a Drive symlink on Colab).
+        project=str(ML_DIR / "weights" / "grocery_detector"),
         name="run",
     )
+    print(f"Saved to {model.trainer.save_dir}")
     metrics = model.val()
     print(f"mAP50-95: {metrics.box.map:.3f}  mAP50: {metrics.box.map50:.3f}")
 
