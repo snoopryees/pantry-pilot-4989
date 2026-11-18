@@ -24,6 +24,7 @@ def test_receipt_stub():
     res = client.post("/receipts", files={"image": ("r.jpg", b"\xff\xd8\xff", "image/jpeg")})
     assert res.status_code == 200
     receipt = res.json()
+    assert receipt["sample"] is True  # no reader in tests, so it's the sample: can't be saved
     assert receipt["store"] == "Walmart"
     assert receipt["purchasedOn"] == date.today().isoformat()
     lines = receipt["needsReview"] + receipt["matched"]

@@ -23,6 +23,8 @@ class Settings(BaseSettings):
 
     allowed_origins: str = "http://localhost:5173,https://localhost:5173"
     off_user_agent: str = "PantryPilot/0.1 (BCIT COMP 4989 student project)"
+    # The receipt reader's weights folder. Empty = ml/weights/receipt_reader_synth_clean.
+    receipt_model_dir: str = ""
     database_url: str = f"sqlite:///{DEFAULT_DATABASE_PATH.as_posix()}"
 
     # Web Push (VAPID). The public key goes to browsers; the private key signs each push and

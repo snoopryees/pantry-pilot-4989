@@ -1,0 +1,124 @@
+"""Receipt lines -> pantry items, with Open Food Facts and the name decoder faked."""
+
+import asyncio
+from datetime import date
+
+import pytest
+
+from app.services import receipt_pipeline
+from app.services.name_decode import DecodedName
+from app.services.receipt_codes import parse_receipt_code
+from app.services.receipt_pipeline import build_receipt
+from app.services.receipt_reader import ReadLine, split_line
+
+TODAY = date(2026, 11, 18)
+
+MILK = parse_receipt_code("068700122000", "walmart_ca").value  # check digit rebuilt
+
+
+# Open Food Facts, keyed by printed code (the pipeline looks up the rebuilt barcode).
+PRODUCTS = {
+    parse_receipt_code(printed, "walmart_ca").value: product
+    for printed, product in {
+        "068700122000": {"product_name": "3.25% homogenized milk", "categories_tags": ["en:milks"]},
+        "627735266060": {"product_name": "100% Whole Wheat Bread"},
+        "627735999990": {"product_name": "Chicken thighs"},
+    }.items()
+}
+
+
+@pytest.fixture
+def asked(monkeypatch) -> list[list[str]]:
+    """Fake Open Food Facts and the decoder; returns the names each decode call was given."""
+    calls: list[list[str]] = []
+
+    def food(name: str, storage: str = "pantry") -> DecodedName:
+        return DecodedName(name=name, storage=storage, food=True)
+
+    plain = {
+        "3.25% homogenized milk": food("homogenized milk", "fridge"),
+        "100% Whole Wheat Bread": food("whole wheat bread"),
+        "Chicken thighs": food("chicken thighs", "fridge"),
+        "VIENNA SAUS": food("vienna sausages"),
+        "BANANAS": food("bananas"),
+        "GV MUG": DecodedName(name="mug", storage="pantry", food=False),
+    }
+
+    async def lookup(upc, client=None):
+        return PRODUCTS.get(upc)
+
+    async def decode(names):
+        calls.append(names)
+        return [plain.get(name) for name in names]
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    monkeypatch.setattr(receipt_pipeline, "decode_names", decode)
+    return calls
+
+
+def build(lines: list[ReadLine]):
+    return asyncio.run(build_receipt(lines, TODAY))
+
+
+def by_name(receipt) -> dict:
+    return {line.name: line for line in receipt.needs_review + receipt.matched}
+
+
+def test_split_line_takes_the_last_code():
+    assert split_line("TOMATO 057836021900", "1.47") == ReadLine("TOMATO", "057836021900", "1.47")
+    assert split_line("BANANAS", "0.26") == ReadLine("BANANAS", "", "0.26")
+
+
+def test_a_walmart_receipt_becomes_pantry_items(asked):
+    receipt = build(
+        [
+            ReadLine("DL HOMO MILK", "068700122000", "3.04"),
+            ReadLine("GV WHEAT BRD", "627735266060", "2.48"),
+            ReadLine("BANANAS", "000000040110", "0.26"),
+            ReadLine("VIENNA SAUS", "063100006190", "1.47"),
+            ReadLine("BC DEPOSIT", "400317500350", "0.10"),
+            ReadLine("GV MUG", "628915000010", "4.97"),
+        ]
+    )
+    items = by_name(receipt)
+    assert receipt.store == "Walmart" and receipt.purchased_on == TODAY and not receipt.sample
+    assert receipt.items_read == 5  # the deposit isn't an item
+    assert "Mug" not in items  # not food
+
+    milk = items["Homogenized milk"]
+    assert (milk.storage, milk.upc, milk.source) == ("fridge", MILK, "upc")
+    assert milk in receipt.matched or milk.review == "date"
+    assert items["Whole wheat bread"] in receipt.matched
+    assert items["Bananas"].source == "plu"
+    # Not on Open Food Facts: the decoded name is a guess, so the user checks it.
+    sausages = items["Vienna sausages"]
+    assert sausages.review == "name" and "VIENNA SAUS" in sausages.note
+    for line in receipt.needs_review + receipt.matched:
+        assert line.best_before is not None
+    # One decode call for the whole receipt: product names where known, receipt names otherwise.
+    assert asked == [
+        ["3.25% homogenized milk", "100% Whole Wheat Bread", "BANANAS", "VIENNA SAUS", "GV MUG"]
+    ]
+
+
+def test_an_undecodable_line_keeps_its_receipt_name_for_review(asked):
+    receipt = build([ReadLine("MB FLVR SML", "871802002160", "2.97")])
+    (line,) = receipt.needs_review
+    assert (line.name, line.review, line.storage) == ("MB FLVR SML", "name", "pantry")
+    assert "not in Open Food Facts" in line.note
+
+
+def test_fast_spoiling_food_asks_for_the_package_date(asked):
+    receipt = build([ReadLine("CHKN THIGHS", "627735999990", "8.12")])
+    (line,) = receipt.needs_review
+    assert (line.name, line.storage, line.review) == ("Chicken thighs", "fridge", "date")
+
+
+def test_open_food_facts_failing_still_decodes_names(asked, monkeypatch):
+    async def down(upc, client=None):
+        raise TimeoutError
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", down)
+    receipt = build([ReadLine("GV WHEAT BRD", "627735266060", "2.48")])
+    assert receipt.items_read == 1
+    assert asked == [["GV WHEAT BRD"]]

@@ -61,6 +61,13 @@ def no_real_llm(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_receipt_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never load the real receipt model in tests, even where it's installed: /receipts gives the
+    sample receipt. Pipeline tests call build_receipt with made-up lines instead."""
+    monkeypatch.setattr("app.services.receipt_reader.available", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def fresh_off_cache() -> Iterator[None]:
     """Each test starts with an empty Open Food Facts cache, so answers don't leak between tests."""
     openfoodfacts.clear_cache()
