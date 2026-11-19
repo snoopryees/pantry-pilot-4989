@@ -30,7 +30,7 @@ MAX_REVISIONS = 3
 PLAN_DAYS = 7
 MAX_PROMPT_ITEMS = 40  # keeps the prompt small for the local Ollama model
 MAX_RECIPE_INGREDIENTS = 12  # per recipe in the prompt
-MAX_PROMPT_RECIPES = 8
+MAX_PROMPT_RECIPES = 12
 MAX_STEPS = 12  # per meal, so one odd recipe can't fill the screen
 
 

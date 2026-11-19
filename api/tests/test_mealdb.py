@@ -233,9 +233,33 @@ def test_only_a_few_areas_are_searched(monkeypatch, requests):
     monkeypatch.setattr(mealdb, "_get", fake_get)
     mealdb.recipe_ids_for_area.cache_clear()
 
-    mealdb.find_recipes([], cuisines=["mediterranean", "thai", "indian"])
+    mealdb.find_recipes([], cuisines=["mediterranean", "thai", "indian", "french", "italian"])
 
-    assert areas == ["Greek", "Spanish", "Moroccan", "Turkish"]
+    # Eight areas are liked, but only MAX_AREAS are searched, chosen at random.
+    assert len(areas) == len(set(areas)) == mealdb.MAX_AREAS
+    assert set(areas) <= {
+        "Greek",
+        "Spanish",
+        "Moroccan",
+        "Turkish",
+        "Thai",
+        "Indian",
+        "French",
+        "Italian",
+    }
+
+
+def test_more_recipes_than_we_take_are_chosen_at_random(monkeypatch):
+    ids = [str(n) for n in range(1, 21)]
+
+    taken = {tuple(mealdb._pick(ids, 5)) for _ in range(30)}
+
+    assert all(len(group) == 5 and len(set(group)) == 5 for group in taken)
+    assert len(taken) > 1  # not always the first five
+
+
+def test_fewer_recipes_than_we_take_are_all_kept_in_order():
+    assert mealdb._pick(["a", "b", "c"], 5) == ["a", "b", "c"]
 
 
 @pytest.mark.parametrize(

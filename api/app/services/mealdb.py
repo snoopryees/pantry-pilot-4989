@@ -9,6 +9,7 @@ Successful calls are cached for the life of the server. A network problem return
 the planner still works offline, and isn't cached, so recipes come back once the network does.
 """
 
+import random
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -83,7 +84,7 @@ CUISINE_AREAS: dict[str, tuple[str, ...]] = {
     "middle eastern": ("Egyptian", "Turkish"),
     "north american": ("American", "Canadian"),
 }
-MAX_AREAS = 4  # areas searched per plan, to keep the number of requests small
+MAX_AREAS = 6  # areas searched per plan, to keep the number of requests small
 
 
 def areas_for(cuisines: list[str] | tuple[str, ...]) -> list[str]:
@@ -175,12 +176,21 @@ def _pantry_overlap(rec: Recipe, pantry_words: list[set[str]]) -> int:
     return sum(1 for item in pantry_words if any(item & r for r in recipe_words))
 
 
+def _pick(options: list[str] | tuple[str, ...], count: int) -> list[str]:
+    """`count` of the options, chosen at random when there are more than that, else all of them
+    in their order. TheMealDB lists recipes in a fixed order, so taking the first few would
+    offer the same ones every time."""
+    if len(options) <= count:
+        return list(options)
+    return random.sample(list(options), count)
+
+
 def find_recipes(
     ranked_names: list[str],
     cuisines: list[str] | tuple[str, ...] = (),
     items_to_search: int = 5,
-    per_item: int = 3,
-    per_area: int = 2,
+    per_item: int = 5,
+    per_area: int = 3,
     limit: int | None = 8,
 ) -> list[Recipe]:
     """Recipes for the soonest-expiring pantry items and from the user's favourite cuisines.
@@ -188,7 +198,9 @@ def find_recipes(
     Using up food comes first, so cuisines are a hint, not a filter: recipes that use something
     in the pantry rank above those that don't, then a favourite cuisine comes first, then the
     recipe using the most pantry items. `ranked_names` must already be sorted soonest-expiring
-    first. Only a few items and areas are searched, to keep the number of requests small.
+    first. Only a few items and areas are searched, to keep the number of requests small. When
+    TheMealDB has more recipes for an item or area than we take, a random few are taken, so
+    asking again gives different suggestions instead of always the first ones in its list.
     `limit=None` returns everything found. Allergies and diets are not checked here: see
     graph.suitable_recipes.
     """
@@ -202,10 +214,10 @@ def find_recipes(
             for query in ingredient_queries(name):
                 ids = recipe_ids_for(query)
                 if ids:
-                    wanted.extend(ids[:per_item])
+                    wanted.extend(_pick(ids, per_item))
                     break  # the most specific query that worked is enough
-        for area in liked_areas[:MAX_AREAS]:
-            wanted.extend(recipe_ids_for_area(area)[:per_area])
+        for area in _pick(liked_areas, MAX_AREAS):
+            wanted.extend(_pick(recipe_ids_for_area(area), per_area))
     except FETCH_ERRORS:
         pass  # TheMealDB is unreachable: plan with the recipes found so far, maybe none
 
