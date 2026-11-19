@@ -12,12 +12,14 @@ import argparse
 import json
 import math
 import re
+from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
-import torch
 from PIL import Image
-from transformers import DonutProcessor, VisionEncoderDecoderModel
+
+# torch and transformers are imported where the model is used, so the line helpers below
+# (tiles, joining, tidying) load without them: the API's tests run them with no torch installed.
 
 MODEL_ID = "naver-clova-ix/donut-base-finetuned-cord-v2"
 TASK_PROMPT = "<s_cord-v2>"
@@ -29,6 +31,9 @@ def load_model(model_id: str = MODEL_ID):
     `model_id` is a Hugging Face id or a folder saved by train.py, whose task_prompt.txt says
     which token starts its output.
     """
+    import torch
+    from transformers import DonutProcessor, VisionEncoderDecoderModel
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     processor = DonutProcessor.from_pretrained(model_id)
     model = VisionEncoderDecoderModel.from_pretrained(model_id).to(device)
@@ -38,26 +43,28 @@ def load_model(model_id: str = MODEL_ID):
     return processor, model, device, task_prompt or TASK_PROMPT
 
 
-@torch.no_grad()
 def read_receipt(
     image: Image.Image, processor, model, device: str, task_prompt: str = TASK_PROMPT
 ) -> dict:
     """Donut's parse of one receipt image, as JSON (CORD: menu, sub_total, total; ours: items)."""
+    import torch
+
     pixel_values = processor(image.convert("RGB"), return_tensors="pt").pixel_values.to(device)
     decoder_input_ids = processor.tokenizer(
         task_prompt, add_special_tokens=False, return_tensors="pt"
     ).input_ids.to(device)
 
-    outputs = model.generate(
-        pixel_values,
-        decoder_input_ids=decoder_input_ids,
-        max_length=model.decoder.config.max_position_embeddings,
-        pad_token_id=processor.tokenizer.pad_token_id,
-        eos_token_id=processor.tokenizer.eos_token_id,
-        use_cache=True,
-        bad_words_ids=[[processor.tokenizer.unk_token_id]],
-        return_dict_in_generate=True,
-    )
+    with torch.no_grad():
+        outputs = model.generate(
+            pixel_values,
+            decoder_input_ids=decoder_input_ids,
+            max_length=model.decoder.config.max_position_embeddings,
+            pad_token_id=processor.tokenizer.pad_token_id,
+            eos_token_id=processor.tokenizer.eos_token_id,
+            use_cache=True,
+            bad_words_ids=[[processor.tokenizer.unk_token_id]],
+            return_dict_in_generate=True,
+        )
 
     sequence = processor.batch_decode(outputs.sequences)[0]
     sequence = sequence.replace(processor.tokenizer.eos_token, "").replace(
@@ -78,9 +85,12 @@ CODE = re.compile(r"\d{8,}")
 # Words from receipt headers, totals and the card-payment block, never from an item name.
 NOT_ITEM = re.compile(
     r"\b(AID|TC#?|TERMINAL|APPROVED|APPROVAL|INTERAC|VISA|MASTERCARD|MCARD|DEBIT|CREDIT|"
-    r"CHEQUING|TEND|SUBTOTAL|TOTAL|GST|PST|HST|RRN|AUTH|ACCOUNT|SOLD|REGULATIONS|CHANGE DUE)\b",
+    r"CHEQUING|TEND|SUBTOTAL|TOTAL|GST|PST|HST|RRN|AUTH|ACCOUNT|SOLD|REGULATIONS|CHANGE DUE|"
+    r"PIN|VERIFIED|PURCHASE|RECORD|THANK)\b",
     re.IGNORECASE,
 )
+# The purchase date in the footer: Walmart Canada prints MM/DD/YY ("11/11/26 09:08:20").
+RECEIPT_DATE = re.compile(r"(?<!\d)(\d{2})/(\d{2})/(\d{2})(?!\d)")
 
 
 def tile_boxes(
@@ -101,35 +111,105 @@ def tile_boxes(
 
 
 def _menu_lines(parsed) -> list[dict]:
+    """The item lines in a parse. Usually {"menu": [...]}, but on some tiles the model answers
+    with the lines themselves ([{"nm", "price"}, ...]); those used to be dropped, which lost 9
+    lines of a 34-item receipt."""
     blocks = parsed if isinstance(parsed, list) else [parsed]
     lines = []
     for block in blocks:
-        if isinstance(block, dict):
-            menu = block.get("menu", [])
+        if not isinstance(block, dict):
+            continue
+        if "menu" in block:
+            menu = block["menu"]
             lines += [line for line in (menu if isinstance(menu, list) else [menu]) if line]
+        elif "nm" in block:
+            lines.append(block)
     return lines
 
 
+def _similar(a: str, b: str) -> float:
+    return SequenceMatcher(None, a, b).ratio()
+
+
 def _same_line(a: dict, b: dict) -> bool:
-    """The same printed line read twice (once per tile): same price, similar text."""
+    """The same printed line read twice (once per tile): same price, similar text.
+
+    With a code on both, the code and the name must each be similar: "GV PMOZZ 627735276330" and
+    "GV 3CHS BLD 627735276440" (both $4.98, next to each other) share most of their characters
+    through the code alone, but are two products.
+    """
     if str(a.get("price", "")).strip() != str(b.get("price", "")).strip():
         return False
-    return SequenceMatcher(None, str(a.get("nm", "")), str(b.get("nm", ""))).ratio() >= 0.6
+    text_a, text_b = str(a.get("nm", "")), str(b.get("nm", ""))
+    code_a, code_b = CODE.search(text_a), CODE.search(text_b)
+    name_a, name_b = CODE.sub("", text_a).strip(), CODE.sub("", text_b).strip()
+    if code_a and code_b:
+        return _similar(code_a[0], code_b[0]) >= 0.8 and _similar(name_a, name_b) >= 0.6
+    # A code on one side only (cut off at a tile's edge): the names decide.
+    return _similar(name_a, name_b) >= 0.6
 
 
-def _overlap(merged: list[dict], lines: list[dict]) -> int:
-    """How many of `lines` repeat what's already in `merged` (the part both tiles saw).
+MAX_SKIPS = 2  # lines one tile has and the other doesn't, within one overlap
 
-    The new tile's first lines are lined up against every position in `merged`, earliest
-    first, and must match all the way to its end. A tile can start before the previous one's
-    last line, and can miss a line the previous one read (one of four POK CARDS), so the
-    repeat isn't always the end of `merged`.
+
+def _align(merged: list[dict], start: int, lines: list[dict], max_skips: int) -> list | None:
+    """`merged` with `lines` joined on, if `lines` repeats `merged` from `start` to its end.
+
+    Up to `max_skips` lines may be in one tile and not the other. A line that's the same as the
+    one before it is a stutter (the model read it twice) and is kept once; any other is a line
+    one tile missed, and is kept.
     """
-    for start in range(len(merged)):
-        k = min(len(merged) - start, len(lines))
-        if k and all(_same_line(a, b) for a, b in zip(merged[start : start + k], lines[:k])):
-            return k
-    return 0
+    out = merged[:start]
+    i, j, skips = start, 0, 0
+    while i < len(merged) and j < len(lines):
+        a, b = merged[i], lines[j]
+        if _same_line(a, b):
+            out.append(a)
+            i, j = i + 1, j + 1
+            continue
+        skips += 1
+        if skips > max_skips:
+            return None
+        if j + 1 < len(lines) and _same_line(a, lines[j + 1]):
+            if not (out and _same_line(out[-1], b)):
+                out.append(b)  # the earlier tiles missed it
+            j += 1
+        elif i + 1 == len(merged) or _same_line(merged[i + 1], b):
+            if not (out and _same_line(out[-1], a)):
+                out.append(a)  # this tile missed it
+            i += 1
+        else:
+            return None
+    return out + merged[i:] + lines[j:]
+
+
+def _join(merged: list[dict], lines: list[dict]) -> list[dict]:
+    """The lines so far with a new tile's lines added, the part both tiles saw kept once.
+
+    The new tile's first line is lined up against every position in `merged`, and the rest must
+    match to the end of `merged` (or of the tile). An exact run is preferred, so real repeats
+    (two MUSHROOM lines) stay; then one with a stutter or a missed line. If nothing lines up,
+    the tiles didn't overlap on any line and the new lines are all added.
+    """
+    for max_skips in (0, MAX_SKIPS):
+        for start in range(len(merged)):
+            if lines and _same_line(merged[start], lines[0]):
+                joined = _align(merged, start, lines, max_skips)
+                if joined is not None:
+                    return joined
+    return merged + lines
+
+
+def find_date(lines: list[dict]) -> str | None:
+    """The receipt's date ("2026-11-11") from the first MM/DD/YY in its raw lines, or None."""
+    for line in lines:
+        text = f"{line.get('nm', '')} {line.get('price', '')}"
+        for month, day, year in RECEIPT_DATE.findall(text):
+            try:
+                return date(2000 + int(year), int(month), int(day)).isoformat()
+            except ValueError:
+                continue
+    return None
 
 
 def read_tiled(
@@ -143,14 +223,14 @@ def read_tiled(
     """Read a tall receipt in overlapping tiles and join the menu lines (CORD-format models).
 
     The run of lines at the start of a tile that repeats the end of the lines so far is kept
-    once. Matching the whole run keeps real repeats (two MUSHROOM lines) and allows one tile
-    to misread a letter the other got right.
+    once (see _join). Matching the whole run keeps real repeats (two MUSHROOM lines) and allows
+    one tile to misread a letter the other got right.
     """
     image = image.convert("RGB")
     merged: list[dict] = []
     for box in tile_boxes(*image.size, overlap=overlap):
         lines = _menu_lines(read_receipt(image.crop(box), processor, model, device, task_prompt))
-        merged += lines[_overlap(merged, lines) :]
+        merged = _join(merged, lines)
     return {"menu": merged}
 
 
@@ -173,9 +253,11 @@ def tidy_lines(lines: list[dict]) -> list[dict]:
 
 def read_auto(image: Image.Image, processor, model, device: str, task_prompt: str = TASK_PROMPT):
     """What the app should run: whole when the receipt fits one tile, tiles with half overlap
-    when it's tall, then tidy_lines."""
+    when it's tall, then tidy_lines. "date" is the receipt's date (find_date), read from the
+    footer lines before tidy_lines drops them."""
     parsed = read_tiled(image, processor, model, device, task_prompt, overlap=AUTO_OVERLAP)
-    return {"menu": tidy_lines(_menu_lines(parsed))}
+    lines = _menu_lines(parsed)
+    return {"menu": tidy_lines(lines), "date": find_date(lines)}
 
 
 def main() -> None:

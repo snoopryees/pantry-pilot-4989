@@ -192,6 +192,16 @@ Scored on the 8 Drive test receipts (our 3, Allen's 3, Jonathan's 1, Anthony's 1
 
 - **A tie.** The one item apart is a dropped digit in one onion code on `walmart-allen-3`. Read whole, the long-trained model still reads 0 of 34 on that receipt (it never saw a whole long receipt, by design). The shared weights stay `receipt_reader_synth_clean`.
 - With auto mode already reading every test item, the test set can't show a gain from training. More real receipts come first.
+
+## Tiles that looked empty, and the join (2026-11-19)
+A phone photo of `walmart-allen-3`, cropped in the app and read with `receipt_reader_synth_clean`, came back with 25 of 34 lines: the 9 from GV PMOZZ to TOMATO HH were missing. Two middle tiles *were* read correctly, but the model answered with the lines themselves (`[{"nm", "price"}, ...]`) instead of `{"menu": [...]}`, and `_menu_lines` only looked under `"menu"`. Fixed in `try_cord_v2.py`:
+- **`_menu_lines`** keeps bare line dicts too.
+- **`_join`** (was `_overlap`): with those lines back, tile 2 had read PERSIMMON twice, and that one stutter made the old "match all the way to the end" rule fail, so 11 lines were added twice. The join now allows up to 2 lines that one tile has and the other doesn't; a line that repeats the one before it is a stutter and is kept once, anything else was missed by one tile and is kept. An exact run is tried first, so real repeats (2× MUSHROOM, 2× VIENNA SAUS) stay.
+- **`_same_line`** compares code and name separately when both lines have a code: GV PMOZZ `627735276330` and GV 3CHS BLD `627735276440` (both $4.98, next to each other) used to count as the same line through the shared digits.
+- **`find_date`**: `read_auto` also returns the receipt's date (the first `MM/DD/YY` in the raw lines, before `tidy_lines` drops the footer), and the API counts best-before dates from it. The model reads the footer unreliably (the date on 3 of 6 slightly different crops of this receipt: it often stops after `AUTH #`), so when it's missing the API falls back to the scan day.
+- `NOT_ITEM` also drops `PIN`, `VERIFIED`, `PURCHASE`, `RECORD` and `THANK` lines.
+
+Same photo after the fix: 34 of 34 lines, no duplicates, both real repeats kept. torch and transformers are now imported inside `load_model` / `read_receipt`, so the API's tests (`api/tests/test_receipt_tiles.py`) run these helpers without torch.
 - Open Food Facts can take 25 s or more per lookup, longer than the API client's 10 s timeout. If `chain_eval.py` fails with `ReadTimeout`, rerun it: answers are cached, so each run gets further.
 
 ## Next (training)
