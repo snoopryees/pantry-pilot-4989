@@ -18,6 +18,7 @@ const plural = (n, one, many) => (n === 1 ? one : many)
 
 /** A line whose code wasn't found and that the user hasn't named yet. It can't be added. */
 const needsName = (line) => line.review === 'name' && !line.named
+const UNKNOWN_ITEM = 'Unknown item' // what the API calls a line it couldn't name at all
 
 function lineDisplay(line, purchasedOn) {
   if (line.removed)
@@ -42,10 +43,10 @@ function lookSummary(lines) {
   const toName = lines.filter((l) => needsName(l) && !l.removed).length
   const spoilFast = lines.filter((l) => l.review === 'date' && !l.removed).length
   const parts = []
+  // A name to check is a guess from the receipt's short name, or one that couldn't be read.
   if (toName) {
     parts.push(
-      plural(toName, "1 product code wasn't", `${toName} product codes weren't`) +
-        ' in Open Food Facts.',
+      plural(toName, '1 name to check', `${toName} names to check`) + '. Tap one to confirm it.',
     )
   }
   if (spoilFast)
@@ -55,7 +56,8 @@ function lookSummary(lines) {
 
 /** Rename a line, or leave it off the pantry. */
 function EditLineSheet({ line, onRename, onToggleRemoved, onClose }) {
-  const [name, setName] = useState(needsName(line) ? '' : line.name)
+  // A guessed name ("Vienna sausages") starts filled in, so confirming it is just Save.
+  const [name, setName] = useState(line.name === UNKNOWN_ITEM ? '' : line.name)
 
   function submit(e) {
     e.preventDefault()

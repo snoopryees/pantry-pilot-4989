@@ -114,6 +114,37 @@ def test_fast_spoiling_food_asks_for_the_package_date(asked):
     assert (line.name, line.storage, line.review) == ("Chicken thighs", "fridge", "date")
 
 
+def test_a_misread_deposit_is_dropped_but_an_unknown_food_line_stays(asked):
+    receipt = build(
+        [
+            ReadLine("BC IMPPOSIT", "40031750035", "0.10"),  # a deposit, misread past the filter
+            ReadLine("MB FLVR SML", "871802002160", "2.97"),
+        ]
+    )
+    assert [line.name for line in receipt.needs_review + receipt.matched] == ["MB FLVR SML"]
+
+
+def test_a_short_code_matching_an_unrelated_product_is_ignored(asked, monkeypatch):
+    async def lookup(upc, client=None):
+        return {"product_name": "Dish soap"}  # what the misread code happens to be
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    # 11 digits: a digit was dropped, and the product shares no word with the line.
+    receipt = build([ReadLine("VIENNA SAUS", "06310000619", "1.47")])
+    (line,) = receipt.needs_review
+    assert line.name == "Vienna sausages"  # named from the receipt, not "Dish soap"
+    assert asked == [["VIENNA SAUS"]]
+
+
+def test_a_short_code_is_trusted_when_the_names_agree(asked, monkeypatch):
+    async def lookup(upc, client=None):
+        return {"product_name": "Vienna Sausage"}
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    build([ReadLine("VIENNA SAUS", "06310000619", "1.47")])
+    assert asked == [["Vienna Sausage"]]
+
+
 def test_slow_open_food_facts_runs_out_of_time_but_names_still_decode(asked, monkeypatch):
     async def slow(upc, client=None):
         await asyncio.sleep(60)

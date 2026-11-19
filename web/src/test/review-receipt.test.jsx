@@ -197,6 +197,7 @@ describe('Review receipt', () => {
     expect(screen.getByText('Milk 2%, 4 L')).toBeInTheDocument()
     expect(screen.getByText('Butter')).toBeInTheDocument()
     expect(screen.getByText('1 item needs a quick look')).toBeInTheDocument()
+    expect(screen.getByText('1 name to check. Tap one to confirm it.')).toBeInTheDocument()
     // The unknown item can't be added until it has a name.
     expect(screen.getByRole('button', { name: 'Add 2 items to pantry' })).toBeEnabled()
   })
@@ -265,6 +266,38 @@ describe('Review receipt', () => {
     expect(screen.getByText('This is a sample receipt')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /to pantry$/ })).toBeDisabled()
     expect(bulkBody(fetchMock)).toBeUndefined()
+  })
+})
+
+describe('Guessed names', () => {
+  it('fills in a guessed name, so confirming it is just Save', async () => {
+    const user = userEvent.setup()
+    stubApi()
+    const guessed = {
+      ...line('r1', 'Vienna sausages', {
+        storage: 'pantry',
+        review: 'name',
+        note: 'Read as "VIENNA SAUS". Check the name.',
+      }),
+      bestBefore: addDays(300),
+    }
+    const receipt = {
+      store: 'Walmart',
+      purchasedOn: addDays(0),
+      itemsRead: 1,
+      needsReview: [guessed],
+      matched: [],
+    }
+    const router = createMemoryRouter(routes, {
+      initialEntries: [{ pathname: '/app/scan/review', state: { receipt } }],
+    })
+    render(<RouterProvider router={router} />)
+
+    await user.click(await screen.findByRole('button', { name: /Vienna sausages/ }))
+    const sheet = screen.getByRole('dialog', { name: 'Name this item' })
+    expect(within(sheet).getByLabelText('Name')).toHaveValue('Vienna sausages')
+    await user.click(within(sheet).getByRole('button', { name: 'Save' }))
+    expect(screen.getByRole('button', { name: 'Add 1 item to pantry' })).toBeEnabled()
   })
 })
 

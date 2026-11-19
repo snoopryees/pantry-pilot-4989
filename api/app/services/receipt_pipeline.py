@@ -30,6 +30,8 @@ SPOILS_FAST = "Spoils fast. Add the package date?"
 SPOILS_WITHIN = timedelta(days=3)
 # Bottle deposits, recycling and environmental fees: priced lines that aren't things you bought.
 FEE = re.compile(r"\b(DEPOSIT|CRF|ENVIRO|E-?TOY|FEE|DONATION)\b", re.I)
+JUNK_PRICE = 0.25  # an unreadable line this cheap is a deposit or fee, not food
+FULL_CODE_DIGITS = 12  # UPC-A as Walmart prints it
 LOOKUPS_AT_ONCE = 8
 LOOKUP_BUDGET_SECONDS = 8.0
 
@@ -64,6 +66,29 @@ async def _products(codes: list[ReceiptCode | None]) -> list[dict | None]:
         return [None if task in late else task.result() for task in tasks]
 
 
+def _words(text: str) -> set[str]:
+    return {word for word in re.findall(r"[a-z]+", text.lower()) if len(word) >= 3}
+
+
+def _plausible(line: ReadLine, product: dict) -> bool:
+    """A misread digit can turn a code into a different real product, and Walmart's missing
+    check digit doesn't catch it. Trust the match when the code was printed at its full 12
+    digits, or when the product's name shares a word with the receipt's."""
+    if len(re.sub(r"\D", "", line.code)) == FULL_CODE_DIGITS:
+        return True
+    if _words(line.name) & _words(product.get("product_name") or ""):
+        return True
+    log.info("ignoring Open Food Facts match %r for %r: code misread?", product, line.name)
+    return False
+
+
+def _price(line: ReadLine) -> float:
+    try:
+        return float(line.price.replace("$", ""))
+    except ValueError:
+        return float("inf")  # no readable price: never treated as junk for being cheap
+
+
 async def build_receipt(lines: list[ReadLine], today: date) -> ReceiptResult:
     items = [line for line in lines if (line.name or line.code) and not FEE.search(line.name)]
     # The reader returns item lines only, not the header that names the store, so the codes decide
@@ -71,7 +96,10 @@ async def build_receipt(lines: list[ReadLine], today: date) -> ReceiptResult:
     printed = [line.code for line in items if line.code]
     fmt = code_format(printed) if printed else "default"
     codes = [parse_receipt_code(line.code, fmt) if line.code else None for line in items]
-    products = await _products(codes)
+    products = [
+        product if product and _plausible(line, product) else None
+        for line, product in zip(items, await _products(codes), strict=True)
+    ]
     decoded = await decode_names(
         [
             (p or {}).get("product_name") or line.name
@@ -85,6 +113,8 @@ async def build_receipt(lines: list[ReadLine], today: date) -> ReceiptResult:
     for i, (line, code, product, guess) in enumerate(rows, 1):
         if guess is not None and not guess.food:
             continue
+        if product is None and guess is None and _price(line) <= JUNK_PRICE:
+            continue  # a few cents and unreadable: a misread deposit or fee line (BC IMPPOSIT)
         storage: Storage = guess.storage if guess else "pantry"
         source: Source = "plu" if code and code.kind == "plu" else "upc"
         upc = code.value if code else None
