@@ -10,7 +10,7 @@ wasn't trained on yet, at lower accuracy. The web app uses it when the main mode
 and for a photo the main model found nothing in (web/src/lib/detector.js).
 
 Writes web/public/models/grocery-backup.onnx and grocery-backup.labels.json (the app's labels, by
-index). Both are gitignored like other weights, so each developer exports once. Ultralytics
+index, then the decoys). Both are gitignored like other weights, so each developer exports once. Ultralytics
 downloads the checkpoint (and, for YOLOE, a text encoder) the first time. Restart `npm run dev`
 after exporting.
 
@@ -86,6 +86,32 @@ PROMPTS: dict[str, str] = {
     "celery": "celery",
 }
 
+# Foods the app doesn't stock, asked for too so they don't get the nearest pantry name (a coconut
+# called "sweet potato"). The web app drops them: their labels ("decoy:coconut") aren't in
+# FOOD_LABELS. web/src/lib/yolo.js keeps one name per object, so a decoy can win an object.
+DECOYS: list[str] = [
+    "coconut",
+    "dragon fruit",
+    "star fruit",
+    "kiwano horned melon",
+    "rambutan",
+    "lychee",
+    "longan",
+    "snake fruit",
+    "persimmon",
+    "fig",
+    "jackfruit",
+    "durian",
+    "cherries",
+    "blueberries",
+    "raspberries",
+    "tangerine",
+    "bottle",
+    "can",
+    "box",
+    "bag",
+]
+
 END_TO_END_MIN_FIELDS = 6  # x1, y1, x2, y2, score, class (+ mask numbers): FIELDS in yolo.js
 
 
@@ -124,8 +150,8 @@ def main() -> None:
     parser.add_argument("--imgsz", type=int, default=640, help="must match INPUT_SIZE in yolo.js")
     args = parser.parse_args()
 
-    labels = list(PROMPTS)
-    model = load(args.weights, [PROMPTS[label] for label in labels])
+    labels = [*PROMPTS, *(f"decoy:{name}" for name in DECOYS)]
+    model = load(args.weights, [*PROMPTS.values(), *DECOYS])
     # nms=False keeps YOLOE-26's end-to-end head. Older models ignore it and give the raw output.
     onnx_path = Path(
         model.export(format="onnx", imgsz=args.imgsz, dynamic=False, simplify=True, nms=False)
@@ -139,7 +165,8 @@ def main() -> None:
     shutil.copy(onnx_path, OUT_DIR / "grocery-backup.onnx")
     (OUT_DIR / "grocery-backup.labels.json").write_text(json.dumps(labels), encoding="utf-8")
     print(
-        f"Wrote {OUT_DIR / 'grocery-backup.onnx'} ({len(labels)} foods, output {shape}, "
+        f"Wrote {OUT_DIR / 'grocery-backup.onnx'} ({len(PROMPTS)} foods + {len(DECOYS)} decoys, "
+        f"output {shape}, "
         f"{(OUT_DIR / 'grocery-backup.onnx').stat().st_size / 1e6:.0f} MB)"
     )
 

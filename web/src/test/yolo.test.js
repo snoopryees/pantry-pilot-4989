@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decode, letterbox, nms, toInput } from '../lib/yolo'
+import { decode, letterbox, nms, oneLabelPerBox, toInput } from '../lib/yolo'
 
 const LABELS = ['apple', 'banana']
 
@@ -109,7 +109,7 @@ describe('decode, raw output with NMS', () => {
       [100, 100, 80, 80, 0.7, 0],
       [104, 102, 80, 80, 0.9, 0], // same apple, more confident
       [400, 400, 80, 80, 0.8, 0], // another apple
-      [102, 100, 80, 80, 0, 0.6], // a banana in the same place is a different thing
+      [140, 100, 80, 80, 0, 0.6], // a banana partly over the apple is a different thing
       ...empty,
     ])
     const found = decode(data, dims, LABELS, fit, 640, 640, 0.35)
@@ -131,5 +131,32 @@ describe('nms', () => {
   it('keeps the most confident of overlapping boxes', () => {
     const box = (score, x) => ({ label: 'apple', score, x1: x, y1: 0, x2: x + 10, y2: 10 })
     expect(nms([box(0.5, 0), box(0.9, 1), box(0.7, 50)]).map((b) => b.score)).toEqual([0.9, 0.7])
+  })
+})
+
+describe('oneLabelPerBox', () => {
+  const box = (label, score, x) => ({ label, score, x1: x, y1: 0, x2: x + 100, y2: 100 })
+
+  it('keeps the most confident name when one object gets several', () => {
+    const kept = oneLabelPerBox([
+      box('papaya', 0.5, 0),
+      box('pumpkin', 0.64, 1),
+      box('apple', 0.9, 300),
+    ])
+    expect(kept.map((b) => b.label)).toEqual(['apple', 'pumpkin'])
+  })
+
+  it('keeps different foods that only partly overlap', () => {
+    const kept = oneLabelPerBox([box('onion', 0.8, 0), box('potato', 0.7, 40)])
+    expect(kept.map((b) => b.label)).toEqual(['onion', 'potato'])
+  })
+})
+
+describe('decode keeps one name per object', () => {
+  it('drops a second food name on the same box (end-to-end output)', () => {
+    const fit = letterbox(640, 640)
+    const data = new Float32Array([100, 100, 200, 200, 0.7, 0, 100, 100, 200, 200, 0.6, 1])
+    const found = decode(data, [1, 2, 6], LABELS, fit, 640, 640, 0.35)
+    expect(found.map((d) => d.label)).toEqual(['apple'])
   })
 })

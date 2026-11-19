@@ -58,12 +58,12 @@ const MAX_BOXES = 300
  */
 export function decode(data, dims, labels, fit, srcW, srcH, minConfidence) {
   // Raw first: [1, 66, 8400] would also pass the end-to-end check.
-  const candidates = isRaw(dims, labels)
+  const boxes = isRaw(dims, labels)
     ? nms(rawBoxes(data, dims, labels, minConfidence))
     : isEndToEnd(dims)
       ? endToEndBoxes(data, dims, labels, minConfidence)
       : null
-  if (!candidates) {
+  if (!boxes) {
     throw new Error(
       `Unexpected model output ${JSON.stringify(dims)}. Export a model with ` +
         'ml/grocery_detector/export_web.py or export_backup.py',
@@ -75,7 +75,7 @@ export function decode(data, dims, labels, fit, srcW, srcH, minConfidence) {
   const toY = (v) => clamp01((v - fit.padY) / fit.scale / srcH)
 
   const found = []
-  for (const { label, score, x1: ax, y1: ay, x2: bx, y2: by } of candidates) {
+  for (const { label, score, x1: ax, y1: ay, x2: bx, y2: by } of oneLabelPerBox(boxes)) {
     const x1 = toX(ax)
     const y1 = toY(ay)
     const x2 = toX(bx)
@@ -154,6 +154,24 @@ function iou(a, b) {
   const overlap = w * h
   const area = (box) => (box.x2 - box.x1) * (box.y2 - box.y1)
   return overlap / (area(a) + area(b) - overlap)
+}
+
+/** Boxes of different foods overlapping more than this are one object given two names. */
+const SAME_OBJECT_IOU = 0.9
+
+/**
+ * One food per object: when boxes of different foods sit almost exactly on top of each other
+ * (open-vocabulary models can call one papaya papaya, pumpkin and sweet potato), keep the most
+ * confident. Different foods that only partly overlap, like an onion in front of a potato, stay.
+ * It also lets a decoy name (a food the app doesn't stock, see export_backup.py) win an object, so
+ * the object is then dropped instead of being called the nearest pantry food.
+ */
+export function oneLabelPerBox(boxes, threshold = SAME_OBJECT_IOU) {
+  const kept = []
+  for (const box of [...boxes].sort((a, b) => b.score - a.score)) {
+    if (kept.every((k) => iou(k, box) <= threshold)) kept.push(box)
+  }
+  return kept
 }
 
 /**
