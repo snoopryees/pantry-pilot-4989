@@ -42,7 +42,7 @@ The Add loose items screen runs the detector on the phone (live boxes while you 
 python grocery_detector/export_web.py                 # pretrained COCO yolo26n, to try it
 python grocery_detector/export_web.py --weights weights/grocery_detector/run/weights/best.pt
 ```
-Then restart `npm run dev`. Without an exported model the screen still takes photos but finds nothing. **After pulling the switch to YOLO26, run the export again:** an older YOLO11 `grocery.onnx` makes the screen say the detector isn't set up. A new class needs a line in `LABELS` in `api/app/services/haul.py` and in `web/src/data/haulFoods.js` (a test checks they match), or it's ignored.
+Then restart `npm run dev`. Without an exported model the screen still takes photos but finds nothing. An older YOLO11 `grocery.onnx` still works (the browser removes duplicate boxes for it), but export YOLO26 for the trained model. A new class needs a line in `LABELS` in `api/app/services/haul.py` and in `web/src/data/haulFoods.js` (a test checks they match), or it's ignored.
 
 The first run downloads `yolo26n.pt` from GitHub. If that fails with a certificate error (some campus or antivirus networks intercept HTTPS), download it on another network and put it in `ml/`.
 
