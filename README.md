@@ -232,7 +232,7 @@ Copy `web/.env.example` to `web/.env.local` and fill in the Supabase project URL
 ### 6. Receipt scanning that reads real receipts (optional)
 Without this, scanning still works but shows a **sample receipt** that can't be saved. To read real receipts the API needs the receipt reader (PyTorch + the trained model, about 3.5 GB in all):
 
-1. Run `npm start` once (above), then stop it.
+1. Run `npm run setup` (the same setup as `npm start`, without starting the servers).
 2. From the team Drive folder **PantryPilot Receipts**, download the model folder: **`receipt_reader_long`** if it's there (best on long receipts), otherwise **`receipt_reader_synth weights … BEST`**. Drive gives you a zip; leave it in your Downloads folder.
 3. From the repo root:
    ```bash

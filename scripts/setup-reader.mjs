@@ -1,5 +1,5 @@
 // One command to make receipt scanning read real receipts: `npm run setup:reader`.
-// Run `npm start` (or `npm run setup`) once first, so api/.venv exists.
+// Run `npm run setup` once first, so api/.venv exists.
 //   1. torch in api/.venv: the CUDA build when there's an NVIDIA GPU, else the CPU build (slower)
 //   2. the reader's other packages (pip install -e ".[reader]")
 //   3. the model weights from the team Drive: give the downloaded zip or folder, or leave it out
@@ -58,7 +58,7 @@ const hasGpu = () => spawnSync('nvidia-smi', ['-L'], { stdio: 'ignore' }).status
 const isModel = (dir) => NEEDED.every((file) => existsSync(join(dir, file)))
 const installed = () => MODELS.filter((name) => isModel(join(weightsDir, name)))
 
-if (!existsSync(venvPython)) fail('api/.venv not found. Run `npm start` (or `npm run setup`) first.')
+if (!existsSync(venvPython)) fail('api/.venv not found. Run `npm run setup` first.')
 
 // --- 1. torch ----------------------------------------------------------------------------------
 step('Checking torch (the library the model runs on)')
