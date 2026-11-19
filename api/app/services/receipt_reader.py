@@ -14,6 +14,7 @@ import logging
 import math
 import re
 import threading
+from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
@@ -148,10 +149,17 @@ def open_photo(image_bytes: bytes, corners: Corners | None = None) -> Image.Imag
     return straighten(image, corners) if corners else image
 
 
-def read_lines(image_bytes: bytes, corners: Corners | None = None) -> list[ReadLine]:
-    """The receipt's item lines. Blocking (seconds on a GPU), so run it in a thread."""
+class ReadReceipt(NamedTuple):
+    lines: list[ReadLine]
+    purchased_on: date | None  # the date printed in the footer, when it was read
+
+
+def read_lines(image_bytes: bytes, corners: Corners | None = None) -> ReadReceipt:
+    """The receipt's item lines and date. Blocking (seconds on a GPU), so run it in a thread."""
     module, (processor, model, device, prompt) = _load()
     image = open_photo(image_bytes, corners)
     with _lock:
         parsed = module.read_auto(image, processor, model, device, prompt)
-    return [split_line(line.get("nm", ""), line.get("price", "")) for line in parsed["menu"]]
+    lines = [split_line(line.get("nm", ""), line.get("price", "")) for line in parsed["menu"]]
+    printed = parsed.get("date")
+    return ReadReceipt(lines, date.fromisoformat(printed) if printed else None)

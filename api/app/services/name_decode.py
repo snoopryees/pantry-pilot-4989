@@ -26,8 +26,10 @@ brand or size (e.g. "GV WHEAT BRD" -> "whole wheat bread", "VIENNA SAUS" -> "vie
 "PK BELLIES" -> "pork belly"). Some lines also give the product's name and brand after a dash
 ("BECEL STICKS — Batonnets (Becel)" -> "margarine"); use both, as the product name may be French
 or vague. Say where it's kept at home before opening: "fridge", "freezer"
-or "pantry". Set "food" to false for anything that isn't food or drink. If you can't tell what a
-name is, set "name" to null rather than guessing.
+or "pantry". Set "food" to false for anything that isn't food or drink for people: pet food and
+treats aren't food ("MB FLVR SML" is Milk-Bone dog biscuits, so "food": false). If you can't
+tell what a name is, set "name" to null rather than guessing, but still set "food" to false
+when you can tell it isn't food.
 
 {names}
 
@@ -84,7 +86,12 @@ async def decode_names(names: list[str]) -> list[DecodedName | None]:
         for i, name in enumerate(todo, 1):
             r = decoded.get(i)
             found = r and r.name and r.name.strip()
-            _cache[name] = (
-                DecodedName(name=r.name.strip(), storage=r.storage, food=r.food) if found else None
-            )
+            if found:
+                _cache[name] = DecodedName(name=r.name.strip(), storage=r.storage, food=r.food)
+            elif r and not r.food:
+                # Not food, even if the LLM won't name it: dropped from the receipt, not shown
+                # as an unnamed line to fix (MB FLVR SML, dog biscuits).
+                _cache[name] = DecodedName(name="", storage=r.storage, food=False)
+            else:
+                _cache[name] = None
     return [_cache.get(name) for name in cleaned]

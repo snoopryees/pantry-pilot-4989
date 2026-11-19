@@ -105,8 +105,8 @@ async def scan_receipt(
     """
     if not receipt_reader.available():
         return _stub_receipt(date.today())
-    lines = await run_in_threadpool(receipt_reader.read_lines, data, crop)
-    return await build_receipt(lines, date.today(), factory)
+    read = await run_in_threadpool(receipt_reader.read_lines, data, crop)
+    return await build_receipt(read.lines, date.today(), factory, purchased_on=read.purchased_on)
 
 
 @router.post("", response_model=ReceiptResult)

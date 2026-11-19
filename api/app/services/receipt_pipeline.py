@@ -10,9 +10,12 @@ within a few days, where the package date beats an estimate ("date").
 """
 
 import asyncio
+import json
 import logging
 import re
 from datetime import date, timedelta
+from functools import cache
+from pathlib import Path
 
 import httpx
 from sqlalchemy.orm import Session, sessionmaker
@@ -36,6 +39,30 @@ JUNK_PRICE = 0.25  # an unreadable line this cheap is a deposit or fee, not food
 FULL_CODE_DIGITS = 12  # UPC-A as Walmart prints it
 LOOKUPS_AT_ONCE = 8
 LOOKUP_BUDGET_SECONDS = 8.0
+# A printed date older than this is a misread (or an old receipt): count from today instead.
+OLDEST_RECEIPT = timedelta(days=60)
+PLU_PATH = Path(__file__).resolve().parents[2] / "data" / "plu.json"
+
+
+@cache
+def _plu_table() -> dict[str, tuple[str, Storage]]:
+    codes = json.loads(PLU_PATH.read_text(encoding="utf-8"))["codes"]
+    return {code: (name, storage) for code, (name, storage) in codes.items()}
+
+
+def plu_produce(code: str) -> tuple[str, Storage] | None:
+    """(name, storage) for a produce PLU ("4072" -> russet potatoes), organic ("94072") too."""
+    table = _plu_table()
+    if len(code) == 5 and code.startswith("9"):
+        code = code[1:]
+    return table.get(code)
+
+
+def purchase_date(printed: date | None, today: date) -> date:
+    """The receipt's own date when it's believable, else today."""
+    if printed and today - OLDEST_RECEIPT <= printed <= today:
+        return printed
+    return today
 
 
 _UNANSWERED = object()  # a lookup that failed or ran out of time: not an answer to keep
@@ -122,14 +149,23 @@ def _price(line: ReadLine) -> float:
 
 
 async def build_receipt(
-    lines: list[ReadLine], today: date, factory: sessionmaker[Session] | None = None
+    lines: list[ReadLine],
+    today: date,
+    factory: sessionmaker[Session] | None = None,
+    purchased_on: date | None = None,
 ) -> ReceiptResult:
-    """`factory` (a database session factory) keeps Open Food Facts answers between receipts."""
+    """`factory` (a database session factory) keeps Open Food Facts answers between receipts.
+    `purchased_on` is the date read off the receipt; best-before dates count from it."""
+    bought = purchase_date(purchased_on, today)
     items = [line for line in lines if (line.name or line.code) and not FEE.search(line.name)]
     # The reader returns item lines only, not the header that names the store, so the codes decide
     # the format: in Walmart Canada's newer form every 12-digit code ends in 0.
     printed = [line.code for line in items if line.code]
     fmt = code_format(printed) if printed else "default"
+    if fmt == "walmart_ca":
+        # Every Walmart item line has a code, so a line without one is footer or payment text
+        # read as a line ("*Pin Verified 06:17").
+        items = [line for line in items if line.code]
     codes = [parse_receipt_code(line.code, fmt) if line.code else None for line in items]
     products = [
         product if product and _plausible(line, product) else None
@@ -152,8 +188,11 @@ async def build_receipt(
             storage = "freezer"  # sold frozen: an LLM guess of "pantry" is wrong for these
         source: Source = "plu" if code and code.kind == "plu" else "upc"
         upc = code.value if code else None
+        produce = plu_produce(code.value) if source == "plu" else None
         review, note = None, ""
-        if product:
+        if produce:
+            name, storage = produce  # a known PLU names itself; no guessing
+        elif product:
             name = guess.name if guess else product.get("product_name") or line.name
         elif guess:
             name = guess.name
@@ -168,7 +207,7 @@ async def build_receipt(
                 else "Couldn't tell what this is"
             )
         categories = (product or {}).get("categories_tags")
-        best_before = estimate_best_before(today, storage, name=name, categories=categories)
+        best_before = estimate_best_before(bought, storage, name=name, categories=categories)
         if review is None and best_before - today <= SPOILS_WITHIN:
             review, note = "date", SPOILS_FAST
         receipt_line = ReceiptLine(
@@ -185,7 +224,7 @@ async def build_receipt(
 
     return ReceiptResult(
         store="Walmart" if fmt == "walmart_ca" else "",
-        purchased_on=today,
+        purchased_on=bought,
         items_read=len(items),
         needs_review=needs_review,
         matched=matched,

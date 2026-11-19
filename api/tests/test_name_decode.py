@@ -75,6 +75,19 @@ def test_an_unknown_or_bad_item_is_none_and_the_rest_still_decode(monkeypatch):
     ]
 
 
+def test_not_food_counts_even_without_a_name(monkeypatch):
+    use(monkeypatch, '{"items":[{"n":1,"name":null,"food":false},{"n":2,"name":null}]}')
+    dog_treats, unknown = decode(["MB FLVR SML", "XYZ QRT"])
+    assert dog_treats is not None and dog_treats.food is False  # dropped, not left to name
+    assert unknown is None  # food or not, nobody knows: the user names it
+
+
+def test_the_prompt_says_pet_food_isnt_food(monkeypatch):
+    fake = use(monkeypatch, '{"items":[]}')
+    decode(["MB FLVR SML"])
+    assert "pet food" in fake.prompts[0]
+
+
 @pytest.mark.parametrize("reply", ["Sorry, I can't help with that.", RuntimeError("no provider")])
 def test_a_failure_falls_back_to_none(monkeypatch, reply):
     use(monkeypatch, reply)

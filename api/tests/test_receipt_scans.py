@@ -34,9 +34,10 @@ def reader(monkeypatch) -> dict:
 
     def read_lines(data, crop):
         seen["crop"] = crop
-        return []
+        return receipt_reader.ReadReceipt([], date(2026, 11, 11))
 
-    async def build(lines, today, factory=None):
+    async def build(lines, today, factory=None, purchased_on=None):
+        seen["purchased_on"] = purchased_on
         return READ
 
     monkeypatch.setattr(receipt_reader, "available", lambda: True)
@@ -61,6 +62,7 @@ def test_a_scan_answers_at_once_then_reads_in_the_background(reader):
     assert scan["receipt"]["store"] == "Walmart"
     assert [line["name"] for line in scan["receipt"]["matched"]] == ["Milk"]
     assert reader["crop"] == [(0, 0), (1, 0), (1, 1), (0, 1)]
+    assert reader["purchased_on"] == date(2026, 11, 11)  # the date read off the receipt
 
 
 def test_without_the_reader_the_scan_is_the_sample_receipt():

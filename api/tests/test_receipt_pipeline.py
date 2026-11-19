@@ -130,6 +130,53 @@ def test_a_misread_deposit_is_dropped_but_an_unknown_food_line_stays(asked):
     assert [line.name for line in receipt.needs_review + receipt.matched] == ["MB FLVR SML"]
 
 
+def test_the_receipt_date_is_the_purchase_date(asked):
+    lines = [ReadLine("CHKN THIGHS", "627735999990", "8.12")]
+    bought = date(2026, 11, 11)
+    receipt = asyncio.run(build_receipt(lines, TODAY, purchased_on=bought))
+    (line,) = receipt.needs_review + receipt.matched
+    assert receipt.purchased_on == bought
+    # Best-before counts from the day it was bought, not the day it was scanned.
+    from_scan_day = asyncio.run(build_receipt(lines, TODAY)).needs_review[0]
+    assert line.best_before == from_scan_day.best_before - (TODAY - bought)
+
+
+@pytest.mark.parametrize("printed", [date(2026, 11, 25), date(2026, 8, 1), None])
+def test_a_future_old_or_missing_date_falls_back_to_today(asked, printed):
+    lines = [ReadLine("GV WHEAT BRD", "627735266060", "2.48")]
+    receipt = asyncio.run(build_receipt(lines, TODAY, purchased_on=printed))
+    assert receipt.purchased_on == TODAY
+
+
+def test_a_walmart_line_without_a_code_is_dropped(asked):
+    receipt = build(
+        [
+            ReadLine("GV WHEAT BRD", "627735266060", "2.48"),
+            ReadLine("*Pin Verified", "", "6.17"),  # footer text read as a line
+        ]
+    )
+    assert [line.name for line in receipt.needs_review + receipt.matched] == ["Whole wheat bread"]
+    assert receipt.items_read == 1
+
+
+def test_a_known_produce_code_names_itself(asked):
+    receipt = build(
+        [
+            ReadLine("GV WHEAT BRD", "627735266060", "2.48"),
+            ReadLine("POTATO RUSSE", "000000040720", "2.15"),  # PLU 4072; the decoder had nothing
+        ]
+    )
+    potatoes = by_name(receipt)["Russet potatoes"]
+    assert (potatoes.source, potatoes.upc, potatoes.storage) == ("plu", "4072", "pantry")
+    assert potatoes.review is None
+
+
+def test_organic_produce_codes_are_known_too():
+    assert receipt_pipeline.plu_produce("94011") == ("bananas", "pantry")
+    assert receipt_pipeline.plu_produce("4011") == ("bananas", "pantry")
+    assert receipt_pipeline.plu_produce("9999") is None
+
+
 def test_a_short_code_matching_an_unrelated_product_is_ignored(asked, monkeypatch):
     async def lookup(upc, client=None):
         return {"product_name": "Dish soap"}  # what the misread code happens to be
