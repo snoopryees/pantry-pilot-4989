@@ -184,3 +184,59 @@ def test_the_llm_sees_the_brand_and_frozen_food_goes_in_the_freezer(asked, monke
     assert asked == [["GV LASGNA MT — Lasagna with Meat Sauce (Great Value)"]]
     (line,) = receipt.needs_review + receipt.matched
     assert line.storage == "freezer"  # the decoder had nothing for it ("pantry" by default)
+
+
+def test_open_food_facts_answers_are_kept_between_receipts(asked, monkeypatch, session_factory):
+    looked_up: list[str] = []
+
+    async def lookup(upc, client=None):
+        looked_up.append(upc)
+        return PRODUCTS.get(upc)  # milk is found; the sausages aren't on Open Food Facts
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    lines = [
+        ReadLine("DL HOMO MILK", "068700122000", "3.04"),
+        ReadLine("VIENNA SAUS", "063100006190", "1.47"),
+    ]
+    first = asyncio.run(build_receipt(lines, TODAY, session_factory))
+    again = asyncio.run(build_receipt(lines, TODAY, session_factory))
+
+    assert len(looked_up) == 2  # both asked once, "not found" included, then never again
+    assert first == again
+    assert "Homogenized milk" in [line.name for line in again.matched + again.needs_review]
+
+
+def test_a_lookup_that_failed_is_asked_again_next_time(asked, monkeypatch, session_factory):
+    calls: list[str] = []
+
+    async def flaky(upc, client=None):
+        calls.append(upc)
+        if len(calls) == 1:
+            raise TimeoutError
+        return PRODUCTS.get(upc)
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", flaky)
+    lines = [ReadLine("DL HOMO MILK", "068700122000", "3.04")]
+    asyncio.run(build_receipt(lines, TODAY, session_factory))
+    second = asyncio.run(build_receipt(lines, TODAY, session_factory))
+    assert len(calls) == 2
+    assert [line.name for line in second.matched + second.needs_review] == ["Homogenized milk"]
+
+
+def test_a_saved_answer_goes_stale(session_factory):
+    from datetime import UTC, datetime, timedelta
+
+    from app.db import ProductLookupRow
+    from app.services import product_cache
+
+    old = datetime.now(UTC) - timedelta(days=60)
+    with session_factory() as session:
+        session.add(
+            ProductLookupRow(barcode="found", product={"product_name": "Milk"}, checked_at=old)
+        )
+        session.add(ProductLookupRow(barcode="missing", product=None, checked_at=old))
+        session.commit()
+    # A found product keeps for 180 days; "not on Open Food Facts" is checked again after 30.
+    assert product_cache.load(session_factory, ["found", "missing"]) == {
+        "found": {"product_name": "Milk"}
+    }

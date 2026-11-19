@@ -15,9 +15,11 @@ import re
 from datetime import date, timedelta
 
 import httpx
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
 from app.models import ReceiptLine, ReceiptResult, Source, Storage
+from app.services import product_cache
 from app.services.foodkeeper import estimate_best_before
 from app.services.name_decode import decode_names
 from app.services.openfoodfacts import lookup_upc
@@ -36,34 +38,50 @@ LOOKUPS_AT_ONCE = 8
 LOOKUP_BUDGET_SECONDS = 8.0
 
 
-async def _products(codes: list[ReceiptCode | None]) -> list[dict | None]:
+_UNANSWERED = object()  # a lookup that failed or ran out of time: not an answer to keep
+
+
+async def _products(
+    codes: list[ReceiptCode | None], factory: sessionmaker[Session] | None = None
+) -> list[dict | None]:
+    """Each line's Open Food Facts product, or None. With a session factory, answers saved in
+    the database (product_cache) are used first and new ones are saved."""
+    barcodes = list(dict.fromkeys(c.value for c in codes if c and c.kind == "barcode"))
+    known = product_cache.load(factory, barcodes) if factory else {}
+    missing = [barcode for barcode in barcodes if barcode not in known]
+
     settings = get_settings()
     limit = asyncio.Semaphore(LOOKUPS_AT_ONCE)
     async with httpx.AsyncClient(
         timeout=15, headers={"User-Agent": settings.off_user_agent}
     ) as client:
 
-        async def one(code: ReceiptCode | None) -> dict | None:
-            if code is None or code.kind != "barcode":
-                return None
+        async def one(barcode: str) -> dict | None | object:
             async with limit:
                 try:
-                    return await lookup_upc(code.value, client)
+                    return await lookup_upc(barcode, client)
                 except Exception as err:  # slow or down: the name decoding still covers it
-                    log.warning("Open Food Facts lookup failed for %s: %r", code.value, err)
-                    return None
+                    log.warning("Open Food Facts lookup failed for %s: %r", barcode, err)
+                    return _UNANSWERED
 
         # One time budget for the whole receipt: Open Food Facts can take 25 s a lookup on a bad
         # day, and a product it doesn't answer for in time is still named by decode_names.
-        tasks = [asyncio.create_task(one(code)) for code in codes]
-        if not tasks:
-            return []
-        _, late = await asyncio.wait(tasks, timeout=LOOKUP_BUDGET_SECONDS)
-        for task in late:
-            task.cancel()
-        if late:
-            log.warning("Open Food Facts: %d lookups ran out of time", len(late))
-        return [None if task in late else task.result() for task in tasks]
+        tasks = {barcode: asyncio.create_task(one(barcode)) for barcode in missing}
+        if tasks:
+            _, late = await asyncio.wait(tasks.values(), timeout=LOOKUP_BUDGET_SECONDS)
+            for task in late:
+                task.cancel()
+            if late:
+                log.warning("Open Food Facts: %d lookups ran out of time", len(late))
+            fetched = {
+                barcode: task.result()
+                for barcode, task in tasks.items()
+                if task not in late and task.result() is not _UNANSWERED
+            }
+            if factory:
+                product_cache.save(factory, fetched)
+            known |= fetched
+    return [known.get(c.value) if c and c.kind == "barcode" else None for c in codes]
 
 
 def _words(text: str) -> set[str]:
@@ -103,7 +121,10 @@ def _price(line: ReadLine) -> float:
         return float("inf")  # no readable price: never treated as junk for being cheap
 
 
-async def build_receipt(lines: list[ReadLine], today: date) -> ReceiptResult:
+async def build_receipt(
+    lines: list[ReadLine], today: date, factory: sessionmaker[Session] | None = None
+) -> ReceiptResult:
+    """`factory` (a database session factory) keeps Open Food Facts answers between receipts."""
     items = [line for line in lines if (line.name or line.code) and not FEE.search(line.name)]
     # The reader returns item lines only, not the header that names the store, so the codes decide
     # the format: in Walmart Canada's newer form every 12-digit code ends in 0.
@@ -112,7 +133,7 @@ async def build_receipt(lines: list[ReadLine], today: date) -> ReceiptResult:
     codes = [parse_receipt_code(line.code, fmt) if line.code else None for line in items]
     products = [
         product if product and _plausible(line, product) else None
-        for line, product in zip(items, await _products(codes), strict=True)
+        for line, product in zip(items, await _products(codes, factory), strict=True)
     ]
     decoded = await decode_names(
         [_describe(line, p) for line, p in zip(items, products, strict=True)]

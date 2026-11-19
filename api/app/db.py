@@ -231,3 +231,15 @@ class ReceiptScanRow(Base):
     last_polled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     # Saved to the pantry or dismissed: the app stops showing it.
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProductLookupRow(Base):
+    """Open Food Facts' answer for one barcode, shared by everyone (no user in it), so the same
+    product is looked up once rather than on every receipt: Open Food Facts rate-limits bursts,
+    and a 34-item receipt is a burst. `product` is None when it doesn't have the barcode."""
+
+    __tablename__ = "product_lookups"
+
+    barcode: Mapped[str] = mapped_column(primary_key=True)
+    product: Mapped[dict | None] = mapped_column(JSON)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

@@ -36,7 +36,7 @@ def reader(monkeypatch) -> dict:
         seen["crop"] = crop
         return []
 
-    async def build(lines, today):
+    async def build(lines, today, factory=None):
         return READ
 
     monkeypatch.setattr(receipt_reader, "available", lambda: True)

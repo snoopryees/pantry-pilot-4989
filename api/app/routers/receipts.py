@@ -80,6 +80,7 @@ def _stub_receipt(today: date) -> ReceiptResult:
 
 
 NOT_A_PHOTO = "That photo couldn't be opened. Try another photo."
+FactoryDep = Annotated[sessionmaker[Session], Depends(get_session_factory)]
 
 
 async def _photo(image: UploadFile, corners: str | None) -> tuple[bytes, Corners | None]:
@@ -93,7 +94,9 @@ async def _photo(image: UploadFile, corners: str | None) -> tuple[bytes, Corners
     return await image.read(), crop
 
 
-async def scan_receipt(data: bytes, crop: Corners | None) -> ReceiptResult:
+async def scan_receipt(
+    data: bytes, crop: Corners | None, factory: sessionmaker[Session] | None = None
+) -> ReceiptResult:
     """Read a receipt photo into pantry lines. Without the reader installed: the sample receipt.
 
     The receipt reader (services.receipt_reader) cuts the receipt out along the user's crop and
@@ -103,12 +106,13 @@ async def scan_receipt(data: bytes, crop: Corners | None) -> ReceiptResult:
     if not receipt_reader.available():
         return _stub_receipt(date.today())
     lines = await run_in_threadpool(receipt_reader.read_lines, data, crop)
-    return await build_receipt(lines, date.today())
+    return await build_receipt(lines, date.today(), factory)
 
 
 @router.post("", response_model=ReceiptResult)
 async def upload_receipt(
     _user_id: UserDep,
+    factory: FactoryDep,
     image: UploadFile = File(...),
     corners: str | None = Form(None),
 ) -> ReceiptResult:
@@ -119,7 +123,7 @@ async def upload_receipt(
     """
     data, crop = await _photo(image, corners)
     try:
-        return await scan_receipt(data, crop)
+        return await scan_receipt(data, crop, factory)
     except UnidentifiedImageError as err:
         raise HTTPException(status_code=415, detail=NOT_A_PHOTO) from err
 
@@ -131,7 +135,6 @@ async def upload_receipt(
 STALE_AFTER = timedelta(minutes=3)  # still "reading" by then: the server restarted mid-read
 PUSH_IF_QUIET_FOR = timedelta(seconds=10)  # the app polls every few seconds while it's open
 LATEST_WITHIN = timedelta(days=1)  # an unreviewed scan older than this isn't brought back
-FactoryDep = Annotated[sessionmaker[Session], Depends(get_session_factory)]
 
 
 def _aware(moment: datetime) -> datetime:
@@ -188,7 +191,7 @@ async def _read_in_background(
     scan_id: str, data: bytes, crop: Corners | None, factory: sessionmaker[Session]
 ) -> None:
     try:
-        receipt = await scan_receipt(data, crop)
+        receipt = await scan_receipt(data, crop, factory)
         status, result, error = "ready", receipt.model_dump(mode="json"), ""
     except UnidentifiedImageError:
         status, result, error = "failed", None, NOT_A_PHOTO
