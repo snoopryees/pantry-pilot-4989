@@ -8,7 +8,8 @@ Pantry Pilot: a receipt photo becomes a pantry with estimated best-before dates,
 
 From the repo root:
 - `npm install`: installs root scripts and then `web/` (via `postinstall`)
-- `npm start`: one-command setup and run (`scripts/start.mjs`): `git pull --ff-only`, npm install, creates `api/.venv` and pip installs, copies the env files, `alembic upgrade head`, then `dev:all`. `npm run start:phone` and `npm run setup` (no servers) are variants.
+- `npm start`: one-command setup and run (`scripts/start.mjs`): `git pull --ff-only`, npm install, creates `api/.venv` and pip installs, copies the env files, `alembic upgrade head`, then `dev:all`. `npm run start:phone` is the phone (HTTPS) variant.
+- `npm run setup`: the same steps without starting the servers. Use it whenever the goal is "get up to date" (pull, install, migrate), and in instructions for teammates: never "run `npm start`, then stop it".
 - `npm run setup:reader` (`scripts/setup-reader.mjs`): makes scanning read real receipts. Installs torch into `api/.venv` (CUDA build when `nvidia-smi` works), `pip install -e ".[reader]"`, unpacks the model weights downloaded from the Drive (a path argument, or the newest `receipt_reader…` in Downloads) into `ml/weights/`, then checks `receipt_reader.available()`.
 - `npm run dev:all`: API on :8000 and web on :5173 together. `dev:api` / `dev:web` start one. `dev:api` runs `api/.venv`'s Python directly, so the venv does not need activating. On Windows `scripts/dev-api.mjs` restarts the API itself when a `.py` file in `api/app` changes, instead of `uvicorn --reload`, whose restart sends Ctrl+C to the whole console and stopped the web server too.
 
