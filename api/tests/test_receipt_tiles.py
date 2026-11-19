@@ -87,6 +87,14 @@ def test_the_date_comes_from_the_footer(reader):
     assert reader.find_date([line("RECEIPT 13/45/26", "1.00")]) is None  # not a real date
 
 
+def test_a_weight_read_by_the_model_survives_tidying(reader):
+    pork = {"nm": "GROUND PK 221247000000", "cnt": "0.896 kg", "unitprice": "8.11", "price": "7.27"}
+    (kept,) = reader.tidy_lines([pork])
+    assert (kept["cnt"], kept["unitprice"]) == ("0.896 kg", "8.11")
+    read = receipt_reader.split_line(kept["nm"], kept["price"], kept["cnt"], kept["unitprice"])
+    assert read == ("GROUND PK", "221247000000", "7.27", "0.896 kg", "8.11")
+
+
 def test_payment_lines_are_tidied_away(reader):
     junk = [line("*Pin Verified 06:17", "6.17"), line("THANK YOU", "1.00")]
     assert reader.tidy_lines([PMOZZ, *junk]) == [PMOZZ]

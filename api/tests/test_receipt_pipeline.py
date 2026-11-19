@@ -171,6 +171,34 @@ def test_a_known_produce_code_names_itself(asked):
     assert potatoes.review is None
 
 
+def test_a_weighed_line_gives_the_amount_bought(asked):
+    receipt = build(
+        [
+            ReadLine("GV WHEAT BRD", "627735266060", "2.48"),
+            ReadLine("POTATO RUSSE", "000000040720", "2.15", "1.005 kg", "2.14"),
+        ]
+    )
+    potatoes = by_name(receipt)["Russet potatoes"]
+    assert (potatoes.quantity, potatoes.unit) == (1005, "g")
+    bread = by_name(receipt)["Whole wheat bread"]
+    assert (bread.quantity, bread.unit) == (None, None)  # not weighed: not tracked
+
+
+@pytest.mark.parametrize(
+    ("weight", "per_kg", "price", "grams"),
+    [
+        ("0.896 kg", "8.11", "7.27", 896),
+        ("0.249 kg", "13.19", "3.29", 249),  # the till rounded 3.284 up: still believed
+        ("0.986 kg", "8.11", "7.27", None),  # a misread digit: 8.00 ≠ 7.27, so no amount
+        ("0.896 kg", "", "7.27", None),  # no price per kg to check it against
+        ("", "", "7.27", None),  # not a weighed line (or a model that doesn't read weights)
+    ],
+)
+def test_a_weight_is_only_believed_when_it_matches_the_price(weight, per_kg, price, grams):
+    line = ReadLine("GROUND PK", "221247000000", price, weight, per_kg)
+    assert receipt_pipeline.weighed_grams(line) == grams
+
+
 def test_organic_produce_codes_are_known_too():
     assert receipt_pipeline.plu_produce("94011") == ("bananas", "pantry")
     assert receipt_pipeline.plu_produce("4011") == ("bananas", "pantry")

@@ -154,6 +154,9 @@ class ReceiptLine(ApiModel):
     upc: str | None = None
     note: str = ""
     review: ReviewReason | None = None
+    # How much was bought, when the receipt says (a weighed line: 896 and "g"). Both or neither.
+    quantity: float | None = None
+    unit: Unit | None = None
 
 
 class ReceiptResult(ApiModel):

@@ -301,6 +301,34 @@ describe('Guessed names', () => {
   })
 })
 
+describe('Weighed lines', () => {
+  it('shows the weight a receipt gave and saves it as the amount left', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubApi()
+    // Dates as the client hands them over: local Dates, not "YYYY-MM-DD" strings.
+    const pork = line('r1', 'Ground pork', { quantity: 896, unit: 'g', bestBefore: addDays(2) })
+    const milk = line('r2', 'Milk', { bestBefore: addDays(7) })
+    const receipt = {
+      store: 'Walmart',
+      purchasedOn: addDays(0),
+      itemsRead: 2,
+      needsReview: [],
+      matched: [pork, milk],
+    }
+    const router = createMemoryRouter(routes, {
+      initialEntries: [{ pathname: '/app/scan/review', state: { receipt } }],
+    })
+    render(<RouterProvider router={router} />)
+
+    expect(await screen.findByText(/Fridge · 896 g · est\. best-before/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add 2 items to pantry' }))
+    await screen.findByRole('heading', { name: 'Pantry' })
+    const [savedPork, savedMilk] = bulkBody(fetchMock)
+    expect(savedPork).toMatchObject({ name: 'Ground pork', quantity: 896, unit: 'g' })
+    expect(savedMilk).not.toHaveProperty('quantity') // no amount on the receipt: not tracked
+  })
+})
+
 describe('Reading in the background', () => {
   const resolved = (fetchMock) =>
     fetchMock.mock.calls.filter(([url]) => url.endsWith('/receipts/scans/scan-1/resolve'))

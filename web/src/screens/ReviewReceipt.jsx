@@ -6,6 +6,7 @@ import Button from '../components/Button'
 import ItemRow from '../components/ItemRow'
 import { BackLink, PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { receiptResult } from '../data/mock'
+import { formatAmount } from '../lib/amount'
 import { daysUntil, expiryLabel, expiryVariant, formatShortDate } from '../lib/expiry'
 import { resolveScan } from '../lib/receiptScan'
 import { setPantryItems } from '../lib/usePantry'
@@ -33,8 +34,11 @@ function lineDisplay(line, purchasedOn) {
     return { note: `${where} · ${when}`, chip: { variant: 'neutral', label: expiryLabel(null) } }
   }
   const days = daysUntil(line.bestBefore)
+  const amount = formatAmount(line.quantity, line.unit)
   return {
-    note: `${where} · est. best-before ${formatShortDate(line.bestBefore)}`,
+    note: [where, amount, `est. best-before ${formatShortDate(line.bestBefore)}`]
+      .filter(Boolean)
+      .join(' · '),
     chip: { variant: expiryVariant(days), label: expiryLabel(days) },
   }
 }
@@ -178,6 +182,10 @@ function ReviewLines({ receipt, scanId }) {
           upc: line.upc,
           purchasedOn: receipt.purchasedOn,
           note: receipt.purchasedOn ? `bought ${formatShortDate(receipt.purchasedOn)}` : '',
+          // A weighed line's amount (896 g), when the receipt gave one. The API wants both or neither.
+          ...(line.quantity != null && line.unit
+            ? { quantity: line.quantity, unit: line.unit }
+            : {}),
         })),
       )
       // Keep the shared pantry in step. If it hasn't loaded yet, the Pantry screen loads it.

@@ -58,6 +58,24 @@ def plu_produce(code: str) -> tuple[str, Storage] | None:
     return table.get(code)
 
 
+_KG = re.compile(r"(\d+[.,]\d+)\s*kg", re.I)
+WEIGHT_PRICE_SLACK = 0.02  # tills round kg × $/kg their own way (0.249 × 13.19 printed as 3.29)
+
+
+def weighed_grams(line: ReadLine) -> float | None:
+    """Grams bought on a weighed line, when its weight checks out: kg × $/kg must give the price
+    (within a couple of cents). A misread digit fails that, and no amount beats a wrong one."""
+    found = _KG.search(line.weight)
+    try:
+        kg = float(found[1].replace(",", ".")) if found else None
+        per_kg = float(line.unit_price.replace("$", ""))
+    except ValueError:
+        return None
+    if kg is None or abs(kg * per_kg - _price(line)) > WEIGHT_PRICE_SLACK:
+        return None
+    return round(kg * 1000)
+
+
 def purchase_date(printed: date | None, today: date) -> date:
     """The receipt's own date when it's believable, else today."""
     if printed and today - OLDEST_RECEIPT <= printed <= today:
@@ -210,6 +228,7 @@ async def build_receipt(
         best_before = estimate_best_before(bought, storage, name=name, categories=categories)
         if review is None and best_before - today <= SPOILS_WITHIN:
             review, note = "date", SPOILS_FAST
+        grams = weighed_grams(line)
         receipt_line = ReceiptLine(
             id=f"r{i}",
             name=name[:1].upper() + name[1:],
@@ -219,6 +238,8 @@ async def build_receipt(
             upc=upc,
             note=note,
             review=review,
+            quantity=grams,
+            unit="g" if grams is not None else None,
         )
         (needs_review if review else matched).append(receipt_line)
 

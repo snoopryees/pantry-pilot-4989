@@ -40,6 +40,10 @@ class ReadLine(NamedTuple):
     name: str
     code: str
     price: str
+    # A weighed line's weight and price per kg, as printed ("0.896 kg", "8.11"). Only models
+    # trained with weights in the labels (CORD's cnt and unitprice) read them.
+    weight: str = ""
+    unit_price: str = ""
 
 
 _lock = threading.Lock()  # one model load, and one receipt at a time on the GPU
@@ -87,14 +91,15 @@ def warm_up() -> None:
     threading.Thread(target=load, name="receipt-reader-warm-up", daemon=True).start()
 
 
-def split_line(text: str, price: str) -> ReadLine:
+def split_line(text: str, price: str, weight: str = "", unit_price: str = "") -> ReadLine:
     """CORD output puts the printed code after the name: "TOMATO 057836021900"."""
     text = " ".join(str(text).split())
+    extra = (str(weight or "").strip(), str(unit_price or "").strip())
     match = _CODE.search(text)
     if not match:
-        return ReadLine(text, "", str(price).strip())
+        return ReadLine(text, "", str(price).strip(), *extra)
     name = " ".join((text[: match.start()] + text[match.end() :]).split())
-    return ReadLine(name, match[1], str(price).strip())
+    return ReadLine(name, match[1], str(price).strip(), *extra)
 
 
 Corners = list[
@@ -160,6 +165,11 @@ def read_lines(image_bytes: bytes, corners: Corners | None = None) -> ReadReceip
     image = open_photo(image_bytes, corners)
     with _lock:
         parsed = module.read_auto(image, processor, model, device, prompt)
-    lines = [split_line(line.get("nm", ""), line.get("price", "")) for line in parsed["menu"]]
+    lines = [
+        split_line(
+            line.get("nm", ""), line.get("price", ""), line.get("cnt"), line.get("unitprice")
+        )
+        for line in parsed["menu"]
+    ]  # cnt/unitprice: a weighed line's weight, read only by models trained with weights
     printed = parsed.get("date")
     return ReadReceipt(lines, date.fromisoformat(printed) if printed else None)
