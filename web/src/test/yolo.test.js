@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decode, letterbox, toInput } from '../lib/yolo'
+import { decode, letterbox, nms, toInput } from '../lib/yolo'
 
 const LABELS = ['apple', 'banana']
 
@@ -61,10 +61,75 @@ describe('decode', () => {
     expect(decode(data, dims, LABELS, fit, 1280, 720, 0.35)).toEqual([])
   })
 
-  it('refuses an output that is not YOLO26 end-to-end (like YOLO11)', () => {
-    const yolo11 = { data: new Float32Array(6 * 8400), dims: [1, 6, 8400] }
-    expect(() => decode(yolo11.data, yolo11.dims, LABELS, fit, 1280, 720, 0.35)).toThrow(
-      /Export a YOLO26 model/,
+  it('ignores the mask numbers a segmentation model adds after each row', () => {
+    const row = [160, 230, 480, 410, 0.9, 1, ...Array(32).fill(0.5)]
+    const { data, dims } = output([row])
+    expect(dims).toEqual([1, 1, 38])
+    expect(decode(data, dims, LABELS, fit, 1280, 720, 0.35).map((d) => d.label)).toEqual(['banana'])
+  })
+
+  it('refuses an output it does not know', () => {
+    const odd = { data: new Float32Array(15), dims: [1, 3, 5] } // too few for either layout
+    expect(() => decode(odd.data, odd.dims, LABELS, fit, 1280, 720, 0.35)).toThrow(
+      /Unexpected model output/,
     )
+  })
+})
+
+/**
+ * A fake raw output (YOLO-World, YOLOE-11): [1, 4 + classes + extra, anchors], one column per
+ * candidate. Each candidate is [cx, cy, w, h, ...class scores].
+ */
+function rawOutput(candidates, extra = 0) {
+  const channels = candidates[0].length + extra
+  const anchors = candidates.length
+  const data = new Float32Array(channels * anchors)
+  candidates.forEach((values, a) => values.forEach((v, c) => (data[c * anchors + a] = v)))
+  return { data, dims: [1, channels, anchors] }
+}
+
+describe('decode, raw output with NMS', () => {
+  const fit = letterbox(640, 640) // no scaling, no bars
+  // Lots of empty anchors, so it looks like a real raw output (anchors > channels).
+  const empty = Array.from({ length: 60 }, () => [0, 0, 0, 0, 0, 0])
+
+  it('turns centre boxes into corners and keeps the best class of each candidate', () => {
+    const { data, dims } = rawOutput([[320, 320, 64, 128, 0.2, 0.9], ...empty])
+    const [found] = decode(data, dims, LABELS, fit, 640, 640, 0.35)
+    expect(found.label).toBe('banana')
+    expect(found.confidence).toBe(0.9)
+    expect(found.box.x).toBeCloseTo(0.45)
+    expect(found.box.y).toBeCloseTo(0.4)
+    expect(found.box.w).toBeCloseTo(0.1)
+    expect(found.box.h).toBeCloseTo(0.2)
+  })
+
+  it('keeps one box per object: overlapping boxes of the same food are merged', () => {
+    const { data, dims } = rawOutput([
+      [100, 100, 80, 80, 0.7, 0],
+      [104, 102, 80, 80, 0.9, 0], // same apple, more confident
+      [400, 400, 80, 80, 0.8, 0], // another apple
+      [102, 100, 80, 80, 0, 0.6], // a banana in the same place is a different thing
+      ...empty,
+    ])
+    const found = decode(data, dims, LABELS, fit, 640, 640, 0.35)
+    expect(found.map((d) => `${d.label} ${d.confidence}`)).toEqual([
+      'apple 0.9',
+      'apple 0.8',
+      'banana 0.6',
+    ])
+  })
+
+  it('ignores mask numbers after the class scores', () => {
+    const { data, dims } = rawOutput([[320, 320, 64, 64, 0.9, 0], ...empty], 32)
+    expect(dims[1]).toBe(4 + LABELS.length + 32)
+    expect(decode(data, dims, LABELS, fit, 640, 640, 0.35).map((d) => d.label)).toEqual(['apple'])
+  })
+})
+
+describe('nms', () => {
+  it('keeps the most confident of overlapping boxes', () => {
+    const box = (score, x) => ({ label: 'apple', score, x1: x, y1: 0, x2: x + 10, y2: 10 })
+    expect(nms([box(0.5, 0), box(0.9, 1), box(0.7, 50)]).map((b) => b.score)).toEqual([0.9, 0.7])
   })
 })

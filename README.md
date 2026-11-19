@@ -101,6 +101,7 @@ The screens, login, pantry and meal planner work. The receipt reader is still a 
 | Pantry database and `/pantry` endpoints | ✅ Working on the team's Supabase Postgres (Alembic migrations, RLS on). Add, edit, freeze, thaw, refreeze and used/tossed logs. Home, Pantry and Check-in share one cached pantry | `api/app/db.py`, `api/app/routers/pantry.py`, `web/src/lib/usePantry.js` |
 | Donut receipt reader | 🟡 Baseline script only; fine-tuning not started | `ml/receipt_reader/` |
 | YOLO grocery detector | 🟡 Runs live in the browser (ONNX Runtime Web, WebGPU or WebAssembly) on the Add loose items screen, with a photo upload fallback. Uses YOLO26n (only YOLO26 models work: the app reads its end-to-end output, so there is no NMS step in the browser). Until ours is trained it's the pretrained COCO model (apple, banana, orange, broccoli, carrot). The training set is ready: 5 merged Roboflow datasets (about 22,300 photos, 48 produce classes, see [ml/README.md](ml/README.md#datasets)), and the app already knows all 48. Export with `ml/grocery_detector/export_web.py`, and run it again after pulling the switch from YOLO11 | `ml/grocery_detector/`, `web/src/lib/detector.js`, `api/app/routers/hauls.py` |
+| Backup grocery detector | ✅ An open-vocabulary YOLO (YOLOE-26 by default, or YOLOE-11 / YOLO-World) given every food the app knows (54) as text, so it needs no training. Used when the main model isn't set up, and for a photo the main model found nothing in; the screen says when it was used. Older open-vocabulary models give raw output, so the browser removes duplicate boxes (NMS) for them. Export with `ml/grocery_detector/export_backup.py` | `ml/grocery_detector/export_backup.py`, `web/src/lib/detector.js`, `web/src/lib/yolo.js` |
 | Recipes (TheMealDB / RecipeNLG) | 🟡 TheMealDB recipe ideas go into the planner prompt (free test key). RecipeNLG not started | `api/app/services/mealdb.py` |
 
 ---
@@ -160,7 +161,7 @@ pantry-pilot-4989/
 └── ml/                        ── model training (Python, separate venv) ──
     ├── requirements.txt       torch, transformers, ultralytics, …
     ├── receipt_reader/        Donut: try_cord_v2.py baseline + fine-tuning plan
-    ├── grocery_detector/      YOLO26: train.py + data.yaml + export_web.py
+    ├── grocery_detector/      YOLO26: train.py + data.yaml + export_web.py (+ export_backup.py)
     ├── data/                  receipts and photos (gitignored, share them on Drive)
     └── weights/               trained models (gitignored)
 ```

@@ -1,4 +1,4 @@
-// The maths around a YOLO26 ONNX model: fitting a photo into its square input, and turning its
+// The maths around a YOLO ONNX model (YOLO26, or an open-vocabulary backup): fitting a photo into its square input, and turning its
 // output into boxes. No ONNX Runtime here, so it's easy to test.
 
 export const INPUT_SIZE = 640
@@ -33,12 +33,22 @@ export function toInput(rgba, size = INPUT_SIZE) {
 
 const clamp01 = (v) => Math.min(Math.max(v, 0), 1)
 
+/** Boxes overlapping more than this are the same object (raw outputs only). */
+const NMS_IOU = 0.5
+/** At most this many boxes per photo, like YOLO26's end-to-end output. */
+const MAX_BOXES = 300
+
 /**
  * Model output -> boxes on the original photo, as fractions of its width and height.
  *
- * YOLO26 exported end-to-end (export_web.py passes nms=False) gives [1, 300, 6]: up to 300 final
- * boxes, one per object, so there's no NMS clean-up to do here. Each row is x1, y1, x2, y2 (input
- * pixels), score, class index. Rows with nothing in them have a score near 0.
+ * Two output layouts are read:
+ * - End-to-end, [1, rows, 6+]: YOLO26 exported with export_web.py (nms=False), and YOLOE-26 from
+ *   export_backup.py. Up to 300 final boxes, one per object, so there's no NMS clean-up. Each row
+ *   starts x1, y1, x2, y2 (input pixels), score, class index; segmentation models add mask
+ *   numbers after those, which are ignored. Rows with nothing in them have a score near 0.
+ * - Raw, [1, 4 + classes (+ mask numbers), anchors]: older open-vocabulary YOLOs (YOLO-World,
+ *   YOLOE-11) from export_backup.py. One column per candidate box (centre x, centre y, width,
+ *   height, then a score per class), so overlapping duplicates are removed here (NMS).
  *
  * @param {Float32Array} data
  * @param {number[]} dims
@@ -47,28 +57,29 @@ const clamp01 = (v) => Math.min(Math.max(v, 0), 1)
  * @returns {{ label: string, confidence: number, box: { x: number, y: number, w: number, h: number } }[]}
  */
 export function decode(data, dims, labels, fit, srcW, srcH, minConfidence) {
-  const [, rows, fields] = dims
-  if (dims.length !== 3 || fields !== FIELDS) {
+  // Raw first: [1, 66, 8400] would also pass the end-to-end check.
+  const candidates = isRaw(dims, labels)
+    ? nms(rawBoxes(data, dims, labels, minConfidence))
+    : isEndToEnd(dims)
+      ? endToEndBoxes(data, dims, labels, minConfidence)
+      : null
+  if (!candidates) {
     throw new Error(
-      `Unexpected model output ${JSON.stringify(dims)}. Export a YOLO26 model with ` +
-        'ml/grocery_detector/export_web.py',
+      `Unexpected model output ${JSON.stringify(dims)}. Export a model with ` +
+        'ml/grocery_detector/export_web.py or export_backup.py',
     )
   }
+
   // Undo the letterbox, then make it a fraction of the photo.
   const toX = (v) => clamp01((v - fit.padX) / fit.scale / srcW)
   const toY = (v) => clamp01((v - fit.padY) / fit.scale / srcH)
 
   const found = []
-  for (let r = 0; r < rows; r++) {
-    const row = r * FIELDS
-    const score = data[row + 4]
-    const label = labels[Math.round(data[row + 5])]
-    if (score < minConfidence || !label) continue
-
-    const x1 = toX(data[row])
-    const y1 = toY(data[row + 1])
-    const x2 = toX(data[row + 2])
-    const y2 = toY(data[row + 3])
+  for (const { label, score, x1: ax, y1: ay, x2: bx, y2: by } of candidates) {
+    const x1 = toX(ax)
+    const y1 = toY(ay)
+    const x2 = toX(bx)
+    const y2 = toY(by)
     if (x2 <= x1 || y2 <= y1) continue
     found.push({
       label,
@@ -77,4 +88,83 @@ export function decode(data, dims, labels, fit, srcW, srcH, minConfidence) {
     })
   }
   return found.sort((a, b) => b.confidence - a.confidence)
+}
+
+/** [1, rows, fields] with at least x1, y1, x2, y2, score, class, and not more rows than boxes. */
+const isEndToEnd = (dims) =>
+  dims.length === 3 && dims[2] >= FIELDS && dims[1] <= MAX_BOXES && dims[1] > 0
+
+/** [1, 4 + classes (+ extras), anchors], with many more anchors than channels. */
+const isRaw = (dims, labels) =>
+  dims.length === 3 && dims[1] >= 4 + labels.length && dims[2] > dims[1]
+
+function endToEndBoxes(data, [, rows, fields], labels, minConfidence) {
+  const boxes = []
+  for (let r = 0; r < rows; r++) {
+    const row = r * fields
+    const score = data[row + 4]
+    const label = labels[Math.round(data[row + 5])]
+    if (score < minConfidence || !label) continue
+    boxes.push({
+      label,
+      score,
+      x1: data[row],
+      y1: data[row + 1],
+      x2: data[row + 2],
+      y2: data[row + 3],
+    })
+  }
+  return boxes
+}
+
+function rawBoxes(data, [, , anchors], labels, minConfidence) {
+  const at = (channel, a) => data[channel * anchors + a]
+  const boxes = []
+  for (let a = 0; a < anchors; a++) {
+    let best = -1
+    let score = minConfidence
+    for (let c = 0; c < labels.length; c++) {
+      const s = at(4 + c, a)
+      if (s >= score) {
+        score = s
+        best = c
+      }
+    }
+    if (best < 0) continue
+    const cx = at(0, a)
+    const cy = at(1, a)
+    const w = at(2, a)
+    const h = at(3, a)
+    boxes.push({
+      label: labels[best],
+      score,
+      x1: cx - w / 2,
+      y1: cy - h / 2,
+      x2: cx + w / 2,
+      y2: cy + h / 2,
+    })
+  }
+  return boxes
+}
+
+function iou(a, b) {
+  const w = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)
+  const h = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1)
+  if (w <= 0 || h <= 0) return 0
+  const overlap = w * h
+  const area = (box) => (box.x2 - box.x1) * (box.y2 - box.y1)
+  return overlap / (area(a) + area(b) - overlap)
+}
+
+/**
+ * Keep the most confident box of each overlapping group of the same food (non-maximum
+ * suppression). Different foods may overlap: an onion in front of a potato is two things.
+ */
+export function nms(boxes, threshold = NMS_IOU) {
+  const kept = []
+  for (const box of [...boxes].sort((a, b) => b.score - a.score)) {
+    if (kept.length >= MAX_BOXES) break
+    if (kept.every((k) => k.label !== box.label || iou(k, box) <= threshold)) kept.push(box)
+  }
+  return kept
 }
