@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { detect, DetectorUnavailable } from './detector'
+import { detect } from './detector'
 
 const FRAME_MS = 125 // at most 8 detections a second, so phones don't heat up
 const HIDDEN_MS = 500 // how often to check whether the tab is visible again
@@ -48,8 +48,7 @@ export function useCamera(active) {
 
 /**
  * Run the detector on the video over and over while `running`, pausing while the tab is hidden.
- * detector: 'loading' | 'ready' | 'backup' (the main model isn't set up, so the open-vocabulary
- * backup is running) | 'unavailable' (neither model, or they can't run on this device)
+ * detector: 'loading' | 'ready' | 'unavailable' (no model, or it can't run on this device)
  */
 export function useLiveDetections(videoRef, running) {
   const [detections, setDetections] = useState([])
@@ -60,9 +59,6 @@ export function useLiveDetections(videoRef, running) {
     const stop = new AbortController()
     const { signal } = stop
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-    // The main model, or the backup when the main one isn't set up. Only one runs per frame:
-    // running both on every frame would halve the frame rate.
-    const model = { kind: 'main' }
 
     async function loop() {
       while (!signal.aborted) {
@@ -73,17 +69,12 @@ export function useLiveDetections(videoRef, running) {
           continue
         }
         try {
-          const found = await detect(video, model.kind)
+          const found = await detect(video)
           if (signal.aborted) return
           setDetections(found)
-          setDetector(model.kind === 'main' ? 'ready' : 'backup')
-        } catch (err) {
-          if (signal.aborted) return
-          if (model.kind === 'main' && err instanceof DetectorUnavailable) {
-            model.kind = 'backup'
-            continue
-          }
-          setDetector('unavailable')
+          setDetector('ready')
+        } catch {
+          if (!signal.aborted) setDetector('unavailable')
           return
         }
         await wait(Math.max(16, FRAME_MS - (performance.now() - started)))

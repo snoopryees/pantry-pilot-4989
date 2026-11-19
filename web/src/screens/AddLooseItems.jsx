@@ -58,7 +58,6 @@ const CAMERA_PROBLEM = {
 
 const DETECTOR_BADGE = {
   loading: 'Loading detector…',
-  backup: 'Using the backup detector. It knows more foods but is less sure.',
   unavailable: "Detector isn't set up. You can still take a photo.",
 }
 
@@ -128,8 +127,7 @@ export default function AddLooseItems() {
   const uploadInput = useRef(null)
   const [hasCamera] = useState(cameraSupported)
   const [checking, setChecking] = useState(false)
-  // { photo (object URL), detections, error, model } once a photo is taken; null while on the
-  // camera. `model` is 'backup' when the open-vocabulary backup found the foods.
+  // { photo (object URL), detections, error } once a photo is taken; null while on the camera.
   const [shot, setShot] = useState(null)
   const [items, setItems] = useState(null) // null while looking up best-before dates
   const [lookupFailed, setLookupFailed] = useState(false)
@@ -154,8 +152,8 @@ export default function AddLooseItems() {
     }
   }
 
-  function show({ photo, detections, error, model }) {
-    setShot({ photo: URL.createObjectURL(photo), detections, error, model })
+  function show({ photo, detections, error }) {
+    setShot({ photo: URL.createObjectURL(photo), detections, error })
     setRemoved(new Set())
     setFailed(false)
     setChecking(false)
@@ -254,12 +252,6 @@ export default function AddLooseItems() {
           <p className="mt-4 text-sm text-ink-muted">
             We didn&apos;t spot any loose items. Try a photo from straight above, in good light,
             with the food spread out.
-          </p>
-        )}
-
-        {items?.length > 0 && shot.model === 'backup' && (
-          <p role="note" className="mt-4 text-sm text-ink-muted">
-            Found with the backup detector, which is less sure. Check each item before adding it.
           </p>
         )}
 

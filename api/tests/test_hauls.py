@@ -84,15 +84,3 @@ def test_web_app_boxes_the_same_foods():
     """The live camera only boxes foods the API can add, so the two lists must match."""
     web_labels = set(re.findall(r"'([a-z_ ]+)'", WEB_FOODS.read_text(encoding="utf-8")))
     assert web_labels == set(LABELS)
-
-
-BACKUP_EXPORT = Path(__file__).resolve().parents[2] / "ml" / "grocery_detector" / "export_backup.py"
-
-
-def test_backup_detector_asks_only_for_foods_the_app_knows():
-    """The backup model's labels come from PROMPTS in export_backup.py. A label missing from
-    LABELS would be found on the phone and then dropped, so every one must be here too."""
-    text = BACKUP_EXPORT.read_text(encoding="utf-8")
-    block = text[text.index("PROMPTS: dict[str, str] = {") : text.index("\n}\n")]
-    prompts = set(re.findall(r'^\s+"([a-z_]+)": "', block, flags=re.MULTILINE))
-    assert prompts == set(LABELS)

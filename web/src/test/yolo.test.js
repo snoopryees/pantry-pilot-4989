@@ -77,7 +77,7 @@ describe('decode', () => {
 })
 
 /**
- * A fake raw output (YOLO-World, YOLOE-11): [1, 4 + classes + extra, anchors], one column per
+ * A fake raw output (older YOLOs such as YOLO11): [1, 4 + classes + extra, anchors], one column per
  * candidate. Each candidate is [cx, cy, w, h, ...class scores].
  */
 function rawOutput(candidates, extra = 0) {

@@ -65,13 +65,6 @@ LABELS: dict[str, tuple[str, Storage]] = {
     "papaya": ("Papaya", "pantry"),
     "passion_fruit": ("Passionfruit", "fridge"),
     "strawberry": ("Strawberries", "fridge"),
-    # Only the open-vocabulary backup detector finds these (ml/grocery_detector/export_backup.py).
-    "eggs": ("Eggs", "fridge"),
-    "milk": ("Milk", "fridge"),
-    "bread": ("Bread", "pantry"),
-    "cheese": ("Cheese", "fridge"),
-    "yogurt": ("Yogurt", "fridge"),
-    "celery": ("Celery", "fridge"),
 }
 
 

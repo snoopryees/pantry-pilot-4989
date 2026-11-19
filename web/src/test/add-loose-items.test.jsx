@@ -143,26 +143,6 @@ describe('Add loose items', () => {
     expect(bodyOf(fetchMock, '/hauls')).toBeUndefined()
   })
 
-  it('says when the backup detector found the food', async () => {
-    stubApi()
-    detector.detectFile.mockImplementation(async (file) => ({
-      photo: file,
-      detections: found,
-      model: 'backup',
-    }))
-    await uploadPhoto(userEvent.setup())
-
-    expect(await screen.findByRole('note')).toHaveTextContent('Found with the backup detector')
-  })
-
-  it('has no backup note when the main detector found the food', async () => {
-    stubApi()
-    await uploadPhoto(userEvent.setup())
-
-    await screen.findByText('Found 2 items without a UPC')
-    expect(screen.queryByRole('note')).not.toBeInTheDocument()
-  })
-
   it('explains when the detector model is not set up', async () => {
     detector.detectFile.mockImplementation(async (file) => ({
       photo: file,

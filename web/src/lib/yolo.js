@@ -1,4 +1,4 @@
-// The maths around a YOLO ONNX model (YOLO26, or an open-vocabulary backup): fitting a photo into its square input, and turning its
+// The maths around a YOLO ONNX model: fitting a photo into its square input, and turning its
 // output into boxes. No ONNX Runtime here, so it's easy to test.
 
 export const INPUT_SIZE = 640
@@ -42,12 +42,12 @@ const MAX_BOXES = 300
  * Model output -> boxes on the original photo, as fractions of its width and height.
  *
  * Two output layouts are read:
- * - End-to-end, [1, rows, 6+]: YOLO26 exported with export_web.py (nms=False), and YOLOE-26 from
- *   export_backup.py. Up to 300 final boxes, one per object, so there's no NMS clean-up. Each row
+ * - End-to-end, [1, rows, 6+]: YOLO26 exported with export_web.py (nms=False). Up to 300 final
+ *   boxes, one per object, so there's no NMS clean-up. Each row
  *   starts x1, y1, x2, y2 (input pixels), score, class index; segmentation models add mask
  *   numbers after those, which are ignored. Rows with nothing in them have a score near 0.
- * - Raw, [1, 4 + classes (+ mask numbers), anchors]: older open-vocabulary YOLOs (YOLO-World,
- *   YOLOE-11) from export_backup.py. One column per candidate box (centre x, centre y, width,
+ * - Raw, [1, 4 + classes (+ mask numbers), anchors]: older YOLOs (YOLO11, YOLOv8 and
+ *   YOLO-World exports). One column per candidate box (centre x, centre y, width,
  *   height, then a score per class), so overlapping duplicates are removed here (NMS).
  *
  * @param {Float32Array} data
@@ -66,7 +66,7 @@ export function decode(data, dims, labels, fit, srcW, srcH, minConfidence) {
   if (!boxes) {
     throw new Error(
       `Unexpected model output ${JSON.stringify(dims)}. Export a model with ` +
-        'ml/grocery_detector/export_web.py or export_backup.py',
+        'ml/grocery_detector/export_web.py',
     )
   }
 
@@ -161,10 +161,8 @@ const SAME_OBJECT_IOU = 0.9
 
 /**
  * One food per object: when boxes of different foods sit almost exactly on top of each other
- * (open-vocabulary models can call one papaya papaya, pumpkin and sweet potato), keep the most
- * confident. Different foods that only partly overlap, like an onion in front of a potato, stay.
- * It also lets a decoy name (a food the app doesn't stock, see export_backup.py) win an object, so
- * the object is then dropped instead of being called the nearest pantry food.
+ * (a model can call one papaya papaya, pumpkin and sweet potato), keep the most confident.
+ * Different foods that only partly overlap, like an onion in front of a potato, stay.
  */
 export function oneLabelPerBox(boxes, threshold = SAME_OBJECT_IOU) {
   const kept = []

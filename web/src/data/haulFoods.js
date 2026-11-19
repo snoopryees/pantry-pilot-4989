@@ -49,11 +49,4 @@ export const FOOD_LABELS = new Set([
   'papaya',
   'passion_fruit',
   'strawberry',
-  // Only the open-vocabulary backup detector finds these (ml/grocery_detector/export_backup.py).
-  'eggs',
-  'milk',
-  'bread',
-  'cheese',
-  'yogurt',
-  'celery',
 ])

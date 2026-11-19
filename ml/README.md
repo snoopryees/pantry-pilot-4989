@@ -42,16 +42,7 @@ The Add loose items screen runs the detector on the phone (live boxes while you 
 python grocery_detector/export_web.py                 # pretrained COCO yolo26n, to try it
 python grocery_detector/export_web.py --weights weights/grocery_detector/run/weights/best.pt
 ```
-Then restart `npm run dev`. Without an exported model the screen still takes photos but finds nothing. **After pulling the switch to YOLO26, run the export again:** an older YOLO11 `grocery.onnx` makes the screen say the detector isn't set up. A new class needs a line in `LABELS` in `api/app/services/haul.py` and in `web/src/data/haulFoods.js` (a test checks they match), or it's ignored.
-
-### Backup detector (open-vocabulary)
-`export_backup.py` exports an open-vocabulary YOLO (YOLOE-26 small by default) that is told the food names in `PROMPTS` as text, so it finds them without training: every food the app knows, including six only it finds (eggs, milk, bread, cheese, yogurt, celery). The app uses it when `grocery.onnx` isn't there, and for a photo the main model found nothing in, and says so on screen. It's less accurate than a trained model, so it's a backup, not a replacement.
-```bash
-python grocery_detector/export_backup.py                              # YOLOE-26s
-python grocery_detector/export_backup.py --weights yoloe-11s-seg.pt   # YOLOE-11
-python grocery_detector/export_backup.py --weights yolov8s-worldv2.pt # YOLO-World
-```
-It writes `web/public/models/grocery-backup.onnx` and `grocery-backup.labels.json` (gitignored). Ultralytics downloads the checkpoint, and for YOLOE a text model, the first time. To add a food, add a line to `PROMPTS` and to `LABELS` / `haulFoods.js` (a test checks all three match), then export again.
+Then restart `npm run dev`. Without an exported model the screen still takes photos but finds nothing. An older YOLO11 `grocery.onnx` still works (the browser removes duplicate boxes for it), but export YOLO26 for the trained model. A new class needs a line in `LABELS` in `api/app/services/haul.py` and in `web/src/data/haulFoods.js` (a test checks they match), or it's ignored.
 
 The first run downloads `yolo26n.pt` from GitHub. If that fails with a certificate error (some campus or antivirus networks intercept HTTPS), download it on another network and put it in `ml/`.
 
