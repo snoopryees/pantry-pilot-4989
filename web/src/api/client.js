@@ -71,6 +71,8 @@ const toReceipt = (receipt) => ({
   matched: receipt.matched.map(toReceiptLine),
 })
 
+const toScan = (scan) => ({ ...scan, receipt: scan.receipt && toReceipt(scan.receipt) })
+
 const toShopping = (value) => ({
   ...value,
   shoppingOn: localDate(value.shoppingOn),
@@ -107,6 +109,24 @@ export const api = {
    * Upload a receipt photo. Resolves to the parsed receipt for the review screen. If the upload
    * fails it resolves to the mock receipt with `sample: true`, which the review screen won't save.
    */
+  /**
+   * Start reading a receipt in the background (lib/receiptScan.js polls it). Throws when the API
+   * can't be reached, so the scan screen can fall back to uploadReceipt and its sample.
+   */
+  startReceiptScan: (file, corners) => {
+    const body = new FormData()
+    body.append('image', file)
+    if (corners) body.append('corners', JSON.stringify(corners))
+    return request('/receipts/scans', { method: 'POST', body }).then(toScan)
+  },
+
+  getReceiptScan: (id) => request(`/receipts/scans/${id}`).then(toScan),
+
+  /** The newest scan not yet saved or dismissed, or null. */
+  latestReceiptScan: () => request('/receipts/scans/latest').then((scan) => scan && toScan(scan)),
+
+  resolveReceiptScan: (id) => request(`/receipts/scans/${id}/resolve`, { method: 'POST' }),
+
   uploadReceipt: (file, corners) => {
     const body = new FormData()
     body.append('image', file)

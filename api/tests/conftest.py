@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.auth import get_current_user_id
-from app.db import Base, get_session
+from app.db import Base, get_session, get_session_factory
 from app.main import app
 from app.services import openfoodfacts
 
@@ -27,8 +27,11 @@ def session_factory() -> Iterator[sessionmaker[Session]]:
             yield session
 
     app.dependency_overrides[get_session] = override_get_session
+    # Background work (receipt scans) opens its own sessions: same test database.
+    app.dependency_overrides[get_session_factory] = lambda: factory
     yield factory
     app.dependency_overrides.pop(get_session, None)
+    app.dependency_overrides.pop(get_session_factory, None)
     engine.dispose()
 
 

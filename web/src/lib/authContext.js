@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import { disablePush } from './push'
+import { forgetReceiptScan } from './receiptScan'
 import { supabase } from './supabase'
 
 export const AuthContext = createContext({ session: null, loading: false })
@@ -11,5 +12,6 @@ export const useAuth = () => useContext(AuthContext)
  * gets them. */
 export async function signOut() {
   await disablePush().catch(() => {})
+  forgetReceiptScan()
   return supabase?.auth.signOut()
 }

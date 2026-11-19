@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addDays, formatShortDate } from '../lib/expiry'
 import { clearPantryCache } from '../lib/usePantry'
+import { resetReceiptScanForTest } from '../lib/receiptScan'
 import { routes } from '../routes'
 
 const isoDate = (date) =>
@@ -48,9 +49,20 @@ const savedItem = (body, i) => ({
   thawed: false,
 })
 
-/** Answers the receipt upload, the bulk save (unless it should fail) and pantry reads. */
-function stubApi({ failSave = false } = {}) {
+const scanning = { id: 'scan-1', status: 'reading', receipt: null, error: '' }
+
+/** Answers the receipt scan, the bulk save (unless it should fail) and pantry reads. */
+function stubApi({ failSave = false, scan = 'ready' } = {}) {
   const fetchMock = vi.fn(async (url, options) => {
+    // Background scans: the upload answers "reading", the first poll has the result.
+    if (url.endsWith('/receipts/scans')) return Response.json(scanning, { status: 202 })
+    if (url.endsWith('/receipts/scans/latest')) return new Response(null, { status: 204 })
+    if (url.endsWith('/resolve')) return new Response(null, { status: 204 })
+    if (url.endsWith('/receipts/scans/scan-1')) {
+      if (scan === 'failed')
+        return Response.json({ ...scanning, status: 'failed', error: 'Blurry.' })
+      return Response.json({ ...scanning, status: 'ready', receipt: apiReceipt })
+    }
     if (url.endsWith('/receipts')) return Response.json(apiReceipt)
     if (url.endsWith('/pantry/bulk')) {
       if (failSave) return new Response('{}', { status: 500 })
@@ -68,21 +80,32 @@ const bulkBody = (fetchMock) => {
   return call && JSON.parse(call[1].body)
 }
 
-/** Scan a photo, as a user would, and land on the review screen. */
-async function scanReceipt(user) {
+/** Take a photo and tap Use photo on Crop receipt (the corners start at the photo's edges). */
+async function takePhoto(user) {
   const router = createMemoryRouter(routes, { initialEntries: ['/app/scan'] })
   render(<RouterProvider router={router} />)
   await screen.findByRole('heading', { name: 'Scan receipt' })
   const photo = new File(['receipt'], 'receipt.jpg', { type: 'image/jpeg' })
   await user.upload(document.querySelectorAll('input[type=file]')[1], photo)
-  // Crop receipt: the corners start at the photo's edges, so a good photo is one tap.
   await screen.findByRole('heading', { name: 'Crop receipt' })
   await user.click(screen.getByRole('button', { name: 'Use photo' }))
+  return router
+}
+
+/**
+ * Scan a photo, as a user would, and land on the review screen: it's read in the background,
+ * so the app goes back to Home and the banner's Review opens it. With `direct`, the API is down
+ * and the scan screen goes straight to Review with the sample.
+ */
+async function scanReceipt(user, { direct = false } = {}) {
+  const router = await takePhoto(user)
+  if (!direct) await user.click(await screen.findByRole('button', { name: 'Review' }))
   await screen.findByRole('heading', { name: 'Review receipt' })
   return router
 }
 
 beforeEach(() => {
+  resetReceiptScanForTest(10) // poll every 10 ms, not every few seconds
   // jsdom has no object URLs; Crop receipt shows the photo through one.
   URL.createObjectURL = vi.fn(() => 'blob:receipt')
   URL.revokeObjectURL = vi.fn()
@@ -95,7 +118,7 @@ afterEach(() => {
 
 describe('Crop receipt', () => {
   const sentCorners = (fetchMock) => {
-    const call = fetchMock.mock.calls.find(([url]) => url.endsWith('/receipts'))
+    const call = fetchMock.mock.calls.find(([url]) => url.endsWith('/receipts/scans'))
     return JSON.parse(call[1].body.get('corners'))
   }
 
@@ -124,7 +147,7 @@ describe('Crop receipt', () => {
     topLeft.focus()
     await user.keyboard('{ArrowRight}{ArrowRight}{ArrowDown}')
     await user.click(screen.getByRole('button', { name: 'Use photo' }))
-    await screen.findByRole('heading', { name: 'Review receipt' })
+    await screen.findByRole('button', { name: 'Review' })
 
     const [[x, y], ...rest] = sentCorners(fetchMock)
     expect(x).toBeCloseTo(0.02)
@@ -149,7 +172,7 @@ describe('Crop receipt', () => {
 
     await user.click(screen.getAllByRole('button', { name: 'Retake' })[0])
     expect(await screen.findByRole('heading', { name: 'Scan receipt' })).toBeInTheDocument()
-    expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/receipts'))).toBe(false)
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('/receipts'))).toBe(false)
   })
 })
 
@@ -233,14 +256,73 @@ describe('Review receipt', () => {
   it('never saves the sample receipt shown when the upload fails', async () => {
     const user = userEvent.setup()
     const fetchMock = vi.fn(async (url) =>
-      url.endsWith('/receipts') ? new Response('{}', { status: 500 }) : Response.json([]),
+      url.includes('/receipts') ? new Response('{}', { status: 500 }) : Response.json([]),
     )
     vi.stubGlobal('fetch', fetchMock)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await scanReceipt(user)
+    await scanReceipt(user, { direct: true })
 
     expect(screen.getByText('This is a sample receipt')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /to pantry$/ })).toBeDisabled()
     expect(bulkBody(fetchMock)).toBeUndefined()
+  })
+})
+
+describe('Reading in the background', () => {
+  const resolved = (fetchMock) =>
+    fetchMock.mock.calls.filter(([url]) => url.endsWith('/receipts/scans/scan-1/resolve'))
+
+  it('goes back to Home while it reads, then the banner opens the receipt', async () => {
+    const user = userEvent.setup()
+    stubApi()
+    const router = await takePhoto(user)
+
+    expect(router.state.location.pathname).toBe('/app')
+    expect(await screen.findByText('Costco receipt ready')).toBeInTheDocument()
+    expect(screen.getByText('3 items, 1 to check')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    expect(await screen.findByText('Milk 2%, 4 L')).toBeInTheDocument()
+  })
+
+  it('resolves the scan once its items are saved, so the banner goes', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubApi()
+    await scanReceipt(user)
+    await user.click(screen.getByRole('button', { name: 'Add 2 items to pantry' }))
+    await screen.findByRole('heading', { name: 'Pantry' })
+    expect(resolved(fetchMock)).toHaveLength(1)
+    expect(screen.queryByText('Costco receipt ready')).not.toBeInTheDocument()
+  })
+
+  it("says when a receipt couldn't be read, and Try again opens the camera", async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubApi({ scan: 'failed' })
+    await takePhoto(user)
+
+    expect(await screen.findByText("Couldn't read your receipt")).toBeInTheDocument()
+    expect(screen.getByText('Blurry.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('heading', { name: 'Scan receipt' })).toBeInTheDocument()
+    expect(resolved(fetchMock)).toHaveLength(1)
+  })
+
+  it('dismissing the banner resolves the scan', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubApi()
+    await takePhoto(user)
+    await screen.findByText('Costco receipt ready')
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Costco receipt ready')).not.toBeInTheDocument()
+    expect(resolved(fetchMock)).toHaveLength(1)
+  })
+
+  it('opens the receipt from a "receipt ready" notification', async () => {
+    stubApi()
+    const router = createMemoryRouter(routes, {
+      initialEntries: ['/app/scan/review?scan=scan-1'],
+    })
+    render(<RouterProvider router={router} />)
+    expect(await screen.findByText('Milk 2%, 4 L')).toBeInTheDocument()
+    expect(screen.queryByText('This is a sample receipt')).not.toBeInTheDocument()
   })
 })

@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { api } from '../api/client'
+import { api, AuthError } from '../api/client'
 import CropReceipt from '../components/CropReceipt'
+import { setScan } from '../lib/receiptScan'
 
 const GUIDE_LINES = [120, 194, 160, 194, 140, 194, 170, 100]
 
@@ -34,8 +35,23 @@ export default function ScanReceipt() {
 
   async function read(corners) {
     setBusy(true)
-    const receipt = await api.uploadReceipt(photo.file, corners)
-    navigate('/app/scan/review', { state: { receipt } })
+    let scan
+    try {
+      scan = await api.startReceiptScan(photo.file, corners)
+    } catch (err) {
+      if (err instanceof AuthError) throw err
+      // No API: the old way, which shows the sample receipt (it can't be saved).
+      const receipt = await api.uploadReceipt(photo.file, corners)
+      return navigate('/app/scan/review', { state: { receipt } })
+    }
+    URL.revokeObjectURL(photo.url)
+    if (scan.status === 'ready') {
+      // Already read (the sample, when the reader isn't installed): straight to Review.
+      return navigate('/app/scan/review', { state: { receipt: scan.receipt, scanId: scan.id } })
+    }
+    // It's read in the background: back to Home, where the banner says when it's ready.
+    setScan(scan)
+    navigate('/app')
   }
 
   if (photo) {
