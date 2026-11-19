@@ -229,7 +229,21 @@ alembic upgrade head
 ### 5. Set up login for the web app
 Copy `web/.env.example` to `web/.env.local` and fill in the Supabase project URL and publishable key. Open http://localhost:5173/app, create an account, and optionally fill your pantry with demo food: `python -m app.seed --user you@example.com` (inside `api/`).
 
-### 6. ML (only if you're working on the models)
+### 6. Receipt scanning that reads real receipts (optional)
+Without this, scanning still works but shows a **sample receipt** that can't be saved. To read real receipts the API needs the receipt reader (PyTorch + the trained model, about 3.5 GB in all):
+
+1. Run `npm start` once (above), then stop it.
+2. From the team Drive folder **PantryPilot Receipts**, download the model folder: **`receipt_reader_long`** if it's there (best on long receipts), otherwise **`receipt_reader_synth weights … BEST`**. Drive gives you a zip; leave it in your Downloads folder.
+3. From the repo root:
+   ```bash
+   npm run setup:reader
+   ```
+   It installs PyTorch into `api/.venv` (the CUDA build if you have an NVIDIA GPU, otherwise the CPU build), installs the reader's packages (`pip install -e ".[reader]"`), finds the zip in Downloads, unpacks it into `ml/weights/`, and checks that the API can load it. If the zip is somewhere else, give its path: `npm run setup:reader -- "D:\stuff\receipt_reader_long-…-1-001.zip"`. Safe to run again.
+4. `npm start` again, then scan a receipt: crop it, carry on using the app, and a banner says when it's read.
+
+On a CPU a short receipt takes a while and a long one a few minutes; a GPU reads one in a few seconds. Review receipt saying "This is a sample receipt" means the API can't see the reader: run `npm run setup:reader` again and restart. How the reader works: [ml/receipt_reader/README.md](ml/receipt_reader/README.md).
+
+### 7. ML (only if you're working on the models)
 See [ml/README.md](ml/README.md). It uses its own venv because PyTorch is several GB.
 
 ---
@@ -248,6 +262,7 @@ This starts the API (http://localhost:8000) and the web app (http://localhost:51
 | `npm start` | Setup (packages, venv, env files, migrations) + API + web app. Safe to run every time |
 | `npm run start:phone` | Same as `npm start`, with the phone HTTPS mode |
 | `npm run setup` | `git pull` + packages + env files + migrations, no servers started |
+| `npm run setup:reader` | Receipt reader: PyTorch, its packages and the model weights from the Drive (see [setup step 6](#6-receipt-scanning-that-reads-real-receipts-optional)) |
 | `npm run dev:all` | API + web app |
 | `npm run dev:api` | API only |
 | `npm run dev:web` | web app only |
