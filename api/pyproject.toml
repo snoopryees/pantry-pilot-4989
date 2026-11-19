@@ -14,6 +14,7 @@ dependencies = [
     "alembic>=1.14",
     "pyjwt[crypto]>=2.10",
     "pywebpush>=2.0",
+    "pillow>=10",                # receipt photos: EXIF rotation and the crop (receipt_reader.py)
     "langgraph>=1.0",
     "langchain-core>=1.0",
     "langchain-groq>=1.0",
@@ -24,7 +25,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.8"]
 # The receipt reader (app/services/receipt_reader.py). For a GPU, install CUDA torch first.
-reader = ["torch>=2.5", "transformers>=4.46", "sentencepiece>=0.2", "pillow>=10"]
+reader = ["torch>=2.5", "transformers>=4.46", "sentencepiece>=0.2"]
 
 [build-system]
 requires = ["setuptools>=69"]

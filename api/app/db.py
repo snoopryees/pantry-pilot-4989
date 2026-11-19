@@ -35,6 +35,12 @@ def get_session() -> Iterator[Session]:
         yield session
 
 
+def get_session_factory() -> sessionmaker[Session]:
+    """FastAPI dependency for work that outlives the request (a receipt read in the background):
+    the request's own session is closed by then. Tests swap in their own database's factory."""
+    return SessionLocal
+
+
 def _new_id() -> str:
     return uuid4().hex
 
@@ -203,3 +209,37 @@ class PushSubscriptionRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     # The day the daily job last sent here, so running it twice in a day doesn't send twice.
     last_notified_on: Mapped[date | None]
+
+
+class ReceiptScanRow(Base):
+    """One receipt photo being read in the background, then waiting for Review receipt.
+
+    The photo itself is never stored: it's only held in memory while it's read. `result` is the
+    ReceiptResult (snake_case JSON). `last_polled_at` is when the app last asked about it, so a
+    "receipt ready" push only goes out when the app isn't open to show its own banner.
+    """
+
+    __tablename__ = "receipt_scans"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default=_new_id)
+    # Supabase auth user id, like PantryItemRow.user_id.
+    user_id: Mapped[str] = mapped_column(index=True)
+    status: Mapped[str] = mapped_column(default="reading")  # reading | ready | failed
+    result: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str] = mapped_column(default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_polled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # Saved to the pantry or dismissed: the app stops showing it.
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProductLookupRow(Base):
+    """Open Food Facts' answer for one barcode, shared by everyone (no user in it), so the same
+    product is looked up once rather than on every receipt: Open Food Facts rate-limits bursts,
+    and a 34-item receipt is a burst. `product` is None when it doesn't have the barcode."""
+
+    __tablename__ = "product_lookups"
+
+    barcode: Mapped[str] = mapped_column(primary_key=True)
+    product: Mapped[dict | None] = mapped_column(JSON)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

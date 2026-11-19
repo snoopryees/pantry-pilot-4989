@@ -8,12 +8,15 @@ for the life of the server, so repeated items and rescans don't count against th
 """
 
 import asyncio
+import logging
 from collections import OrderedDict
 
 import httpx
 
 from app.config import get_settings
 from app.services.receipt_codes import ReceiptFormat, parse_receipt_code
+
+log = logging.getLogger(__name__)
 
 OFF_URL = "https://world.openfoodfacts.org/api/v2/product/{code}.json"
 FIELDS = "code,product_name,brands,quantity,categories_tags"
@@ -57,7 +60,9 @@ async def _fetch(client: httpx.AsyncClient, upc: str) -> dict | None:
         if res.status_code == 429:
             if attempt == MAX_RETRIES:
                 raise RateLimitedError(f"Open Food Facts rate limit while looking up {upc}")
-            await _sleep(_wait_seconds(res, attempt))
+            wait = _wait_seconds(res, attempt)
+            log.warning("Open Food Facts rate limit (429) on %s: waiting %.1f s", upc, wait)
+            await _sleep(wait)
             continue
         if res.status_code == 404:
             return None

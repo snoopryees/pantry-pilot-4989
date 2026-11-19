@@ -36,9 +36,9 @@ def asked(monkeypatch) -> list[list[str]]:
         return DecodedName(name=name, storage=storage, food=True)
 
     plain = {
-        "3.25% homogenized milk": food("homogenized milk", "fridge"),
-        "100% Whole Wheat Bread": food("whole wheat bread"),
-        "Chicken thighs": food("chicken thighs", "fridge"),
+        "DL HOMO MILK — 3.25% homogenized milk": food("homogenized milk", "fridge"),
+        "GV WHEAT BRD — 100% Whole Wheat Bread": food("whole wheat bread"),
+        "CHKN THIGHS — Chicken thighs": food("chicken thighs", "fridge"),
         "VIENNA SAUS": food("vienna sausages"),
         "BANANAS": food("bananas"),
         "GV MUG": DecodedName(name="mug", storage="pantry", food=False),
@@ -95,9 +95,15 @@ def test_a_walmart_receipt_becomes_pantry_items(asked):
     assert sausages.review == "name" and "VIENNA SAUS" in sausages.note
     for line in receipt.needs_review + receipt.matched:
         assert line.best_before is not None
-    # One decode call for the whole receipt: product names where known, receipt names otherwise.
+    # One decode call for the whole receipt: the receipt's name, plus the product's when known.
     assert asked == [
-        ["3.25% homogenized milk", "100% Whole Wheat Bread", "BANANAS", "VIENNA SAUS", "GV MUG"]
+        [
+            "DL HOMO MILK — 3.25% homogenized milk",
+            "GV WHEAT BRD — 100% Whole Wheat Bread",
+            "BANANAS",
+            "VIENNA SAUS",
+            "GV MUG",
+        ]
     ]
 
 
@@ -112,6 +118,37 @@ def test_fast_spoiling_food_asks_for_the_package_date(asked):
     receipt = build([ReadLine("CHKN THIGHS", "627735999990", "8.12")])
     (line,) = receipt.needs_review
     assert (line.name, line.storage, line.review) == ("Chicken thighs", "fridge", "date")
+
+
+def test_a_misread_deposit_is_dropped_but_an_unknown_food_line_stays(asked):
+    receipt = build(
+        [
+            ReadLine("BC IMPPOSIT", "40031750035", "0.10"),  # a deposit, misread past the filter
+            ReadLine("MB FLVR SML", "871802002160", "2.97"),
+        ]
+    )
+    assert [line.name for line in receipt.needs_review + receipt.matched] == ["MB FLVR SML"]
+
+
+def test_a_short_code_matching_an_unrelated_product_is_ignored(asked, monkeypatch):
+    async def lookup(upc, client=None):
+        return {"product_name": "Dish soap"}  # what the misread code happens to be
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    # 11 digits: a digit was dropped, and the product shares no word with the line.
+    receipt = build([ReadLine("VIENNA SAUS", "06310000619", "1.47")])
+    (line,) = receipt.needs_review
+    assert line.name == "Vienna sausages"  # named from the receipt, not "Dish soap"
+    assert asked == [["VIENNA SAUS"]]
+
+
+def test_a_short_code_is_trusted_when_the_names_agree(asked, monkeypatch):
+    async def lookup(upc, client=None):
+        return {"product_name": "Vienna Sausage"}
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    build([ReadLine("VIENNA SAUS", "06310000619", "1.47")])
+    assert asked == [["VIENNA SAUS — Vienna Sausage"]]
 
 
 def test_slow_open_food_facts_runs_out_of_time_but_names_still_decode(asked, monkeypatch):
@@ -132,3 +169,74 @@ def test_open_food_facts_failing_still_decodes_names(asked, monkeypatch):
     receipt = build([ReadLine("GV WHEAT BRD", "627735266060", "2.48")])
     assert receipt.items_read == 1
     assert asked == [["GV WHEAT BRD"]]
+
+
+def test_the_llm_sees_the_brand_and_frozen_food_goes_in_the_freezer(asked, monkeypatch):
+    async def lookup(upc, client=None):
+        return {
+            "product_name": "Lasagna with Meat Sauce",
+            "brands": "Great Value, Walmart",
+            "categories_tags": ["en:meals", "en:frozen-foods"],
+        }
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    receipt = build([ReadLine("GV LASGNA MT", "605388927220", "8.97")])
+    assert asked == [["GV LASGNA MT — Lasagna with Meat Sauce (Great Value)"]]
+    (line,) = receipt.needs_review + receipt.matched
+    assert line.storage == "freezer"  # the decoder had nothing for it ("pantry" by default)
+
+
+def test_open_food_facts_answers_are_kept_between_receipts(asked, monkeypatch, session_factory):
+    looked_up: list[str] = []
+
+    async def lookup(upc, client=None):
+        looked_up.append(upc)
+        return PRODUCTS.get(upc)  # milk is found; the sausages aren't on Open Food Facts
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    lines = [
+        ReadLine("DL HOMO MILK", "068700122000", "3.04"),
+        ReadLine("VIENNA SAUS", "063100006190", "1.47"),
+    ]
+    first = asyncio.run(build_receipt(lines, TODAY, session_factory))
+    again = asyncio.run(build_receipt(lines, TODAY, session_factory))
+
+    assert len(looked_up) == 2  # both asked once, "not found" included, then never again
+    assert first == again
+    assert "Homogenized milk" in [line.name for line in again.matched + again.needs_review]
+
+
+def test_a_lookup_that_failed_is_asked_again_next_time(asked, monkeypatch, session_factory):
+    calls: list[str] = []
+
+    async def flaky(upc, client=None):
+        calls.append(upc)
+        if len(calls) == 1:
+            raise TimeoutError
+        return PRODUCTS.get(upc)
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", flaky)
+    lines = [ReadLine("DL HOMO MILK", "068700122000", "3.04")]
+    asyncio.run(build_receipt(lines, TODAY, session_factory))
+    second = asyncio.run(build_receipt(lines, TODAY, session_factory))
+    assert len(calls) == 2
+    assert [line.name for line in second.matched + second.needs_review] == ["Homogenized milk"]
+
+
+def test_a_saved_answer_goes_stale(session_factory):
+    from datetime import UTC, datetime, timedelta
+
+    from app.db import ProductLookupRow
+    from app.services import product_cache
+
+    old = datetime.now(UTC) - timedelta(days=60)
+    with session_factory() as session:
+        session.add(
+            ProductLookupRow(barcode="found", product={"product_name": "Milk"}, checked_at=old)
+        )
+        session.add(ProductLookupRow(barcode="missing", product=None, checked_at=old))
+        session.commit()
+    # A found product keeps for 180 days; "not on Open Food Facts" is checked again after 30.
+    assert product_cache.load(session_factory, ["found", "missing"]) == {
+        "found": {"product_name": "Milk"}
+    }

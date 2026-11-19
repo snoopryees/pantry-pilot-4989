@@ -125,6 +125,9 @@ BC_2026 = ["627735267970 D", "628451714550 D", "850428001900 D"]
         (BC_2026, "walmart_ca"),  # every code ends in the 0 that stands for the check digit
         (["000000040110", "628915009910"], "walmart_ca"),  # Winnipeg, with produce
         (["627735267970"], "walmart_ca"),  # one code can't tell; current receipts end in 0
+        # A long BC receipt with one misread line: still Walmart Canada.
+        ([*BC_2026, "628915009910", "507156672345"], "walmart_ca"),
+        (["627735267970", "507156672345"], "default"),  # half and half: can't tell
         (["4011", "GV WATER"], "default"),  # no 12-digit codes at all
         ([], "default"),
     ],

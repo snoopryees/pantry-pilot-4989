@@ -11,6 +11,9 @@ import { api } from '../api/client'
 import { byBestBefore, daysLeft, keepsFor, summarize, usePantry } from '../lib/usePantry'
 
 const FREEZE_WITHIN_DAYS = 2
+// FoodKeeper gives these freezer times, but freezing spoils their texture and hardly anyone does
+// it, so Home doesn't suggest it. They can still be frozen from the item itself.
+const RARELY_FROZEN = /\b(milk|(?<!ice )cream|yog(h)?urt|kefir|sour cream|cottage cheese)\b/i
 
 function bestBeforeText(days) {
   if (days === 0) return 'Reaches its best-before date today.'
@@ -62,7 +65,8 @@ export default function Home({ demo = false }) {
   const toFreeze = items
     .filter((item) => {
       const days = daysLeft(item)
-      return item.freezerDays && days != null && days >= 0 && days <= FREEZE_WITHIN_DAYS
+      if (!item.freezerDays || RARELY_FROZEN.test(item.name)) return false
+      return days != null && days >= 0 && days <= FREEZE_WITHIN_DAYS
     })
     .sort(byBestBefore)
     .slice(0, 2)

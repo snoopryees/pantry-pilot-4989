@@ -113,3 +113,18 @@ describe('API calls', () => {
     expect(screen.queryByText('Spinach, bagged')).not.toBeInTheDocument()
   })
 })
+
+describe('a login server that never answers', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('says so after a few seconds instead of a blank screen', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    supabase.auth.getSession.mockImplementationOnce(() => new Promise(() => {}))
+    render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: ['/app'] })} />)
+
+    expect(screen.queryByText('Still signing you in…')).not.toBeInTheDocument()
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(await screen.findByText('Still signing you in…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+})

@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { api } from '../api/client'
+import { api, AuthError } from '../api/client'
+import CropReceipt from '../components/CropReceipt'
+import { setScan } from '../lib/receiptScan'
 
 const GUIDE_LINES = [120, 194, 160, 194, 140, 194, 170, 100]
 
@@ -22,13 +24,42 @@ export default function ScanReceipt() {
   const uploadInput = useRef(null)
   const [busy, setBusy] = useState(false)
   const [showTips, setShowTips] = useState(false)
+  const [photo, setPhoto] = useState(null)
 
-  async function handleFile(e) {
+  function handleFile(e) {
     const file = e.target.files?.[0]
-    if (!file) return
+    e.target.value = '' // so picking the same photo again after Retake still fires
+    // The preview URL is made here, not in an effect, and let go of on Retake.
+    if (file) setPhoto({ file, url: URL.createObjectURL(file) })
+  }
+
+  async function read(corners) {
     setBusy(true)
-    const receipt = await api.uploadReceipt(file)
-    navigate('/app/scan/review', { state: { receipt } })
+    let scan
+    try {
+      scan = await api.startReceiptScan(photo.file, corners)
+    } catch (err) {
+      if (err instanceof AuthError) throw err
+      // No API: the old way, which shows the sample receipt (it can't be saved).
+      const receipt = await api.uploadReceipt(photo.file, corners)
+      return navigate('/app/scan/review', { state: { receipt } })
+    }
+    URL.revokeObjectURL(photo.url)
+    if (scan.status === 'ready') {
+      // Already read (the sample, when the reader isn't installed): straight to Review.
+      return navigate('/app/scan/review', { state: { receipt: scan.receipt, scanId: scan.id } })
+    }
+    // It's read in the background: back to Home, where the banner says when it's ready.
+    setScan(scan)
+    navigate('/app')
+  }
+
+  if (photo) {
+    const retake = () => {
+      URL.revokeObjectURL(photo.url)
+      setPhoto(null)
+    }
+    return <CropReceipt url={photo.url} onRetake={retake} onUse={read} />
   }
 
   return (
@@ -57,7 +88,7 @@ export default function ScanReceipt() {
           </ul>
         </section>
       ) : (
-        <div className="flex h-[420px] w-[250px] max-w-full flex-col gap-3 rounded-xl border-2 border-dashed border-white bg-white/6 px-7 pt-8">
+        <div className="flex h-105 w-62.5 max-w-full flex-col gap-3 rounded-xl border-2 border-dashed border-white bg-white/6 px-7 pt-8">
           {GUIDE_LINES.map((w, i) => (
             <span key={i} className="h-1.5 rounded-full bg-white/18" style={{ width: w }} />
           ))}
@@ -86,7 +117,7 @@ export default function ScanReceipt() {
           onClick={() => cameraInput.current?.click()}
           className="relative size-18 disabled:opacity-50"
         >
-          <img src="/icons/shutter.svg" alt="" className="absolute -inset-[8.33%] size-[116.67%]" />
+          <img src="/icons/shutter.svg" alt="" className="absolute inset-[-8.33%] size-[116.67%]" />
         </button>
         <button
           type="button"

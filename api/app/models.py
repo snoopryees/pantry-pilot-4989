@@ -166,6 +166,18 @@ class ReceiptResult(ApiModel):
     sample: bool = False
 
 
+ScanStatus = Literal["reading", "ready", "failed"]
+
+
+class ReceiptScan(ApiModel):
+    """A receipt being read in the background. `receipt` is set once it's ready."""
+
+    id: str
+    status: ScanStatus
+    receipt: ReceiptResult | None = None
+    error: str = ""
+
+
 class HaulDetection(ApiModel):
     """One thing the in-browser grocery detector found in a haul photo. Its box stays in the
     browser; only the label is needed here."""

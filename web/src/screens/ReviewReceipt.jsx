@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { useEffect, useState } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { api } from '../api/client'
 import BottomSheet from '../components/BottomSheet'
 import Button from '../components/Button'
@@ -7,6 +7,7 @@ import ItemRow from '../components/ItemRow'
 import { BackLink, PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { receiptResult } from '../data/mock'
 import { daysUntil, expiryLabel, expiryVariant, formatShortDate } from '../lib/expiry'
+import { resolveScan } from '../lib/receiptScan'
 import { setPantryItems } from '../lib/usePantry'
 
 const inputClass =
@@ -17,6 +18,7 @@ const plural = (n, one, many) => (n === 1 ? one : many)
 
 /** A line whose code wasn't found and that the user hasn't named yet. It can't be added. */
 const needsName = (line) => line.review === 'name' && !line.named
+const UNKNOWN_ITEM = 'Unknown item' // what the API calls a line it couldn't name at all
 
 function lineDisplay(line, purchasedOn) {
   if (line.removed)
@@ -41,10 +43,10 @@ function lookSummary(lines) {
   const toName = lines.filter((l) => needsName(l) && !l.removed).length
   const spoilFast = lines.filter((l) => l.review === 'date' && !l.removed).length
   const parts = []
+  // A name to check is a guess from the receipt's short name, or one that couldn't be read.
   if (toName) {
     parts.push(
-      plural(toName, "1 product code wasn't", `${toName} product codes weren't`) +
-        ' in Open Food Facts.',
+      plural(toName, '1 name to check', `${toName} names to check`) + '. Tap one to confirm it.',
     )
   }
   if (spoilFast)
@@ -54,7 +56,8 @@ function lookSummary(lines) {
 
 /** Rename a line, or leave it off the pantry. */
 function EditLineSheet({ line, onRename, onToggleRemoved, onClose }) {
-  const [name, setName] = useState(needsName(line) ? '' : line.name)
+  // A guessed name ("Vienna sausages") starts filled in, so confirming it is just Save.
+  const [name, setName] = useState(line.name === UNKNOWN_ITEM ? '' : line.name)
 
   function submit(e) {
     e.preventDefault()
@@ -90,11 +93,46 @@ function EditLineSheet({ line, onRename, onToggleRemoved, onClose }) {
 }
 
 // 03 Review receipt
+// The receipt comes from the scan banner or the scan screen (router state), or from a "receipt
+// ready" push (?scan=<id>). Opened any other way it shows the sample receipt, which can't be saved.
 export default function ReviewReceipt() {
   const { state } = useLocation()
+  const [params] = useSearchParams()
+  const pushedId = state?.receipt ? null : params.get('scan')
+  const [pushed, setPushed] = useState(null) // the scan, or 'missing'
+
+  useEffect(() => {
+    if (!pushedId) return
+    const request = { live: true }
+    api
+      .getReceiptScan(pushedId)
+      .then(
+        (scan) =>
+          request.live && setPushed(scan.status === 'ready' && scan.receipt ? scan : 'missing'),
+      )
+      .catch(() => request.live && setPushed('missing'))
+    return () => {
+      request.live = false
+    }
+  }, [pushedId])
+
+  if (state?.receipt) return <ReviewLines receipt={state.receipt} scanId={state.scanId} />
+  if (pushedId && !pushed) {
+    return (
+      <Screen>
+        <BackLink to="/app" />
+        <PageHeader title="Review receipt" subtitle="Loading your receipt…" />
+      </Screen>
+    )
+  }
+  if (pushed && pushed !== 'missing') {
+    return <ReviewLines key={pushed.id} receipt={pushed.receipt} scanId={pushed.id} />
+  }
+  return <ReviewLines receipt={{ ...receiptResult, sample: true }} />
+}
+
+function ReviewLines({ receipt, scanId }) {
   const navigate = useNavigate()
-  // With no upload to show (opened directly), show the sample receipt, which can't be saved.
-  const receipt = state?.receipt ?? { ...receiptResult, sample: true }
   const [lines, setLines] = useState(() => [...receipt.needsReview, ...receipt.matched])
   const [editingId, setEditingId] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -144,6 +182,8 @@ export default function ReviewReceipt() {
       )
       // Keep the shared pantry in step. If it hasn't loaded yet, the Pantry screen loads it.
       setPantryItems((current) => (current ? [...current, ...saved] : current))
+      // Saved: the scan banner (here and on the user's other devices) can go.
+      if (scanId) resolveScan(scanId)
       // Replace this screen so going back can't add the same receipt twice.
       navigate('/app/pantry', { replace: true })
     } catch {

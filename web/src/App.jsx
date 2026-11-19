@@ -1,5 +1,6 @@
 import { Outlet, useLocation } from 'react-router'
 import ExpiredFoodPrompt from './components/ExpiredFoodPrompt'
+import ReceiptScanBanner from './components/ReceiptScanBanner'
 import TabBar from './components/TabBar'
 
 /** Layout for the tabbed screens (Home, Pantry, Meals). */
@@ -9,6 +10,7 @@ export default function App() {
   return (
     <>
       <Outlet />
+      <ReceiptScanBanner />
       <TabBar />
       {!checkingIn && <ExpiredFoodPrompt />}
     </>

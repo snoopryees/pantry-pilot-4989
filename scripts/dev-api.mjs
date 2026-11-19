@@ -1,7 +1,7 @@
 // Starts the FastAPI server with the api/ virtualenv's Python, on Windows, macOS and Linux.
 // Used by `npm run dev:all` and `npm run dev:api` from the repo root.
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, watch } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -24,12 +24,39 @@ if (!existsSync(python)) {
   process.exit(1)
 }
 
-const child = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--reload', '--port', '8000'], {
-  cwd: apiDir,
-  stdio: 'inherit',
-})
+// On Windows, uvicorn --reload restarts its worker by sending Ctrl+C to the whole console, which
+// also stops everything else in it (Vite and npm under `npm start` / `dev:all`), so saving a
+// Python file killed both servers. There, this script watches api/app itself and restarts uvicorn
+// by ending its process directly. macOS and Linux keep uvicorn's own --reload.
+const ownReload = process.platform === 'win32'
+const args = ['-m', 'uvicorn', 'app.main:app', ...(ownReload ? [] : ['--reload']), '--port', '8000']
+
+let child
+let restarting = false
+
+function start() {
+  child = spawn(python, args, { cwd: apiDir, stdio: 'inherit' })
+  child.on('exit', (code) => {
+    if (!restarting) process.exit(code ?? 0)
+    restarting = false
+    start()
+  })
+}
+start()
+
+if (ownReload) {
+  let pending
+  watch(join(apiDir, 'app'), { recursive: true }, (_event, file) => {
+    if (!file?.endsWith('.py')) return
+    clearTimeout(pending) // an editor often writes a file more than once when saving
+    pending = setTimeout(() => {
+      console.log(`[dev-api] ${file} changed, restarting the API`)
+      restarting = true
+      child.kill()
+    }, 300)
+  })
+}
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => child.kill(signal))
 }
-child.on('exit', (code) => process.exit(code ?? 0))
