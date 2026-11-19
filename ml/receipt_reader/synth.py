@@ -2,6 +2,15 @@
 
     python receipt_reader/synth.py 400              # -> data/synthetic/ (images + ground_truth.json)
     python receipt_reader/synth.py 3 --preview      # a few, also shown side by side in preview.png
+    python receipt_reader/synth.py 0 --test 200     # held-out test set -> data/synthetic_test/
+
+The test set (--test) is never trained on. So it measures reading rather than memory, it's drawn
+with a different seed, fonts the training receipts never use (TEST_FONTS) and product names they
+never use (TEST_FOODS), and whole receipts of every length (read_auto tiles the long ones). Its
+labels also give each receipt's printed date, so the date can be scored too.
+
+Weighed lines (loose produce, and meat weighed in store with a 2xxxxx code) keep their weight in
+the labels ("0.896 kg @ $8.11 /kg"); train.py turns it into CORD's cnt and unitprice.
 
 Real Walmart Canada receipts are scarce, and the reader's weak spot is the digits of the item
 codes, so these receipts are drawn to look like the real ones in data/raw (two layouts and code
@@ -26,9 +35,13 @@ from try_cord_v2 import AUTO_OVERLAP, tile_boxes
 
 ML = Path(__file__).resolve().parent.parent
 OUT = ML / "data" / "synthetic"
+OUT_TEST = ML / "data" / "synthetic_test"
 FONTS = [Path("C:/Windows/Fonts") / f for f in ("consola.ttf", "cour.ttf", "courbd.ttf")] + [
     Path("C:/Windows/Fonts/CascadiaMono.ttf")
 ]
+# Test receipts only: monospace fonts the training receipts never use.
+TEST_FONTS = [Path("C:/Windows/Fonts") / f for f in ("lucon.ttf", "consolab.ttf", "couri.ttf")]
+TEST_SEED = 20261119
 PAPER_WIDTH = 576  # dots across an 80 mm thermal roll
 COLUMNS = 42
 
@@ -50,10 +63,22 @@ FOODS = ["MILK 2%", "HOMO MILK", "SKIM MILK", "BUTTER", "EGGS LG", "EGGS DOZEN",
          "HONEY", "SALT", "OLIVE OIL", "FRZ PIZZA", "ICE CREAM", "FRZ BERRIES", "PEAS", "CORN",
          "SALMON", "TUNA", "HUMMUS", "SALSA", "TORTILLAS", "GRANOLA", "CAULIFLWR", "SPINACH",
          "LETTUCE", "CHRY TOMATOES", "CUCUMBER", "PEPPERS", "ONIONS", "POTATOES", "CARROTS", "GRAPES"]
+# Test receipts only: grocery names the training receipts never print.
+TEST_FOODS = ["SOUR CREAM", "COTTAGE CHS", "PITA BREAD", "NAAN", "RAMEN", "KIMCHI", "TOFU",
+              "CHICKPEAS", "BASMATI RICE", "COCONUT MILK", "PEANUTS", "MAPLE SYRUP", "PEROGIES",
+              "LENTILS", "BEEF JERKY", "ALMOND MILK", "CREAM CHS", "WAFFLES", "PANCAKE MIX",
+              "FISH STICKS", "SAUERKRAUT", "MISO PASTE", "DUMPLINGS", "SARDINES", "HALLOUMI"]
 SIZES = ["", "", "1L", "2L", "4L", "500G", "1KG", "570", "12PK", "12", "250G", "900G", "2X"]
 NON_FOOD = ["REUSABLE BAG", "ZPR SANDW", "DISH SOAP", "PAPER TWL", "BATH TISSUE", "LAUNDRY DET",
             "AA BATTERY", "SHAMPOO", "TOOTHPASTE", "FOIL WRAP", "TRASH BAGS", "SPONGES", "MIXING BWL",
-            "SLIPPERS", "SOCKS", "TOY CAR", "PHONE CBL", "CANDLE", "MUG", "PLATES"]
+            "SLIPPERS", "SOCKS", "TOY CAR", "PHONE CBL", "CANDLE", "MUG", "PLATES",
+            "DOG TREATS", "CAT FOOD", "DOG BISCUIT", "PET LITTER"]
+# Meat and fish weighed in the store: a 2xxxxx code (5 digits of item, then zeros) and a weight.
+# Not the names on the real test receipts (GROUND PK, PK BELLIES...): that would leak answers.
+WEIGHED = [("GRND BEEF", 8.0, 13.0), ("CHK BREAST", 11.0, 18.0), ("BEEF STEAK", 18.0, 35.0),
+           ("PORK SHLDR", 5.5, 9.0), ("SALMON FLT", 20.0, 32.0), ("TILAPIA", 9.0, 14.0),
+           ("PORK CHOPS", 7.0, 12.0), ("CHK WINGS", 8.0, 13.0), ("BEEF ROAST", 14.0, 24.0),
+           ("TURKEY BRST", 10.0, 16.0)]
 PRODUCE = [("BANANAS", "4011"), ("TOMATO ROMA", "4087"), ("SWEET CORN", "4589"),
            ("AVOCADO", "4046"), ("RED APPLES", "4016"), ("ORANGES", "4012"), ("LEMONS", "4053"),
            ("ONIONS YEL", "4093"), ("POTATO RSST", "4072"), ("ORG BANANAS", "94011")]
@@ -90,7 +115,11 @@ def random_upc11() -> str:
     return (prefix + "".join(random.choice("0123456789") for _ in range(11)))[:11]
 
 
-def make_lines(canadian: bool, count: int | None = None) -> list[dict]:
+def weight_text(kg: float, per_kg: float) -> str:
+    return f"{kg:.3f} kg @ ${per_kg:.2f} /kg"
+
+
+def make_lines(canadian: bool, count: int | None = None, foods: list[str] = FOODS) -> list[dict]:
     """Item lines: {"name", "code", "price", "food", "kind", "weight"?}."""
     lines = []
     if count is None:
@@ -107,10 +136,18 @@ def make_lines(canadian: bool, count: int | None = None) -> list[dict]:
             per_kg = round(random.uniform(0.99, 8.99), 2)
             price = round(kg * per_kg, 2)
             line = {"name": abbreviate(name), "code": code, "price": price, "food": True,
-                    "kind": "item", "weight": f"{kg:.3f} kg @ ${per_kg:.2f} /kg"}
+                    "kind": "item", "weight": weight_text(kg, per_kg)}
+        elif roll < 0.18:
+            name, low, high = random.choice(WEIGHED)
+            code = "2" + "".join(random.choices("0123456789", k=5)) + "000000"
+            kg = round(random.uniform(0.15, 2.2), 3)
+            per_kg = round(random.uniform(low, high), 2)
+            price = round(kg * per_kg, 2)
+            line = {"name": name, "code": code, "price": price, "food": True, "kind": "item",
+                    "weight": weight_text(kg, per_kg)}
         elif roll < 0.72:
             parts = [random.choice(BRANDS) if random.random() < 0.6 else "",
-                     random.choice(FOODS), random.choice(SIZES)]
+                     random.choice(foods), random.choice(SIZES)]
             line = {"name": abbreviate(" ".join(p for p in parts if p)),
                     "code": printed_code(random_upc11(), canadian), "price": price, "food": True,
                     "kind": "item"}
@@ -170,21 +207,23 @@ def receipt_text(lines: list[dict], canadian: bool) -> tuple[list[str], dict, li
     if tax2:
         rows.append(money(f"{tax2} {rate2 * 100:8.4f} %", t2))
     card = random.choice(["VISA", "MCARD", "DEBIT"])
+    month, day, year = random.randint(1, 12), random.randint(1, 28), random.randint(23, 26)
     rows += [money("TOTAL", total), "", money(f"{card} TEND", total), money("CHANGE DUE", 0), "",
              f"{card} CREDIT **** **** **** {random.randint(1000, 9999)} RF",
              f"APPROVAL # {random.randint(0, 999999):06d}", f"RRN # {random.randint(0, 999999999):09d}",
              f"TRANS ID - {random.randint(10**14, 10**15 - 1)}", "",
-             f"{random.randint(1, 12):02d}/{random.randint(1, 28):02d}/{random.randint(23, 26)}"
+             f"{month:02d}/{day:02d}/{year}"
              f"      {random.randint(8, 21):02d}:{random.randint(0, 59):02d}:{random.randint(0, 59):02d}"]
-    return rows, {"subtotal": subtotal, "total": total}, line_rows
+    printed_on = f"20{year}-{month:02d}-{day:02d}"
+    return rows, {"subtotal": subtotal, "total": total, "purchased_on": printed_on}, line_rows
 
 
-def draw_receipt(rows: list[str]) -> tuple[Image.Image, list[tuple[int, int]]]:
+def draw_receipt(rows: list[str], fonts: list[Path] = FONTS) -> tuple[Image.Image, list[tuple[int, int]]]:
     """Thermal-print look: off-white paper, dark grey text, a survey box on top.
 
     Also returns each row's (top, bottom) in pixels, so tiles know which lines they hold.
     """
-    font_file = str(random.choice([f for f in FONTS if f.exists()]))
+    font_file = str(random.choice([f for f in fonts if f.exists()]))
     font = ImageFont.truetype(font_file, 30)
     # The biggest size (up to a random cap) at which 42 columns still fit on the paper.
     fit = int(30 * (PAPER_WIDTH - 24) / (font.getlength("M") * COLUMNS))
@@ -336,12 +375,32 @@ def long_receipt_tiles(index: int):
         tile_boxes(paper.width, paper.height, overlap=AUTO_OVERLAP)
     ):
         inside = [
-            {key: value for key, value in line.items() if key != "weight"}
+            dict(line)
             for line, row_ids in zip(lines, line_rows)
             if all(spans[r][0] >= top - slack and spans[r][1] <= bottom + slack for r in row_ids)
         ]
         photo = photograph(paper.crop((left, top, right, bottom)), tile=True)
         yield f"synth-long-{index:04d}-{k}.jpg", photo, inside
+
+
+def test_receipt() -> tuple[Image.Image, dict]:
+    """One held-out test receipt, photographed whole: test fonts and names, any length."""
+    canadian = random.random() < 0.7
+    count = random.choice([random.randint(1, 12), random.randint(13, 25), random.randint(26, 45)])
+    lines = make_lines(canadian, count=count, foods=TEST_FOODS)
+    rows, totals, _ = receipt_text(lines, canadian)
+    paper = draw_receipt(rows, fonts=TEST_FONTS)[0]
+    if random.random() < 0.4:
+        paper = crumple(paper)
+    return photograph(paper), {"store": "Walmart", "lines": lines, **totals}
+
+
+def write_sheet(previews: list[Image.Image], folder: Path) -> None:
+    sheet = Image.new("RGB", (len(previews) * 400, 900), "white")
+    for i, photo in enumerate(previews):
+        photo.thumbnail((400, 900))
+        sheet.paste(photo, (i * 400, 0))
+    sheet.save(folder / "preview.png")
 
 
 def main() -> None:
@@ -351,43 +410,56 @@ def main() -> None:
     parser.add_argument("--preview", action="store_true", help="also write preview.png")
     parser.add_argument("--long", type=int, default=0, metavar="N",
                         help="also N long receipts (25-45 items), saved as read_auto's tiles")
+    parser.add_argument("--test", type=int, default=0, metavar="N",
+                        help="also N held-out test receipts in data/synthetic_test (never trained on)")
     args = parser.parse_args()
 
-    random.seed(args.seed)
-    OUT.mkdir(parents=True, exist_ok=True)
-    truth = {"_about": "Synthetic Walmart Canada receipts from synth.py. Labels are exact."}
-    previews = []
-    for i in range(args.count):
-        canadian = random.random() < 0.7
-        lines = make_lines(canadian)
-        rows, totals, _ = receipt_text(lines, canadian)
-        photo = photograph(draw_receipt(rows)[0])
-        name = f"synth-{i:04d}.jpg"
-        photo.save(OUT / name, quality=random.randint(55, 92))
-        truth[name] = {
-            "store": "Walmart",
-            "purchased_on": "",
-            "lines": [{k: v for k, v in line.items() if k != "weight"} for line in lines],
-            **totals,
-        }
-        if args.preview and len(previews) < 4:
-            previews.append(photo)
-    tiles = 0
-    for i in range(args.long):
-        for name, photo, lines in long_receipt_tiles(i):
+    if args.count or args.long:
+        random.seed(args.seed)
+        OUT.mkdir(parents=True, exist_ok=True)
+        truth = {"_about": "Synthetic Walmart Canada receipts from synth.py. Labels are exact."}
+        previews = []
+        for i in range(args.count):
+            canadian = random.random() < 0.7
+            lines = make_lines(canadian)
+            rows, totals, _ = receipt_text(lines, canadian)
+            photo = photograph(draw_receipt(rows)[0])
+            name = f"synth-{i:04d}.jpg"
             photo.save(OUT / name, quality=random.randint(55, 92))
-            truth[name] = {"store": "Walmart", "purchased_on": "", "lines": lines}
-            tiles += 1
-            if args.preview and len(previews) < 6 and i == 0:
+            truth[name] = {"store": "Walmart", "lines": lines, **totals}
+            if args.preview and len(previews) < 4:
                 previews.append(photo)
-    (OUT / "ground_truth.json").write_text(json.dumps(truth, indent=1), encoding="utf-8")
-    if previews:
-        sheet = Image.new("RGB", (len(previews) * 400, 900), "white")
-        for i, photo in enumerate(previews):
-            photo.thumbnail((400, 900))
-            sheet.paste(photo, (i * 400, 0))
-        sheet.save(OUT / "preview.png")
-    print(f"{args.count} synthetic receipts and {args.long} long ones ({tiles} tiles) in {OUT}")
+        tiles = 0
+        for i in range(args.long):
+            for name, photo, lines in long_receipt_tiles(i):
+                photo.save(OUT / name, quality=random.randint(55, 92))
+                truth[name] = {"store": "Walmart", "purchased_on": "", "lines": lines}
+                tiles += 1
+                if args.preview and len(previews) < 6 and i == 0:
+                    previews.append(photo)
+        (OUT / "ground_truth.json").write_text(json.dumps(truth, indent=1), encoding="utf-8")
+        if previews:
+            write_sheet(previews, OUT)
+        print(f"{args.count} synthetic receipts and {args.long} long ones ({tiles} tiles) in {OUT}")
+
+    if args.test:
+        # Its own seed, so the test set is the same whatever the training set's size or seed.
+        random.seed(TEST_SEED)
+        OUT_TEST.mkdir(parents=True, exist_ok=True)
+        truth = {"_about": "Held-out synthetic test receipts from synth.py --test: test-only "
+                           "fonts and product names, never trained on. Labels are exact."}
+        previews = []
+        for i in range(args.test):
+            photo, receipt = test_receipt()
+            name = f"synth-test-{i:04d}.jpg"
+            photo.save(OUT_TEST / name, quality=random.randint(55, 92))
+            truth[name] = receipt
+            if args.preview and len(previews) < 5:
+                previews.append(photo)
+        (OUT_TEST / "ground_truth.json").write_text(json.dumps(truth, indent=1), encoding="utf-8")
+        if previews:
+            write_sheet(previews, OUT_TEST)
+        print(f"{args.test} held-out synthetic test receipts in {OUT_TEST}")
 
 
 if __name__ == "__main__":

@@ -57,7 +57,9 @@ def main() -> None:
     header = f"{'photo':16} {'items':>5} {'read':>5} {'pred':>5} {'prec':>5} {'recall':>6} "
     print(header + f"{'codes':>5} {'total':>5} {'secs':>5}")
 
-    sums = {"items": 0, "predicted": 0, "matched": 0, "codes": 0, "totals": 0, "scored": 0}
+    # Real and synthetic test receipts are summed apart, so neither hides the other.
+    keys = ("items", "predicted", "matched", "codes", "weighed", "weights", "dates", "dated")
+    groups = {g: dict.fromkeys(keys + ("totals", "scored"), 0) for g in ("real", "synthetic")}
     with_total = 0
     for photo in photos:
         start = time.perf_counter()
@@ -71,8 +73,11 @@ def main() -> None:
             print(f"{photo.name:16} (no ground truth, output saved) {seconds:5.1f}")
             continue
         s = score(parsed, truth[photo.name])
-        for key in ("items", "predicted", "matched", "codes"):
+        sums = groups["synthetic" if photo.name.startswith("synth-") else "real"]
+        for key in ("items", "predicted", "matched", "codes", "weighed", "weights"):
             sums[key] += s[key]
+        sums["dates"] += bool(s["date_ok"])
+        sums["dated"] += s["date_ok"] is not None
         sums["totals"] += bool(s["total_ok"])
         with_total += s["total_ok"] is not None
         sums["scored"] += 1
@@ -83,12 +88,16 @@ def main() -> None:
             f"{s['codes']:5} {total:>5} {seconds:5.1f}"
         )
 
-    if sums["scored"]:
+    for group, sums in groups.items():
+        if not sums["scored"]:
+            continue
         print(
-            f"\nAll {sums['scored']} receipts: item precision "
+            f"\n{group.capitalize()}, {sums['scored']} receipts: item precision "
             f"{pct(sums['matched'], sums['predicted'])}, recall "
             f"{pct(sums['matched'], sums['items'])} ({sums['matched']}/{sums['items']} items), "
             f"codes read on {sums['codes']} of {sums['matched']} matched items"
+            + (f", weights exact on {sums['weights']} of {sums['weighed']}" if sums["weighed"] else "")
+            + (f", date right on {sums['dates']}/{sums['dated']}" if sums["dated"] else "")
             + (f", total right on {sums['totals']}/{with_total}." if with_total else ".")
         )
     print(f"Raw output saved in {out_dir}")

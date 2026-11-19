@@ -201,7 +201,24 @@ A phone photo of `walmart-allen-3`, cropped in the app and read with `receipt_re
 - **`find_date`**: `read_auto` also returns the receipt's date (the first `MM/DD/YY` in the raw lines, before `tidy_lines` drops the footer), and the API counts best-before dates from it. The model reads the footer unreliably (the date on 3 of 6 slightly different crops of this receipt: it often stops after `AUTH #`), so when it's missing the API falls back to the scan day.
 - `NOT_ITEM` also drops `PIN`, `VERIFIED`, `PURCHASE`, `RECORD` and `THANK` lines.
 
-Same photo after the fix: 34 of 34 lines, no duplicates, both real repeats kept. torch and transformers are now imported inside `load_model` / `read_receipt`, so the API's tests (`api/tests/test_receipt_tiles.py`) run these helpers without torch.
+Same photo after the fix: 34 of 34 lines, no duplicates, both real repeats kept.
+
+## Synthetic test set and weights (2026-11-19)
+The real test set (8 receipts, one with 34 of the 55 items) can't tell models apart, and we can't collect hundreds of real receipts. The job is mostly reading printed codes, so the test set now adds held-out synthetic receipts to the real ones:
+
+```bash
+python receipt_reader/synth.py 400 --long 120                 # training receipts (now with weights)
+python receipt_reader/synth.py 0 --test 200                   # -> data/synthetic_test/, never trained on
+python receipt_reader/prepare_data.py --synthetic --synthetic-test
+python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_weights
+python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader_weights --auto
+```
+
+- **Held out properly:** `--test` uses its own seed (`TEST_SEED`), fonts the training receipts never use (`TEST_FONTS`) and product names they never use (`TEST_FOODS`), and whole receipts of every length. Names from the real test receipts (GROUND PK, PK BELLIES…) are never generated.
+- **Scored apart:** `baseline.py` prints a *Real* and a *Synthetic* summary, plus weights read exactly and the receipt date. Run `chain_eval.py` with `--only walmart`: synthetic codes aren't real products.
+- **Weights:** weighed produce and in-store weighed meat (2xxxxx codes) keep `"weight": "0.896 kg @ $8.11 /kg"` in the labels, and `train.py` writes it as CORD's `cnt` ("0.896 kg") and `unitprice` ("8.11"), which the CORD tokenizer already has. Real receipts' `ground_truth.json` can carry `weight` too: `walmart-allen-3` now has its 6. The API saves a weight as grams only when kg × $/kg matches the price within 2¢.
+- **First check, current `synth_clean` weights, 6 synthetic test receipts:** recall 99% (174/176), codes 166/174, precision 70% (fee lines and lines read twice where tiles overlap), weights 0/34 (never taught), dates 0/6.
+- `synth.py 400 --long 120` no longer makes the same receipts as before for the same seed (weighed meat and pet food lines are new), so retrain rather than mixing old and new data. torch and transformers are now imported inside `load_model` / `read_receipt`, so the API's tests (`api/tests/test_receipt_tiles.py`) run these helpers without torch.
 - Open Food Facts can take 25 s or more per lookup, longer than the API client's 10 s timeout. If `chain_eval.py` fails with `ReadTimeout`, rerun it: answers are cached, so each run gets further.
 
 ## Next (training)

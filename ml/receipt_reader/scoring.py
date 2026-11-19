@@ -69,9 +69,23 @@ def predicted_lines(parsed) -> list[dict]:
         for line in _as_list(block.get("menu")):
             if isinstance(line, dict):
                 lines.append(
-                    {"name": _text(line.get("nm")), "code": "", "price": _price(line.get("price"))}
+                    {
+                        "name": _text(line.get("nm")),
+                        "code": "",
+                        "price": _price(line.get("price")),
+                        "kg": kilograms(_text(line.get("cnt"))),
+                    }
                 )
     return lines
+
+
+_KG = re.compile(r"(\d+[.,]\d+)\s*kg", re.I)
+
+
+def kilograms(text: str) -> float | None:
+    """0.896 from "0.896 kg" or "0.896 kg @ $8.11 /kg"; None when there's no weight."""
+    found = _KG.search(text or "")
+    return float(found[1].replace(",", ".")) if found else None
 
 
 def load_truth(folder: Path) -> dict[str, dict]:
@@ -86,6 +100,7 @@ def load_truth(folder: Path) -> dict[str, dict]:
             parse = json.loads(row["ground_truth"])["gt_parse"]
             truth[row["file_name"]] = {
                 "store": parse.get("store", ""),
+                "purchased_on": parse.get("purchase_date", ""),
                 "lines": [
                     {
                         "kind": item.get("type", "item"),
@@ -93,6 +108,7 @@ def load_truth(folder: Path) -> dict[str, dict]:
                         "name": item.get("name", ""),
                         "price": float(item["price"]),
                         "food": item.get("food", True),
+                        "weight": item.get("weight", ""),
                     }
                     for item in parse.get("items", [])
                 ],
@@ -151,11 +167,23 @@ def score(parsed, truth: dict) -> dict:
         if isinstance(block, dict)
     ]
     total = next((t for t in totals if t is not None), None)
+    # Weighed items: the weight read exactly (to the gram), of those whose line was read.
+    weighed = [(item, line) for item, line in matched if kilograms(item.get("weight", ""))]
+    weights = sum(
+        line.get("kg") is not None and abs(line["kg"] - kilograms(item["weight"])) < 0.0005
+        for item, line in weighed
+    )
+    printed_on = truth.get("purchased_on") or ""
+    found_on = parsed.get("date") if isinstance(parsed, dict) else None
     return {
         "items": len(pairs),
         "predicted": predicted,
         "matched": len(matched),
         "codes": codes,
+        "weighed": len(weighed),
+        "weights": weights,
+        # None when the ground truth has no date (only read_auto's output carries one).
+        "date_ok": None if not printed_on else found_on == printed_on,
         # None when the ground truth has no total to compare with.
         "total_ok": None
         if "total" not in truth

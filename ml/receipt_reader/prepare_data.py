@@ -3,6 +3,12 @@
     python receipt_reader/prepare_data.py               # real receipts only
     python receipt_reader/prepare_data.py --synthetic   # plus data/synthetic/ (synth.py) in train
     python receipt_reader/prepare_data.py --no-crop     # our photos whole, desk and all
+    python receipt_reader/prepare_data.py --synthetic --synthetic-test   # + held-out synthetic test
+
+--synthetic-test adds data/synthetic_test/ (synth.py --test) to the test split, next to the real
+receipts: we can't collect enough real receipts to compare models, and the job is mostly reading
+printed codes, which synthetic receipts test well. They're drawn with fonts and product names the
+training receipts never use. baseline.py reports real and synthetic scores separately.
 
 Reads data/labelled/public_receipts/metadata.jsonl (Donut gt_parse format) and the
 ground_truth.json in data/raw/my_receipts/ (ours) and data/raw/web_receipts/ (found online), in
@@ -38,6 +44,7 @@ OWN = [
     DATA / "raw" / "anthony_receipts",
 ]
 SYNTHETIC = DATA / "synthetic"
+SYNTHETIC_TEST = DATA / "synthetic_test"
 OUT = DATA / "donut"
 
 # Held out from training: every real Walmart Canada receipt with food on it. (Until 2026-11-14 the
@@ -135,6 +142,7 @@ def our_receipts(folder: Path) -> dict[str, dict]:
                     line.get("code", ""),
                     f"{line['price']:.2f}",
                     line["kind"],
+                    line.get("weight", ""),
                     food=line.get("food", True),
                 )
                 for line in receipt["lines"]
@@ -152,10 +160,18 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-crop", action="store_true", help="keep our photos uncropped")
     parser.add_argument("--synthetic", action="store_true", help="add data/synthetic to train")
+    parser.add_argument(
+        "--synthetic-test", action="store_true", help="add data/synthetic_test to test"
+    )
     args = parser.parse_args()
 
     receipts = {(PUBLIC, name): parse for name, parse in public_receipts().items()}
-    for folder in OWN + ([SYNTHETIC] if args.synthetic else []):
+    extra = ([SYNTHETIC] if args.synthetic else []) + (
+        [SYNTHETIC_TEST] if args.synthetic_test else []
+    )
+    if args.synthetic_test and not (SYNTHETIC_TEST / "ground_truth.json").exists():
+        raise SystemExit("No synthetic test set: run synth.py 0 --test 200 first.")
+    for folder in OWN + extra:
         receipts.update({(folder, name): parse for name, parse in our_receipts(folder).items()})
     boxes = {} if args.no_crop else {(f, n): box for f in OWN for n, box in crops(f).items()}
     if OUT.exists():
@@ -165,6 +181,8 @@ def main() -> None:
         split = "test" if name in TEST else "validation" if name in VALIDATION else "train"
         if folder == SYNTHETIC:
             split = "train"
+        elif folder == SYNTHETIC_TEST:
+            split = "test"  # never trained on
         (OUT / split).mkdir(parents=True, exist_ok=True)
         if (folder, name) in boxes:
             Image.open(folder / name).crop(boxes[(folder, name)]).save(OUT / split / name)

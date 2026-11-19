@@ -24,6 +24,7 @@ import argparse
 import json
 import math
 import random
+import re
 import time
 from pathlib import Path
 
@@ -53,12 +54,23 @@ def json2token(value) -> str:
     return str(value)
 
 
+WEIGHT = re.compile(r"(\d+\.\d+)\s*kg\s*@\s*\$?(\d+\.\d{2})")
+
+
 def as_cord(parse: dict) -> dict:
-    """Our labels in CORD's format: one menu line per item, the printed code after the name."""
-    menu = [
-        {"nm": " ".join(p for p in (item.get("name", ""), item.get("code", "")) if p), "price": item["price"]}
-        for item in parse.get("items", [])
-    ]
+    """Our labels in CORD's format: one menu line per item, the printed code after the name.
+
+    A weighed line's weight ("0.896 kg @ $8.11 /kg") goes in CORD's own cnt ("0.896 kg") and
+    unitprice ("8.11") fields, which the CORD model's tokenizer already has.
+    """
+    menu = []
+    for item in parse.get("items", []):
+        line = {"nm": " ".join(p for p in (item.get("name", ""), item.get("code", "")) if p)}
+        if match := WEIGHT.search(item.get("weight", "")):
+            line["cnt"] = f"{match[1]} kg"
+            line["unitprice"] = match[2]
+        line["price"] = item["price"]
+        menu.append(line)
     return {"menu": menu}
 
 
