@@ -101,6 +101,18 @@ describe('pantry data from the API', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/app/meals'))
   })
 
+  it("doesn't suggest freezing milk or yogurt, which people rarely freeze", async () => {
+    const milk = { ...apiItem('m', 'Milk 2%, 4 L', 0), freezerDays: 90 }
+    const yogurt = { ...apiItem('y', 'Greek yogurt', 1), freezerDays: 45 }
+    const iceCream = { ...apiItem('i', 'Ice cream sandwiches', 1), freezerDays: 60 }
+    stubApi([milk, yogurt, iceCream])
+    renderAt('/app')
+
+    const freeze = await screen.findByRole('region', { name: 'Freeze to save' })
+    expect(freeze).toHaveTextContent('Ice cream sandwiches')
+    expect(freeze).not.toHaveTextContent(/Milk|yogurt/)
+  })
+
   it('suggests freezing an item that is about to expire, and moves it when asked', async () => {
     const chicken = { ...apiItem('c', 'Chicken thighs', 1), freezerDays: 270 }
     const frozen = { ...apiItem('c', 'Chicken thighs', 270), storage: 'freezer' }
