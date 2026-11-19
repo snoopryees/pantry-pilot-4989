@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api } from '../api/client'
+import CropReceipt from '../components/CropReceipt'
 
 const GUIDE_LINES = [120, 194, 160, 194, 140, 194, 170, 100]
 
@@ -22,13 +23,27 @@ export default function ScanReceipt() {
   const uploadInput = useRef(null)
   const [busy, setBusy] = useState(false)
   const [showTips, setShowTips] = useState(false)
+  const [photo, setPhoto] = useState(null)
 
-  async function handleFile(e) {
+  function handleFile(e) {
     const file = e.target.files?.[0]
-    if (!file) return
+    e.target.value = '' // so picking the same photo again after Retake still fires
+    // The preview URL is made here, not in an effect, and let go of on Retake.
+    if (file) setPhoto({ file, url: URL.createObjectURL(file) })
+  }
+
+  async function read(corners) {
     setBusy(true)
-    const receipt = await api.uploadReceipt(file)
+    const receipt = await api.uploadReceipt(photo.file, corners)
     navigate('/app/scan/review', { state: { receipt } })
+  }
+
+  if (photo) {
+    const retake = () => {
+      URL.revokeObjectURL(photo.url)
+      setPhoto(null)
+    }
+    return <CropReceipt url={photo.url} onRetake={retake} onUse={read} />
   }
 
   return (

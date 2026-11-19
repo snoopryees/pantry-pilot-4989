@@ -107,9 +107,11 @@ export const api = {
    * Upload a receipt photo. Resolves to the parsed receipt for the review screen. If the upload
    * fails it resolves to the mock receipt with `sample: true`, which the review screen won't save.
    */
-  uploadReceipt: (file) => {
+  uploadReceipt: (file, corners) => {
     const body = new FormData()
     body.append('image', file)
+    // The crop set on Crop receipt: four [x, y] corners, 0–1 of the photo.
+    if (corners) body.append('corners', JSON.stringify(corners))
     return withMock(() => request('/receipts', { method: 'POST', body }).then(toReceipt), {
       ...mock.receiptResult,
       sample: true,

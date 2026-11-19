@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addDays, formatShortDate } from '../lib/expiry'
 import { clearPantryCache } from '../lib/usePantry'
 import { routes } from '../routes'
@@ -75,13 +75,82 @@ async function scanReceipt(user) {
   await screen.findByRole('heading', { name: 'Scan receipt' })
   const photo = new File(['receipt'], 'receipt.jpg', { type: 'image/jpeg' })
   await user.upload(document.querySelectorAll('input[type=file]')[1], photo)
+  // Crop receipt: the corners start at the photo's edges, so a good photo is one tap.
+  await screen.findByRole('heading', { name: 'Crop receipt' })
+  await user.click(screen.getByRole('button', { name: 'Use photo' }))
   await screen.findByRole('heading', { name: 'Review receipt' })
   return router
 }
 
+beforeEach(() => {
+  // jsdom has no object URLs; Crop receipt shows the photo through one.
+  URL.createObjectURL = vi.fn(() => 'blob:receipt')
+  URL.revokeObjectURL = vi.fn()
+})
+
 afterEach(() => {
   vi.unstubAllGlobals()
   clearPantryCache()
+})
+
+describe('Crop receipt', () => {
+  const sentCorners = (fetchMock) => {
+    const call = fetchMock.mock.calls.find(([url]) => url.endsWith('/receipts'))
+    return JSON.parse(call[1].body.get('corners'))
+  }
+
+  it('sends the photo edges when the photo is used as it is', async () => {
+    const fetchMock = stubApi()
+    await scanReceipt(userEvent.setup())
+    expect(sentCorners(fetchMock)).toEqual([
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ])
+  })
+
+  it('moves a corner with the arrow keys and sends the new crop', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubApi()
+    render(
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: ['/app/scan'] })} />,
+    )
+    await screen.findByRole('heading', { name: 'Scan receipt' })
+    const photo = new File(['receipt'], 'receipt.jpg', { type: 'image/jpeg' })
+    await user.upload(document.querySelectorAll('input[type=file]')[1], photo)
+
+    const topLeft = await screen.findByRole('button', { name: /^Top-left corner/ })
+    topLeft.focus()
+    await user.keyboard('{ArrowRight}{ArrowRight}{ArrowDown}')
+    await user.click(screen.getByRole('button', { name: 'Use photo' }))
+    await screen.findByRole('heading', { name: 'Review receipt' })
+
+    const [[x, y], ...rest] = sentCorners(fetchMock)
+    expect(x).toBeCloseTo(0.02)
+    expect(y).toBeCloseTo(0.01)
+    expect(rest).toEqual([
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ])
+  })
+
+  it('goes back to the camera on Retake without uploading', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubApi()
+    render(
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: ['/app/scan'] })} />,
+    )
+    await screen.findByRole('heading', { name: 'Scan receipt' })
+    const photo = new File(['receipt'], 'receipt.jpg', { type: 'image/jpeg' })
+    await user.upload(document.querySelectorAll('input[type=file]')[1], photo)
+    await screen.findByRole('heading', { name: 'Crop receipt' })
+
+    await user.click(screen.getAllByRole('button', { name: 'Retake' })[0])
+    expect(await screen.findByRole('heading', { name: 'Scan receipt' })).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/receipts'))).toBe(false)
+  })
 })
 
 describe('formatShortDate', () => {
