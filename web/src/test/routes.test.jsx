@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { daysUntil, expiryVariant } from '../lib/expiry'
@@ -54,6 +55,32 @@ describe('app routes', () => {
     renderAt(path)
     // Signed-in screens appear once the login session has loaded.
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument()
+  })
+
+  it('switches between scanning a receipt and loose items, and Back leaves Scan', async () => {
+    const user = userEvent.setup()
+    const router = createMemoryRouter(routes, { initialEntries: ['/app', '/app/scan'] })
+    render(<RouterProvider router={router} />)
+    await screen.findByRole('heading', { level: 1, name: 'Scan receipt' })
+    const switcher = screen.getByRole('navigation', { name: 'What to scan' })
+    expect(within(switcher).getByRole('link', { name: 'Receipt' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+
+    await user.click(within(switcher).getByRole('link', { name: 'Loose items' }))
+    await screen.findByRole('heading', { level: 1, name: 'Add loose items' })
+    expect(
+      within(screen.getByRole('navigation', { name: 'What to scan' })).getByRole('link', {
+        name: 'Loose items',
+      }),
+    ).toHaveAttribute('aria-current', 'page')
+
+    // The switch replaced the history entry, so Back goes to Home, not to Scan receipt.
+    await user.click(screen.getByRole('button', { name: '‹ Back' }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Your pantry' }),
+    ).toBeInTheDocument()
   })
 
   it('shows the check-in sheet over the meal plan', async () => {

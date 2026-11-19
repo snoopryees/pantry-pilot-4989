@@ -262,9 +262,6 @@ function ReviewLines({ receipt, scanId }) {
             ? 'Adding…'
             : `Add ${toAdd.length} ${plural(toAdd.length, 'item', 'items')} to pantry`}
         </Button>
-        <Button to="/app/scan/loose" variant="secondary">
-          Add loose items
-        </Button>
       </div>
 
       {editing && (

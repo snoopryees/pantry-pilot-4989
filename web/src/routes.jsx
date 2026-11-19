@@ -18,7 +18,8 @@ import Splash from './screens/Splash'
 
 // "/" is the public landing page. The app itself lives under /app.
 // App flow from the Figma wireframes:
-// Splash → (Login) → (Onboarding, first sign-in only) → Home → Scan receipt → Review → Add loose items → Pantry → Meal plan → Check-in
+// Splash → (Login) → (Onboarding, first sign-in only) → Home → Scan (Receipt → Review, or Loose items) → Pantry → Meal plan → Check-in
+// Scan receipt and Add loose items are one Scan screen with a switch (ScanModeSwitch), at two URLs.
 // Profile tab: household members (each with their own preferences), shopping trip, notifications.
 // Everything under RequireAuth needs a signed-in user; the rest is public.
 export const routes = [

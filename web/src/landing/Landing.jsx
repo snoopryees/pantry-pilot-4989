@@ -330,9 +330,8 @@ function Stats() {
 const STEPS = [
   {
     title: 'Snap the receipt',
-    body: 'We read every UPC and look it up in Open Food Facts. Loose produce? Add a quick top-view photo.',
+    body: 'We read every UPC and look it up in Open Food Facts. No receipt? A top-view photo of your groceries works too.',
     screen: <ScanReceipt />,
-    dark: true,
   },
   {
     title: 'See what expires',

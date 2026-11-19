@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { api } from '../api/client'
 import Button from '../components/Button'
 import ItemRow from '../components/ItemRow'
+import ScanModeSwitch from '../components/ScanModeSwitch'
 import { BackLink, PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { captureFrame, detectFile, DetectorUnavailable } from '../lib/detector'
 import { daysUntil, expiryLabel, expiryVariant, formatShortDate } from '../lib/expiry'
@@ -324,9 +325,10 @@ export default function AddLooseItems() {
   return (
     <Screen>
       <BackLink />
+      <ScanModeSwitch />
       <PageHeader
         title="Add loose items"
-        subtitle="Point your camera down at your groceries to catch produce and meat without a UPC."
+        subtitle="No receipt? Point your camera down at your groceries to add produce and meat."
       />
       {body}
 

@@ -1,10 +1,13 @@
 import { useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { api, AuthError } from '../api/client'
+import Button from '../components/Button'
 import CropReceipt from '../components/CropReceipt'
+import ScanModeSwitch from '../components/ScanModeSwitch'
+import { BackLink, PageHeader, Screen } from '../components/Screen'
 import { setScan } from '../lib/receiptScan'
 
-const GUIDE_LINES = [120, 194, 160, 194, 140, 194, 170, 100]
+const GUIDE_LINES = [70, 110, 90, 110, 80, 110, 96, 56]
 
 // How to take a photo the receipt reader reads well (it was trained on flat, cropped receipts).
 const PHOTO_TIPS = [
@@ -16,14 +19,14 @@ const PHOTO_TIPS = [
 ]
 
 // 02 Scan receipt
-// MVP: the shutter opens the phone camera through a file input (capture="environment").
-// A live getUserMedia viewfinder can replace this later.
+// Take photo opens the phone's own camera app (a file input with capture="environment"): full
+// resolution, autofocus and HDR beat an in-page viewfinder for reading small digits. Add loose
+// items is different: it needs a live in-page camera to draw the detector's boxes.
 export default function ScanReceipt() {
   const navigate = useNavigate()
   const cameraInput = useRef(null)
   const uploadInput = useRef(null)
   const [busy, setBusy] = useState(false)
-  const [showTips, setShowTips] = useState(false)
   const [photo, setPhoto] = useState(null)
 
   function handleFile(e) {
@@ -63,70 +66,50 @@ export default function ScanReceipt() {
   }
 
   return (
-    <main className="mx-auto flex min-h-(--app-h) max-w-md flex-col items-center gap-5 bg-scan px-5 pt-[max(env(safe-area-inset-top),56px)] pb-[max(env(safe-area-inset-bottom),40px)] text-white">
-      <div className="flex w-full items-center justify-between">
-        <Link to="/app" className="text-[15px] font-medium">
-          Cancel
-        </Link>
-        <h1 className="text-base font-semibold">Scan receipt</h1>
-        <button type="button" className="text-[15px] font-medium text-scan-muted" disabled>
-          Flash
-        </button>
-      </div>
+    <Screen>
+      <BackLink />
+      <ScanModeSwitch />
+      <PageHeader
+        title="Scan receipt"
+        subtitle="Take a photo of the whole receipt. We read it while you keep using the app."
+      />
 
-      {showTips ? (
-        // Shown in the frame's place so the shutter stays on screen.
-        <section
-          aria-label="Photo tips"
-          className="w-full rounded-card bg-white/10 px-5 py-4 text-left text-[14px]"
+      <div className="flex gap-4 rounded-card border border-line bg-surface p-4">
+        {/* A receipt drawn in grey: what the photo should look like, not a viewfinder. */}
+        <div
+          aria-hidden="true"
+          className="flex w-28 shrink-0 flex-col gap-2 rounded-lg border-2 border-dashed border-line bg-canvas px-3 py-4"
         >
-          <h2 className="mb-2 font-semibold">For a photo that reads well</h2>
-          <ul className="flex list-disc flex-col gap-1.5 pl-5">
+          {GUIDE_LINES.map((w, i) => (
+            <span
+              key={i}
+              className="h-1 max-w-full rounded-full bg-neutral-bg"
+              style={{ width: w }}
+            />
+          ))}
+        </div>
+        <section aria-label="Photo tips" className="text-[13px] text-ink-muted">
+          <h2 className="mb-1.5 text-sm font-semibold text-ink">For a photo that reads well</h2>
+          <ul className="flex list-disc flex-col gap-1 pl-4">
             {PHOTO_TIPS.map((tip) => (
               <li key={tip}>{tip}</li>
             ))}
           </ul>
         </section>
-      ) : (
-        <div className="flex h-105 w-62.5 max-w-full flex-col gap-3 rounded-xl border-2 border-dashed border-white bg-white/6 px-7 pt-8">
-          {GUIDE_LINES.map((w, i) => (
-            <span key={i} className="h-1.5 rounded-full bg-white/18" style={{ width: w }} />
-          ))}
-        </div>
-      )}
-
-      <div className="flex flex-col items-center gap-1 text-center">
-        <p className="text-base font-semibold">
-          {busy ? 'Reading receipt…' : 'Fit the whole receipt in the frame'}
-        </p>
-        <p className="text-[13px] text-scan-muted">Flat on a table, phone straight above it</p>
       </div>
 
-      <div className="mt-auto flex w-full items-center justify-between px-6">
-        <button
-          type="button"
-          className="text-[15px] font-medium"
-          onClick={() => uploadInput.current?.click()}
-        >
-          Upload
-        </button>
-        <button
-          type="button"
-          aria-label="Take photo"
-          disabled={busy}
-          onClick={() => cameraInput.current?.click()}
-          className="relative size-18 disabled:opacity-50"
-        >
-          <img src="/icons/shutter.svg" alt="" className="absolute inset-[-8.33%] size-[116.67%]" />
-        </button>
-        <button
-          type="button"
-          aria-expanded={showTips}
-          onClick={() => setShowTips((open) => !open)}
-          className="text-[15px] font-medium"
-        >
-          Tips
-        </button>
+      <div className="mt-auto flex flex-col gap-3 pt-8">
+        {busy && (
+          <p role="status" className="text-center text-sm text-ink-muted">
+            Reading receipt…
+          </p>
+        )}
+        <Button disabled={busy} onClick={() => cameraInput.current?.click()}>
+          Take photo
+        </Button>
+        <Button variant="secondary" disabled={busy} onClick={() => uploadInput.current?.click()}>
+          Upload a photo
+        </Button>
       </div>
 
       <input
@@ -144,6 +127,6 @@ export default function ScanReceipt() {
         className="hidden"
         onChange={handleFile}
       />
-    </main>
+    </Screen>
   )
 }
