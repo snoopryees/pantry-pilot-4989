@@ -27,6 +27,8 @@ def main() -> None:
     parser.add_argument("--model", default="yolo26n.pt", help="pretrained checkpoint to start from")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--imgsz", type=int, default=640)
+    # 16 fits a 16 GB Colab T4; use 8 on a 4 GB laptop GPU, or -1 to let Ultralytics pick.
+    parser.add_argument("--batch", type=int, default=16)
     args = parser.parse_args()
 
     model = YOLO(args.model)
@@ -34,13 +36,15 @@ def main() -> None:
         data=args.data,
         epochs=args.epochs,
         imgsz=args.imgsz,
+        batch=args.batch,
         # Absolute on purpose: Ultralytics 8.4 nests a relative project under runs/detect/, which
         # misses the ml/weights folder (a Drive symlink on Colab).
         project=str(ML_DIR / "weights" / "grocery_detector"),
         name="run",
     )
     print(f"Saved to {model.trainer.save_dir}")
-    metrics = model.val()
+    # Keep the validation plots in the run folder too, not in Ultralytics' default runs/ folder.
+    metrics = model.val(project=str(model.trainer.save_dir), name="val", exist_ok=True)
     print(f"mAP50-95: {metrics.box.map:.3f}  mAP50: {metrics.box.map50:.3f}")
 
 
