@@ -88,7 +88,7 @@ export default function ScanReceipt() {
           </ul>
         </section>
       ) : (
-        <div className="flex h-[420px] w-[250px] max-w-full flex-col gap-3 rounded-xl border-2 border-dashed border-white bg-white/6 px-7 pt-8">
+        <div className="flex h-105 w-62.5 max-w-full flex-col gap-3 rounded-xl border-2 border-dashed border-white bg-white/6 px-7 pt-8">
           {GUIDE_LINES.map((w, i) => (
             <span key={i} className="h-1.5 rounded-full bg-white/18" style={{ width: w }} />
           ))}
@@ -117,7 +117,7 @@ export default function ScanReceipt() {
           onClick={() => cameraInput.current?.click()}
           className="relative size-18 disabled:opacity-50"
         >
-          <img src="/icons/shutter.svg" alt="" className="absolute -inset-[8.33%] size-[116.67%]" />
+          <img src="/icons/shutter.svg" alt="" className="absolute inset-[-8.33%] size-[116.67%]" />
         </button>
         <button
           type="button"
