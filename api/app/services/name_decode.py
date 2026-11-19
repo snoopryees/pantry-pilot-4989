@@ -23,7 +23,9 @@ log = logging.getLogger(__name__)
 PROMPT = """These are item names from a Canadian Walmart receipt, shortened by the till.
 For each one, give the plain grocery item a shopper would recognise, in English, without the
 brand or size (e.g. "GV WHEAT BRD" -> "whole wheat bread", "VIENNA SAUS" -> "vienna sausages",
-"PK BELLIES" -> "pork belly"). Say where it's kept at home before opening: "fridge", "freezer"
+"PK BELLIES" -> "pork belly"). Some lines also give the product's name and brand after a dash
+("BECEL STICKS — Batonnets (Becel)" -> "margarine"); use both, as the product name may be French
+or vague. Say where it's kept at home before opening: "fridge", "freezer"
 or "pantry". Set "food" to false for anything that isn't food or drink. If you can't tell what a
 name is, set "name" to null rather than guessing.
 

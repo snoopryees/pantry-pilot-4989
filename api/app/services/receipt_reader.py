@@ -3,8 +3,8 @@
 The reading code stays in ml/receipt_reader/try_cord_v2.py (read_auto: whole when short, tiles
 when tall, junk lines dropped), loaded from there so there's one copy. It needs torch and
 transformers in the API venv (`pip install -e ".[reader]"`, CUDA torch first for a GPU) and the
-trained weights folder (RECEIPT_MODEL_DIR, default ml/weights/receipt_reader_synth_clean, from the
-team Drive). Without them available() is False and /receipts returns the sample receipt.
+trained weights: RECEIPT_MODEL_DIR, or else the first of MODEL_DIRS that's installed (synth_clean
+is on the team Drive). Without them available() is False and /receipts returns the sample receipt.
 """
 
 import importlib.util
@@ -25,7 +25,13 @@ log = logging.getLogger(__name__)
 
 REPO = Path(__file__).resolve().parents[3]
 ML_READER = REPO / "ml" / "receipt_reader" / "try_cord_v2.py"
-DEFAULT_MODEL_DIR = REPO / "ml" / "weights" / "receipt_reader_synth_clean"
+# The first of these that's installed. receipt_reader_long (trained with tiles of long receipts,
+# Nov 18) reads a long receipt fully however the user crops it; synth_clean (the Drive's BEST)
+# lost the top items of a 34-item receipt on 2 of 4 slightly different crops.
+MODEL_DIRS = [
+    REPO / "ml" / "weights" / "receipt_reader_long",
+    REPO / "ml" / "weights" / "receipt_reader_synth_clean",
+]
 _CODE = re.compile(r"(\d{4,})(?!.*\d{4,})")  # the last run of digits on a line is its code
 
 
@@ -40,7 +46,9 @@ _loaded: tuple | None = None
 
 
 def model_dir() -> Path:
-    return Path(get_settings().receipt_model_dir or DEFAULT_MODEL_DIR)
+    if chosen := get_settings().receipt_model_dir:
+        return Path(chosen)
+    return next((d for d in MODEL_DIRS if (d / "model.safetensors").is_file()), MODEL_DIRS[-1])
 
 
 def available() -> bool:

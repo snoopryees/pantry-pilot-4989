@@ -62,14 +62,20 @@ def code_format(codes: list[str]) -> ReceiptFormat:
     """The format a Walmart receipt's codes are in, from the codes alone.
 
     In the newer Walmart Canada form every 12-digit code ends in 0 (the check digit's place). In
-    the US form the last digit is a real digit of the UPC, so it's 0 only one time in ten: two or
-    more 12-digit codes all ending in 0 means "walmart_ca". A single code can't tell, so it's
-    read as "walmart_ca" if it ends in 0, which is right for current Canadian receipts.
+    the US form the last digit is a real digit of the UPC, so it's 0 only one time in ten: when at
+    least 80% of the 12-digit codes end in 0 it's "walmart_ca". Not all of them, because a
+    misread line on a long receipt (junk digits) shouldn't flip the whole receipt to the wrong
+    format. A single code can't tell, so it's read as "walmart_ca" if it ends in 0, which is
+    right for current Canadian receipts.
     """
     twelve = [m[1] for c in codes if (m := _PRINTED.fullmatch(c.strip())) and len(m[1]) == 12]
-    if twelve and all(code.endswith("0") for code in twelve):
+    zeros = sum(code.endswith("0") for code in twelve)
+    if twelve and zeros >= WALMART_CA_SHARE * len(twelve):
         return "walmart_ca"
     return "default"
+
+
+WALMART_CA_SHARE = 0.8
 
 
 def _classify(body: str) -> ReceiptCode:

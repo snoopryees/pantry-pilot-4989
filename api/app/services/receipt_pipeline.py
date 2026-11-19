@@ -82,6 +82,20 @@ def _plausible(line: ReadLine, product: dict) -> bool:
     return False
 
 
+def _describe(line: ReadLine, product: dict | None) -> str:
+    """What the LLM names a line from: the receipt's own name, plus Open Food Facts' product
+    name and brand when there is one. Either alone misleads: "Batonnets (Becel)" alone came back
+    as breadsticks, "BECEL STICKS" makes it margarine."""
+    if not product or not product.get("product_name"):
+        return line.name
+    brand = f" ({product['brands'].split(',')[0].strip()})" if product.get("brands") else ""
+    return f"{line.name} — {product['product_name']}{brand}"
+
+
+def _frozen(product: dict | None) -> bool:
+    return any("frozen" in tag for tag in (product or {}).get("categories_tags") or [])
+
+
 def _price(line: ReadLine) -> float:
     try:
         return float(line.price.replace("$", ""))
@@ -101,10 +115,7 @@ async def build_receipt(lines: list[ReadLine], today: date) -> ReceiptResult:
         for line, product in zip(items, await _products(codes), strict=True)
     ]
     decoded = await decode_names(
-        [
-            (p or {}).get("product_name") or line.name
-            for line, p in zip(items, products, strict=True)
-        ]
+        [_describe(line, p) for line, p in zip(items, products, strict=True)]
     )
 
     needs_review: list[ReceiptLine] = []
@@ -116,6 +127,8 @@ async def build_receipt(lines: list[ReadLine], today: date) -> ReceiptResult:
         if product is None and guess is None and _price(line) <= JUNK_PRICE:
             continue  # a few cents and unreadable: a misread deposit or fee line (BC IMPPOSIT)
         storage: Storage = guess.storage if guess else "pantry"
+        if _frozen(product):
+            storage = "freezer"  # sold frozen: an LLM guess of "pantry" is wrong for these
         source: Source = "plu" if code and code.kind == "plu" else "upc"
         upc = code.value if code else None
         review, note = None, ""

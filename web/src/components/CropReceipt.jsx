@@ -10,6 +10,13 @@ const PHOTO_EDGES = [
   [0, 1],
 ]
 const NAMES = ['Top-left corner', 'Top-right corner', 'Bottom-right corner', 'Bottom-left corner']
+// Each corner's bracket: its bend sits on the corner and its arms point into the receipt.
+const BRACKETS = [
+  'top-1/2 left-1/2 rounded-tl-md border-t-[3px] border-l-[3px]',
+  'top-1/2 right-1/2 rounded-tr-md border-t-[3px] border-r-[3px]',
+  'right-1/2 bottom-1/2 rounded-br-md border-r-[3px] border-b-[3px]',
+  'bottom-1/2 left-1/2 rounded-bl-md border-b-[3px] border-l-[3px]',
+]
 const NUDGE = 0.01 // an arrow key moves a corner 1% of the photo
 const KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 
@@ -90,14 +97,14 @@ export default function CropReceipt({ url, onRetake, onUse }) {
           <path
             d={`M0 0H1V1H0Z M${outline.replaceAll(' ', ' L')}Z`}
             fillRule="evenodd"
-            className="fill-black/55"
+            className="fill-black/60"
           />
           <polygon
             points={outline}
             fill="none"
             vectorEffect="non-scaling-stroke"
-            className="stroke-white"
-            strokeWidth="2"
+            className="stroke-white/70"
+            strokeWidth="1.5"
           />
         </svg>
         {corners.map(([x, y], i) => (
@@ -105,14 +112,20 @@ export default function CropReceipt({ url, onRetake, onUse }) {
             key={NAMES[i]}
             type="button"
             aria-label={`${NAMES[i]}. Drag, or use the arrow keys.`}
-            className="absolute size-9 -translate-1/2 touch-none rounded-full border-2 border-white bg-primary/80 shadow-lg focus-visible:outline-2 focus-visible:outline-white"
+            // A big invisible touch area around a thin L-shaped bracket, like a document scanner.
+            className="absolute size-11 -translate-1/2 touch-none rounded-full focus-visible:outline-2 focus-visible:outline-white"
             style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture?.(e.pointerId)
               dragging.current = i
             }}
             onKeyDown={(e) => onKeyDown(i, e)}
-          />
+          >
+            <span
+              aria-hidden="true"
+              className={`absolute size-5 border-white drop-shadow-md ${BRACKETS[i]}`}
+            />
+          </button>
         ))}
       </div>
 

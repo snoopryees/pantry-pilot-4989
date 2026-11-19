@@ -36,9 +36,9 @@ def asked(monkeypatch) -> list[list[str]]:
         return DecodedName(name=name, storage=storage, food=True)
 
     plain = {
-        "3.25% homogenized milk": food("homogenized milk", "fridge"),
-        "100% Whole Wheat Bread": food("whole wheat bread"),
-        "Chicken thighs": food("chicken thighs", "fridge"),
+        "DL HOMO MILK — 3.25% homogenized milk": food("homogenized milk", "fridge"),
+        "GV WHEAT BRD — 100% Whole Wheat Bread": food("whole wheat bread"),
+        "CHKN THIGHS — Chicken thighs": food("chicken thighs", "fridge"),
         "VIENNA SAUS": food("vienna sausages"),
         "BANANAS": food("bananas"),
         "GV MUG": DecodedName(name="mug", storage="pantry", food=False),
@@ -95,9 +95,15 @@ def test_a_walmart_receipt_becomes_pantry_items(asked):
     assert sausages.review == "name" and "VIENNA SAUS" in sausages.note
     for line in receipt.needs_review + receipt.matched:
         assert line.best_before is not None
-    # One decode call for the whole receipt: product names where known, receipt names otherwise.
+    # One decode call for the whole receipt: the receipt's name, plus the product's when known.
     assert asked == [
-        ["3.25% homogenized milk", "100% Whole Wheat Bread", "BANANAS", "VIENNA SAUS", "GV MUG"]
+        [
+            "DL HOMO MILK — 3.25% homogenized milk",
+            "GV WHEAT BRD — 100% Whole Wheat Bread",
+            "BANANAS",
+            "VIENNA SAUS",
+            "GV MUG",
+        ]
     ]
 
 
@@ -142,7 +148,7 @@ def test_a_short_code_is_trusted_when_the_names_agree(asked, monkeypatch):
 
     monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
     build([ReadLine("VIENNA SAUS", "06310000619", "1.47")])
-    assert asked == [["Vienna Sausage"]]
+    assert asked == [["VIENNA SAUS — Vienna Sausage"]]
 
 
 def test_slow_open_food_facts_runs_out_of_time_but_names_still_decode(asked, monkeypatch):
@@ -163,3 +169,18 @@ def test_open_food_facts_failing_still_decodes_names(asked, monkeypatch):
     receipt = build([ReadLine("GV WHEAT BRD", "627735266060", "2.48")])
     assert receipt.items_read == 1
     assert asked == [["GV WHEAT BRD"]]
+
+
+def test_the_llm_sees_the_brand_and_frozen_food_goes_in_the_freezer(asked, monkeypatch):
+    async def lookup(upc, client=None):
+        return {
+            "product_name": "Lasagna with Meat Sauce",
+            "brands": "Great Value, Walmart",
+            "categories_tags": ["en:meals", "en:frozen-foods"],
+        }
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    receipt = build([ReadLine("GV LASGNA MT", "605388927220", "8.97")])
+    assert asked == [["GV LASGNA MT — Lasagna with Meat Sauce (Great Value)"]]
+    (line,) = receipt.needs_review + receipt.matched
+    assert line.storage == "freezer"  # the decoder had nothing for it ("pantry" by default)
