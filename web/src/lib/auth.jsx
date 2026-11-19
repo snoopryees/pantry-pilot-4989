@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router'
+import Button from '../components/Button'
 import { AuthContext, useAuth } from './authContext'
 import { supabase } from './supabase'
 import { setPantryOwner } from './usePantry'
@@ -36,7 +37,33 @@ export function AuthProvider() {
 export function RequireAuth() {
   const { session, loading } = useAuth()
   const location = useLocation()
-  if (loading) return null
+  if (loading) return <SigningIn />
   if (!session) return <Navigate to="/app/login" replace state={{ from: location }} />
   return <Outlet />
+}
+
+const SLOW_SIGN_IN_MS = 6000
+
+/**
+ * Blank while the saved login is checked (usually a moment), but if Supabase doesn't answer
+ * (no internet, a dropped connection), say so instead of leaving a blank screen forever.
+ */
+function SigningIn() {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SLOW_SIGN_IN_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!slow) return null
+  return (
+    <main className="mx-auto flex min-h-(--app-h) max-w-md flex-col items-center justify-center gap-3 px-6 text-center">
+      <p className="text-lg font-semibold">Still signing you in…</p>
+      <p className="text-sm text-ink-muted">
+        The login server isn&apos;t answering. Check your internet connection, then try again.
+      </p>
+      <Button className="mt-2 w-auto!" onClick={() => window.location.reload()}>
+        Try again
+      </Button>
+    </main>
+  )
 }
