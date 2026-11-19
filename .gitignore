@@ -41,5 +41,7 @@ ml/runs/
 *.pt
 *.safetensors
 *.onnx
+# Text model Ultralytics downloads for the open-vocabulary backup detector (export_backup.py)
+mobileclip*.ts
 # The grocery detector the web app runs (made by ml/grocery_detector/export_web.py)
 web/public/models/
