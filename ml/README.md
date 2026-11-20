@@ -23,6 +23,11 @@ The detector is **YOLO26n** (Ultralytics 8.4+). The app only reads YOLO26 models
    python grocery_detector/download_datasets.py
    ```
    Each dataset in its `DATASETS` list lands in `data/sources/<project>/`.
+   Optionally add COCO's everyday photos of banana, apple, orange, broccoli and carrot (kitchens and tables, closer to a haul photo than store shelves) with [coco_subset.py](grocery_detector/coco_subset.py). It downloads only the photos it picks into `data/sources/coco-food/`, skipping photos with prepared food or bowls (they hold produce COCO doesn't label, which would teach the model it's background) and capping each class at 1500 photos:
+   ```bash
+   python grocery_detector/coco_subset.py --dry-run   # counts only
+   python grocery_detector/coco_subset.py             # ~3,800 photos
+   ```
 2. **Add our own haul photos** (optional, but they matter most): label them with a box around every item (Roboflow or Label Studio), export in YOLO format, and unzip into their own folder in `data/sources/`.
 3. **Merge them into one dataset.** Every source numbers its classes differently, so [merge_datasets.py](grocery_detector/merge_datasets.py) renames them onto `names:` in [grocery_detector/data.yaml](grocery_detector/data.yaml), turns polygons into boxes, drops duplicate photos and splits 70/20/10:
    ```bash
@@ -65,6 +70,8 @@ Both folders are gitignored. Share the files through the team Drive or Hugging F
   - [Vegetables](https://universe.roboflow.com/college-h0vyq/vegetables-8p9jz) (version 3) by college
   - Not used: [Grocery](https://universe.roboflow.com/aysegul-ceren-koc/grocery-a8xeb) is shelf photos of packaged goods (jam, coffee, canned corn and beans), which come in through receipts and would blur fresh corn and beans.
 
-  Merged, they give about 22,300 photos across the 48 classes in `data.yaml`. Packaged goods (branded milk, juice, eggs), soybeans (12k tiny boxes would swamp every other class), figs, gourds and sapodilla (no FoodKeeper data) are dropped. Thin classes to top up with our own photos: `strawberry` (~180 boxes), `pumpkin` (~130) and `meat_tray` (none: no dataset has it).
+  - Optional: [COCO 2017](https://cocodataset.org/) photos with our 5 COCO food classes, picked by `grocery_detector/coco_subset.py`. Annotations are CC BY 4.0; each photo keeps its own Flickr licence (some non-commercial), counted in `data/sources/coco-food/LICENCES.txt`.
+
+  Merged, the Roboflow sets give about 22,300 photos across the 48 classes in `data.yaml`. Packaged goods (branded milk, juice, eggs), soybeans (12k tiny boxes would swamp every other class), figs, gourds and sapodilla (no FoodKeeper data) are dropped. Thin classes to top up with our own photos: `strawberry` (~180 boxes), `pumpkin` (~130) and `meat_tray` (none: no dataset has it).
 - Grocery Store Dataset (classification only): https://github.com/marcusklasson/GroceryStoreDataset
 - Fresh vs rotten fruit: https://www.kaggle.com/datasets/sriramr/fruits-fresh-and-rotten-for-classification
