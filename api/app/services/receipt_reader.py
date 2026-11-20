@@ -26,10 +26,12 @@ log = logging.getLogger(__name__)
 
 REPO = Path(__file__).resolve().parents[3]
 ML_READER = REPO / "ml" / "receipt_reader" / "try_cord_v2.py"
-# The first of these that's installed. receipt_reader_long (trained with tiles of long receipts,
-# Nov 18) reads a long receipt fully however the user crops it; synth_clean (the Drive's BEST)
-# lost the top items of a 34-item receipt on 2 of 4 slightly different crops.
+# The first of these that's installed. receipt_reader_weights (Nov 19) also reads a weighed item's
+# weight (6 of 6 on real receipts, none before). receipt_reader_long (trained with tiles of long
+# receipts, Nov 18) reads a long receipt fully however the user crops it; synth_clean (the Drive's
+# BEST) lost the top items of a 34-item receipt on 2 of 4 slightly different crops.
 MODEL_DIRS = [
+    REPO / "ml" / "weights" / "receipt_reader_weights",
     REPO / "ml" / "weights" / "receipt_reader_long",
     REPO / "ml" / "weights" / "receipt_reader_synth_clean",
 ]

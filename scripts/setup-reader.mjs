@@ -32,7 +32,7 @@ const venvPython = isWin
 // The CUDA build we test with (RTX 2080 Ti). Needs an NVIDIA driver from 2024 or newer.
 const CUDA_TORCH = 'https://download.pytorch.org/whl/cu126'
 // The model folders the API looks for, best first (api/app/services/receipt_reader.py).
-const MODELS = ['receipt_reader_long', 'receipt_reader_synth_clean']
+const MODELS = ['receipt_reader_weights', 'receipt_reader_long', 'receipt_reader_synth_clean']
 const NEEDED = ['config.json', 'model.safetensors', 'task_prompt.txt', 'tokenizer.json']
 
 const step = (msg) => console.log(`\n\x1b[36m▶ ${msg}\x1b[0m`)
@@ -109,18 +109,28 @@ function findDownload() {
   return candidates[0] ?? null
 }
 
-/** Which model a download is, from its name: the long-receipt model or the older BEST one. */
-const modelName = (path) => (/long/i.test(basename(path)) ? MODELS[0] : MODELS[1])
+/** Which model a download is, from its name: weights, long-receipt, or the older BEST one. The
+ * BEST folder is "receipt_reader_synth weights …", so only the underscored name means weights. */
+const modelName = (path) => {
+  const name = basename(path)
+  if (/receipt_reader_weights/i.test(name)) return MODELS[0]
+  return /long/i.test(name) ? MODELS[1] : MODELS[2]
+}
 
-if (installed().length) {
-  ok(`Model weights are in ml/weights/${installed()[0]}`)
+if (isModel(join(weightsDir, MODELS[0])) && !process.argv[2]) {
+  ok(`Model weights are in ml/weights/${MODELS[0]}`)
+} else if (!findDownload() && installed().length) {
+  warn(
+    `Using ml/weights/${installed()[0]}. For the newest model, download ${MODELS[0]} from the ` +
+      'team Drive and run this again.',
+  )
 } else {
   step('Looking for the model weights you downloaded from the team Drive')
   const download = findDownload()
   if (!download) {
     fail(
       'No model weights found. From the team Drive (PantryPilot Receipts), download the\n' +
-        '  receipt_reader_long folder (or "receipt_reader_synth weights … BEST"), then run this again.\n' +
+        '  receipt_reader_weights folder, then run this again.\n' +
         '  It looks in your Downloads folder, or give the path: npm run setup:reader -- "<zip or folder>"',
     )
   }
