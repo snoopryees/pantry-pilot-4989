@@ -246,6 +246,27 @@ export const api = {
    */
   getMe: () => withMock(() => request('/me').then(toMe), mock.me),
 
+  /** { share, photoCount }: whether checked haul photos go into the detector's training set. */
+  getTrainingSettings: () => withMock(() => request('/training/settings'), mock.trainingSettings),
+
+  saveTrainingSettings: (share) =>
+    request('/training/settings', { method: 'PUT', body: JSON.stringify({ share }) }),
+
+  /**
+   * Share a checked haul photo for training. `labels` are the boxes after the user's fixes and
+   * `detected` the detector's own, both [{ label, x, y, w, h }] as 0–1 of the photo.
+   */
+  uploadTrainingPhoto: (photo, labels, detected) => {
+    const body = new FormData()
+    body.append('image', photo, 'haul.jpg')
+    body.append('labels', JSON.stringify(labels))
+    body.append('detected', JSON.stringify(detected))
+    return request('/training/photos', { method: 'POST', body })
+  },
+
+  /** Delete every photo this user shared for training. Resolves to the new settings. */
+  deleteTrainingPhotos: () => request('/training/photos', { method: 'DELETE' }),
+
   /** The VAPID public key to subscribe with. Fails (503) while push isn't set up on the server. */
   getPushKey: () => request('/me/push/key').then((res) => res.publicKey),
 

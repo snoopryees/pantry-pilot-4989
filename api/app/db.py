@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, ForeignKey, create_engine, event
+from sqlalchemy import JSON, DateTime, ForeignKey, LargeBinary, create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -243,3 +243,43 @@ class ProductLookupRow(Base):
     barcode: Mapped[str] = mapped_column(primary_key=True)
     product: Mapped[dict | None] = mapped_column(JSON)
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class TrainingPhotoRow(Base):
+    """A haul photo the user checked on Add loose items, kept for training the grocery detector.
+
+    `image` is a JPEG re-encoded by the API (at most 1280 px on its long side, with no EXIF, so no
+    location). Once the photo is in the team's Roboflow project it's set to None and `sent_at` is
+    set: the photos are what fill the database, and the boxes are kept for measuring the detector.
+
+    `labels` are the boxes after the user's fixes and `detected` what the detector found before
+    them, both as [{label, x, y, w, h}]: the top-left corner and size, 0-1 of the photo. A photo
+    with no labels still helps: it teaches the model what isn't food.
+    `python -m app.export_training` writes them out in YOLO format for ml/grocery_detector.
+    """
+
+    __tablename__ = "training_photos"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default=_new_id)
+    # Supabase auth user id, like PantryItemRow.user_id.
+    user_id: Mapped[str] = mapped_column(index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    image: Mapped[bytes | None] = mapped_column(LargeBinary)
+    width: Mapped[int]
+    height: Mapped[int]
+    labels: Mapped[list] = mapped_column(JSON)
+    detected: Mapped[list] = mapped_column(JSON)
+    # Roboflow's image id once the API sent it there (only with ROBOFLOW_API_KEY set).
+    roboflow_id: Mapped[str | None]
+    # When the photo reached Roboflow (the API's upload, or export_training --forget-sent).
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TrainingOptOutRow(Base):
+    """A user who turned off sharing haul photos for training. Sharing is on until they do, so
+    the table only holds the people who said no."""
+
+    __tablename__ = "training_opt_outs"
+
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

@@ -211,6 +211,36 @@ class HaulResult(ApiModel):
     items: list[HaulItem]
 
 
+Fraction = Annotated[float, Field(ge=0, le=1)]
+Size = Annotated[float, Field(gt=0, le=1)]
+
+
+class TrainingBox(ApiModel):
+    """One labelled box on a training photo: the top-left corner and size, 0-1 of the photo."""
+
+    label: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+    x: Fraction
+    y: Fraction
+    w: Size
+    h: Size
+
+
+class TrainingSettings(ApiModel):
+    """Whether the user's checked haul photos go into the detector's training set (on unless they
+    turned it off), and how many of theirs are in it."""
+
+    share: bool
+    photo_count: int = 0
+
+
+class TrainingSettingsUpdate(ApiModel):
+    share: bool
+
+
+class TrainingPhotoSaved(ApiModel):
+    id: str
+
+
 class MealUse(ApiModel):
     label: str
     variant: ChipVariant

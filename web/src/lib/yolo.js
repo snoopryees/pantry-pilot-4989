@@ -54,7 +54,9 @@ const MAX_BOXES = 300
  * @param {number[]} dims
  * @param {string[]} labels class names, by index
  * @param {ReturnType<typeof letterbox>} fit
- * @returns {{ label: string, confidence: number, box: { x: number, y: number, w: number, h: number } }[]}
+ * @returns {{ label: string, confidence: number, alternatives: string[], box: { x: number, y: number, w: number, h: number } }[]}
+ *   `alternatives` are other foods the model thought the object might be, most likely first, for
+ *   the user to pick from when the label is wrong.
  */
 export function decode(data, dims, labels, fit, srcW, srcH, minConfidence) {
   // Raw first: [1, 66, 8400] would also pass the end-to-end check.
@@ -75,7 +77,9 @@ export function decode(data, dims, labels, fit, srcW, srcH, minConfidence) {
   const toY = (v) => clamp01((v - fit.padY) / fit.scale / srcH)
 
   const found = []
-  for (const { label, score, x1: ax, y1: ay, x2: bx, y2: by } of oneLabelPerBox(boxes)) {
+  for (const { label, score, alternatives, x1: ax, y1: ay, x2: bx, y2: by } of oneLabelPerBox(
+    boxes,
+  )) {
     const x1 = toX(ax)
     const y1 = toY(ay)
     const x2 = toX(bx)
@@ -84,6 +88,7 @@ export function decode(data, dims, labels, fit, srcW, srcH, minConfidence) {
     found.push({
       label,
       confidence: Math.round(score * 1000) / 1000,
+      alternatives: alternatives ?? [],
       box: { x: x1, y: y1, w: x2 - x1, h: y2 - y1 },
     })
   }
@@ -131,6 +136,11 @@ function rawBoxes(data, [, , anchors], labels, minConfidence) {
       }
     }
     if (best < 0) continue
+    const alternatives = []
+    for (let c = 0; c < labels.length; c++) {
+      const s = at(4 + c, a)
+      if (c !== best && s >= ALTERNATIVE_MIN) alternatives.push([s, labels[c]])
+    }
     const cx = at(0, a)
     const cy = at(1, a)
     const w = at(2, a)
@@ -138,6 +148,10 @@ function rawBoxes(data, [, , anchors], labels, minConfidence) {
     boxes.push({
       label: labels[best],
       score,
+      alternatives: alternatives
+        .sort((x, y) => y[0] - x[0])
+        .slice(0, MAX_ALTERNATIVES)
+        .map(([, name]) => name),
       x1: cx - w / 2,
       y1: cy - h / 2,
       x2: cx + w / 2,
@@ -158,18 +172,31 @@ function iou(a, b) {
 
 /** Boxes of different foods overlapping more than this are one object given two names. */
 const SAME_OBJECT_IOU = 0.9
+/** A class scoring at least this on a box is offered as another name for it. */
+const ALTERNATIVE_MIN = 0.05
+const MAX_ALTERNATIVES = 4
 
 /**
  * One food per object: when boxes of different foods sit almost exactly on top of each other
  * (a model can call one papaya papaya, pumpkin and sweet potato), keep the most confident.
- * Different foods that only partly overlap, like an onion in front of a potato, stay.
+ * Different foods that only partly overlap, like an onion in front of a potato, stay. The names
+ * that lost become the kept box's `alternatives`.
  */
 export function oneLabelPerBox(boxes, threshold = SAME_OBJECT_IOU) {
   const kept = []
   for (const box of [...boxes].sort((a, b) => b.score - a.score)) {
-    if (kept.every((k) => iou(k, box) <= threshold)) kept.push(box)
+    const same = kept.find((k) => iou(k, box) > threshold)
+    if (same) same.lost.push(box.label)
+    else kept.push({ ...box, lost: [] })
   }
-  return kept
+  // Names that lost on the same object come first (they were confident), then the model's own
+  // runner-up scores.
+  return kept.map(({ lost, ...box }) => ({
+    ...box,
+    alternatives: [...new Set([...lost, ...(box.alternatives ?? [])])].filter(
+      (name) => name !== box.label,
+    ),
+  }))
 }
 
 /**

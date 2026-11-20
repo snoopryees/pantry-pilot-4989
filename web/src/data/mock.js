@@ -293,3 +293,9 @@ export const me = {
   preferences: { allergies: [], customAllergies: [], diets: [], cuisines: [] },
   members: [],
 }
+
+/**
+ * GET /training/settings: whether checked haul photos are shared for training the grocery
+ * detector (on unless the user turned it off), and how many of theirs are in the training set.
+ */
+export const trainingSettings = { share: true, photoCount: 0 }

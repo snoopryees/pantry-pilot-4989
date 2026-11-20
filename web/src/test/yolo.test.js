@@ -120,6 +120,12 @@ describe('decode, raw output with NMS', () => {
     ])
   })
 
+  it('offers the runner-up classes as alternatives', () => {
+    const { data, dims } = rawOutput([[320, 320, 64, 64, 0.2, 0.9], ...empty])
+    const [found] = decode(data, dims, LABELS, fit, 640, 640, 0.35)
+    expect(found.alternatives).toEqual(['apple'])
+  })
+
   it('ignores mask numbers after the class scores', () => {
     const { data, dims } = rawOutput([[320, 320, 64, 64, 0.9, 0], ...empty], 32)
     expect(dims[1]).toBe(4 + LABELS.length + 32)
@@ -146,6 +152,11 @@ describe('oneLabelPerBox', () => {
     expect(kept.map((b) => b.label)).toEqual(['apple', 'pumpkin'])
   })
 
+  it('offers the names that lost as alternatives', () => {
+    const [kept] = oneLabelPerBox([box('papaya', 0.5, 0), box('pumpkin', 0.64, 1)])
+    expect(kept.alternatives).toEqual(['papaya'])
+  })
+
   it('keeps different foods that only partly overlap', () => {
     const kept = oneLabelPerBox([box('onion', 0.8, 0), box('potato', 0.7, 40)])
     expect(kept.map((b) => b.label)).toEqual(['onion', 'potato'])
@@ -158,5 +169,6 @@ describe('decode keeps one name per object', () => {
     const data = new Float32Array([100, 100, 200, 200, 0.7, 0, 100, 100, 200, 200, 0.6, 1])
     const found = decode(data, [1, 2, 6], LABELS, fit, 640, 640, 0.35)
     expect(found.map((d) => d.label)).toEqual(['apple'])
+    expect(found[0].alternatives).toEqual(['banana'])
   })
 })

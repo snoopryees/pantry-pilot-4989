@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '../api/client'
 import Button from '../components/Button'
+import HaulPhotoEditor from '../components/HaulPhotoEditor'
 import ItemRow from '../components/ItemRow'
+import LabelSheet from '../components/LabelSheet'
 import ScanModeSwitch from '../components/ScanModeSwitch'
 import { BackLink, PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { captureFrame, detectFile, DetectorUnavailable } from '../lib/detector'
 import { daysUntil, expiryLabel, expiryVariant, formatShortDate } from '../lib/expiry'
 import { cameraSupported, useCamera, useLiveDetections } from '../lib/useCamera'
+import { shareTrainingPhoto } from '../lib/trainingPhoto'
 import { setPantryItems } from '../lib/usePantry'
 
 const pct = (fraction) => `${fraction * 100}%`
@@ -128,38 +131,103 @@ export default function AddLooseItems() {
   const uploadInput = useRef(null)
   const [hasCamera] = useState(cameraSupported)
   const [checking, setChecking] = useState(false)
-  // { photo (object URL), detections, error } once a photo is taken; null while on the camera.
+  // { photo (object URL), blob, detections (the detector's own), error } once a photo is
+  // taken; null while on the camera.
   const [shot, setShot] = useState(null)
+  // The boxes after the user's fixes: { id, label (null until a drawn box gets one), confidence,
+  // alternatives, fixed (the user chose the label), box }.
+  const [boxes, setBoxes] = useState([])
+  const [selected, setSelected] = useState(null) // id of the box being moved or resized
+  const [labelling, setLabelling] = useState(null) // id of the box whose name is being picked
   const [items, setItems] = useState(null) // null while looking up best-before dates
   const [lookupFailed, setLookupFailed] = useState(false)
-  const [removed, setRemoved] = useState(() => new Set())
+  const [removed, setRemoved] = useState(() => new Set()) // names of items left off
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [share, setShare] = useState(false) // send the checked photo to the training set
+  const nextBoxId = useRef(1)
+
+  useEffect(() => {
+    let active = true
+    api
+      .getTrainingSettings()
+      .then((settings) => active && setShare(settings.share))
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   // Free the photo's memory when it's replaced or the screen closes.
   const photo = shot?.photo
   useEffect(() => () => photo && URL.revokeObjectURL(photo), [photo])
 
-  const toAdd = (items ?? []).filter((item) => !removed.has(item.id))
+  const toAdd = (items ?? []).filter((item) => !removed.has(item.name))
 
-  async function lookUp(detections) {
+  // The newest lookup wins: fixing two names quickly sends two, and they can come back in any order.
+  const lookups = useRef(0)
+
+  async function lookUp(current) {
+    const labelled = current.filter((b) => b.label)
+    const run = ++lookups.current
     setItems(null)
     setLookupFailed(false)
-    if (detections.length === 0) return setItems([])
+    if (labelled.length === 0) return setItems([])
     try {
-      setItems((await api.lookupHaul(detections)).items)
+      const { items: found } = await api.lookupHaul(
+        labelled.map(({ id, label, confidence }) => ({ id, label, confidence: confidence ?? 1 })),
+      )
+      if (run === lookups.current) setItems(found)
     } catch {
-      setLookupFailed(true)
+      if (run === lookups.current) setLookupFailed(true)
     }
   }
 
   function show({ photo, detections, error }) {
-    setShot({ photo: URL.createObjectURL(photo), detections, error })
+    const start = detections.map((d) => ({
+      ...d,
+      alternatives: d.alternatives ?? [],
+      fixed: false,
+    }))
+    setShot({ photo: URL.createObjectURL(photo), blob: photo, detections, error })
+    setBoxes(start)
+    setSelected(null)
+    setLabelling(null)
     setRemoved(new Set())
     setFailed(false)
     setChecking(false)
     if (error) setItems([])
-    else lookUp(detections)
+    else lookUp(start)
+  }
+
+  // Fixing what the detector found. Names change the pantry rows, so they're looked up again;
+  // moving a box only changes the training photo.
+  function relabel(id, label) {
+    const next = boxes.map((b) => (b.id === id ? { ...b, label, fixed: true } : b))
+    setBoxes(next)
+    setLabelling(null)
+    lookUp(next)
+  }
+
+  function removeBox(id) {
+    const next = boxes.filter((b) => b.id !== id)
+    setBoxes(next)
+    setLabelling(null)
+    setSelected(null)
+    if (boxes.find((b) => b.id === id)?.label) lookUp(next)
+  }
+
+  function addBox(box) {
+    const id = `u${nextBoxId.current++}`
+    setBoxes((current) => [
+      ...current,
+      { id, label: null, confidence: 1, alternatives: [], fixed: true, box },
+    ])
+    setSelected(id)
+  }
+
+  function moveBox(id, box) {
+    setBoxes((current) => current.map((b) => (b.id === id ? { ...b, box } : b)))
   }
 
   async function handleCapture(video) {
@@ -176,16 +244,18 @@ export default function AddLooseItems() {
 
   function retake() {
     setShot(null)
+    setBoxes([])
+    setSelected(null)
     setItems(null)
     setLookupFailed(false)
     if (!hasCamera) cameraInput.current?.click()
   }
 
-  function toggle(id) {
+  function toggle(name) {
     setRemoved((current) => {
       const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
       return next
     })
   }
@@ -206,6 +276,11 @@ export default function AddLooseItems() {
         })),
       )
       setPantryItems((current) => (current ? [...current, ...saved] : current))
+      // The checked photo goes to the detector's training set, fixes and all. It carries on in
+      // the background after the screen closes, and a failure doesn't matter to the pantry.
+      if (share) {
+        shareTrainingPhoto({ photo: shot.blob, boxes, detected: shot.detections })
+      }
       // Replace this screen so going back can't add the same haul twice.
       navigate('/app/pantry', { replace: true })
     } catch {
@@ -217,14 +292,42 @@ export default function AddLooseItems() {
   const openCamera = () => cameraInput.current?.click()
   const openUpload = () => uploadInput.current?.click()
 
+  const selectedBox = boxes.find((b) => b.id === selected)
+  const labelled = boxes.find((b) => b.id === labelling)
+
   let body
   if (shot) {
     body = (
       <>
-        <div className="relative w-full overflow-hidden rounded-card bg-neutral-bg">
-          <img src={shot.photo} alt="Your haul photo" className="block h-auto w-full" />
-          <Boxes detections={shot.detections} />
-        </div>
+        <HaulPhotoEditor
+          photo={shot.photo}
+          boxes={boxes}
+          selectedId={selected}
+          onSelect={setSelected}
+          onOpen={setLabelling}
+          onCreate={addBox}
+          onChange={moveBox}
+        />
+        {selectedBox ? (
+          <div className="mt-3 flex flex-col gap-2">
+            <p className="text-sm text-ink-muted">
+              Drag the box or its corners to fit the food.
+              {!selectedBox.label && ' Then choose what it is.'}
+            </p>
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => setLabelling(selectedBox.id)}>
+                {selectedBox.label ? 'Change food' : 'Choose food'}
+              </Button>
+              <Button variant="secondary" onClick={() => setSelected(null)}>
+                Done
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-ink-muted">
+            Wrong name? Tap its box. Missed something? Tap where it is in the photo.
+          </p>
+        )}
 
         {shot.error && (
           <p role="alert" className="mt-4 text-sm text-ink-muted">
@@ -263,7 +366,7 @@ export default function AddLooseItems() {
             </SectionTitle>
             <ul className="flex flex-col gap-2">
               {items.map((item) => {
-                const isRemoved = removed.has(item.id)
+                const isRemoved = removed.has(item.name)
                 const { note, chip } = itemDisplay(item, isRemoved)
                 return (
                   <li key={item.id} className={isRemoved ? 'opacity-50' : undefined}>
@@ -271,7 +374,7 @@ export default function AddLooseItems() {
                       name={displayName(item)}
                       note={note}
                       chip={chip}
-                      onClick={() => toggle(item.id)}
+                      onClick={() => toggle(item.name)}
                     />
                   </li>
                 )
@@ -282,6 +385,12 @@ export default function AddLooseItems() {
         )}
 
         <div className="mt-auto flex flex-col gap-3 pt-8">
+          {share && (
+            <p role="note" className="text-xs text-ink-muted">
+              When you add these, this photo and its boxes help train the grocery detector. You can
+              turn this off on the Profile tab.
+            </p>
+          )}
           {failed && (
             <p role="alert" className="text-sm text-urgent-fg">
               That didn&apos;t save. Check your connection and try again.
@@ -331,6 +440,19 @@ export default function AddLooseItems() {
         subtitle="No receipt? Point your camera down at your groceries to add produce and meat."
       />
       {body}
+
+      <LabelSheet
+        target={
+          labelled && {
+            label: labelled.label,
+            alternatives: labelled.alternatives,
+            isNew: labelled.id.startsWith('u'),
+          }
+        }
+        onPick={(label) => relabel(labelling, label)}
+        onRemove={() => removeBox(labelling)}
+        onClose={() => setLabelling(null)}
+      />
 
       <input
         ref={cameraInput}

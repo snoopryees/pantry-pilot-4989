@@ -6,6 +6,7 @@ import NotifySetting from '../components/NotifySetting'
 import MealSchedule from '../components/MealSchedule'
 import { PageHeader, Screen, SectionTitle } from '../components/Screen'
 import ShoppingTrip from '../components/ShoppingTrip'
+import TrainingSetting from '../components/TrainingSetting'
 import { signOut, useAuth } from '../lib/authContext'
 import { forgetPlan, rulesSummary } from '../lib/household'
 
@@ -109,6 +110,13 @@ export default function Profile() {
           <span id="notifications-title">Notifications</span>
         </SectionTitle>
         <NotifySetting />
+      </section>
+
+      <section aria-labelledby="training-title">
+        <SectionTitle>
+          <span id="training-title">Haul photos</span>
+        </SectionTitle>
+        <TrainingSetting />
       </section>
 
       <Button variant="secondary" className="mt-8" onClick={signOut}>

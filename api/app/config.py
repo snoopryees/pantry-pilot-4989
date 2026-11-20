@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     # Whose "today" decides what's past its best-before date in the daily job.
     notify_timezone: str = "America/Vancouver"
 
+    # Roboflow: with a key, each shared haul photo also goes straight to this project with its
+    # boxes (app/services/roboflow.py). Without one, photos only go to the training_photos table.
+    roboflow_api_key: str = ""
+    roboflow_project: str = "pantry-pilot-groceries"
+
     @property
     def push_enabled(self) -> bool:
         return bool(self.vapid_public_key and self.vapid_private_key)

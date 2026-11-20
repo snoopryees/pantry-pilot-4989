@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -44,8 +44,10 @@ const apiHaul = {
   items: [item('l1', 'Bananas', 1, ['d1']), item('l2', 'Tomatoes', 2, ['d2', 'd3'])],
 }
 
-function stubApi({ failLookup = false } = {}) {
+function stubApi({ failLookup = false, share = false } = {}) {
   const fetchMock = vi.fn(async (url, options) => {
+    if (url.endsWith('/training/settings')) return Response.json({ share, photoCount: 0 })
+    if (url.endsWith('/training/photos')) return Response.json({ id: 'p1' }, { status: 201 })
     if (url.endsWith('/hauls')) {
       return failLookup ? new Response('{}', { status: 500 }) : Response.json(apiHaul)
     }
@@ -67,6 +69,18 @@ const bodyOf = (fetchMock, path) => {
   const call = fetchMock.mock.calls.find(([url]) => url.endsWith(path))
   return call && JSON.parse(call[1].body)
 }
+
+/** The last request to `path`'s JSON body: fixing a name looks the foods up again. */
+const lastBodyOf = (fetchMock, path) => {
+  const call = fetchMock.mock.calls.findLast(([url]) => url.endsWith(path))
+  return call && JSON.parse(call[1].body)
+}
+
+const labelsSent = (fetchMock) => lastBodyOf(fetchMock, '/hauls').detections.map((d) => d.label)
+
+/** The training photo upload's form, or undefined when none was sent. */
+const trainingForm = (fetchMock) =>
+  fetchMock.mock.calls.find(([url]) => url.endsWith('/training/photos'))?.[1].body
 
 async function openScreen() {
   const router = createMemoryRouter(routes, { initialEntries: ['/app/scan/loose'] })
@@ -165,6 +179,121 @@ describe('Add loose items', () => {
     stubApi()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('Found 2 items without a UPC')).toBeInTheDocument()
+  })
+
+  describe('fixing what the detector found', () => {
+    beforeEach(() => {
+      // jsdom lays nothing out, so give the photo a size to tap on.
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        width: 400,
+        height: 300,
+        right: 400,
+        bottom: 300,
+        x: 0,
+        y: 0,
+      })
+    })
+
+    it('renames a box from the most likely foods and looks the foods up again', async () => {
+      const user = userEvent.setup()
+      const fetchMock = stubApi()
+      await uploadPhoto(user)
+      await screen.findByText('Found 2 items without a UPC')
+
+      await user.click(screen.getByRole('button', { name: /^Banana\. Tap to change/ }))
+      const sheet = screen.getByRole('dialog', { name: 'What is this?' })
+      expect(sheet).toHaveTextContent('The detector said Banana.')
+      await user.click(within(sheet).getByRole('button', { name: 'Mango' }))
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByText('Mango')).toBeInTheDocument() // the box's new caption
+      await waitFor(() => expect(labelsSent(fetchMock)).toEqual(['mango', 'tomato', 'tomato']))
+    })
+
+    it('offers every other food in a dropdown', async () => {
+      const user = userEvent.setup()
+      const fetchMock = stubApi()
+      await uploadPhoto(user)
+      await screen.findByText('Found 2 items without a UPC')
+
+      await user.click(screen.getByRole('button', { name: /^Banana\. Tap to change/ }))
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Something else' }), 'garlic')
+
+      await waitFor(() => expect(labelsSent(fetchMock)).toContain('garlic'))
+    })
+
+    it('removes a box that is not a food on the list', async () => {
+      const user = userEvent.setup()
+      const fetchMock = stubApi()
+      await uploadPhoto(user)
+      await screen.findByText('Found 2 items without a UPC')
+
+      await user.click(screen.getByRole('button', { name: /^Banana\. Tap to change/ }))
+      await user.click(screen.getByRole('button', { name: 'Wrong: not a food on the list' }))
+
+      expect(screen.queryByText('banana 0.94')).not.toBeInTheDocument()
+      await waitFor(() => expect(labelsSent(fetchMock)).toEqual(['tomato', 'tomato']))
+    })
+
+    it('draws a box where a food was missed and names it', async () => {
+      const user = userEvent.setup()
+      const fetchMock = stubApi()
+      await uploadPhoto(user)
+      await screen.findByText('Found 2 items without a UPC')
+
+      await user.click(screen.getByRole('img', { name: 'Your haul photo' }))
+      expect(screen.getByRole('button', { name: /^New box/ })).toBeInTheDocument()
+      expect(screen.getByText(/Drag the box or its corners/)).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Choose food' }))
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Food' }), 'lemon')
+
+      await waitFor(() => expect(labelsSent(fetchMock)).toContain('lemon'))
+      expect(screen.getByRole('button', { name: /^Lemon\. Tap to change/ })).toBeInTheDocument()
+    })
+
+    it('shares the photo with the fixed boxes when the items are added', async () => {
+      const user = userEvent.setup()
+      const fetchMock = stubApi({ share: true })
+      await uploadPhoto(user)
+      await screen.findByText('Found 2 items without a UPC')
+      expect(screen.getByRole('note')).toHaveTextContent('help train the grocery detector')
+
+      await user.click(screen.getByRole('button', { name: /^Banana\. Tap to change/ }))
+      await user.click(screen.getByRole('button', { name: 'Mango' }))
+      await waitFor(() => expect(labelsSent(fetchMock)).toContain('mango'))
+      await user.click(screen.getByRole('button', { name: 'Add 2 items to pantry' }))
+
+      await screen.findByRole('heading', { name: 'Pantry' })
+      await waitFor(() => expect(trainingForm(fetchMock)).toBeDefined())
+      const form = trainingForm(fetchMock)
+      const labels = JSON.parse(form.get('labels'))
+      const detected = JSON.parse(form.get('detected'))
+      expect(labels.map((b) => b.label)).toEqual(['mango', 'tomato', 'tomato'])
+      expect(detected.map((b) => b.label)).toEqual(['banana', 'tomato', 'tomato'])
+      expect(labels[0]).toEqual({
+        label: 'mango',
+        x: 0.1,
+        y: 0.2,
+        w: expect.closeTo(0.3),
+        h: expect.closeTo(0.4),
+      })
+      expect(form.get('image')).toBeInstanceOf(Blob)
+    })
+
+    it('keeps the photo on the phone when sharing is off', async () => {
+      const user = userEvent.setup()
+      const fetchMock = stubApi({ share: false })
+      await uploadPhoto(user)
+      await screen.findByText('Found 2 items without a UPC')
+      expect(screen.queryByRole('note')).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Add 2 items to pantry' }))
+      await screen.findByRole('heading', { name: 'Pantry' })
+      expect(trainingForm(fetchMock)).toBeUndefined()
+    })
   })
 
   describe('with a live camera', () => {
