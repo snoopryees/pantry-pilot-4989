@@ -12,7 +12,8 @@ export default function BottomSheet({ open, onClose, labelledBy, children }) {
   if (!open) return null
 
   return (
-    <div className="fixed inset-0 z-30 flex items-end justify-center">
+    // Above the "receipt ready" banner (z-30), which otherwise sat on the sheet's Save button.
+    <div className="fixed inset-0 z-40 flex items-end justify-center">
       <button
         type="button"
         aria-label="Close"

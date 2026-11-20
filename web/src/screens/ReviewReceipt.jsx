@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
-import { api } from '../api/client'
+import { api, isoDate } from '../api/client'
 import BottomSheet from '../components/BottomSheet'
 import Button from '../components/Button'
 import ItemRow from '../components/ItemRow'
@@ -25,7 +25,7 @@ function lineDisplay(line, purchasedOn) {
   if (line.removed)
     return { note: "Won't be added", chip: { variant: 'neutral', label: 'Left off' } }
   if (needsName(line)) return { note: line.note, chip: { variant: 'neutral', label: 'Name it' } }
-  if (line.review === 'date')
+  if (line.review === 'date' && !line.dated)
     return { note: line.note, chip: { variant: 'urgent', label: 'Add date' } }
 
   const where = capitalize(line.storage)
@@ -36,7 +36,11 @@ function lineDisplay(line, purchasedOn) {
   const days = daysUntil(line.bestBefore)
   const amount = formatAmount(line.quantity, line.unit)
   return {
-    note: [where, amount, `est. best-before ${formatShortDate(line.bestBefore)}`]
+    note: [
+      where,
+      amount,
+      `${line.dated ? 'best-before' : 'est. best-before'} ${formatShortDate(line.bestBefore)}`,
+    ]
       .filter(Boolean)
       .join(' · '),
     chip: { variant: expiryVariant(days), label: expiryLabel(days) },
@@ -45,7 +49,7 @@ function lineDisplay(line, purchasedOn) {
 
 function lookSummary(lines) {
   const toName = lines.filter((l) => needsName(l) && !l.removed).length
-  const spoilFast = lines.filter((l) => l.review === 'date' && !l.removed).length
+  const spoilFast = lines.filter((l) => l.review === 'date' && !l.dated && !l.removed).length
   const parts = []
   // A name to check is a guess from the receipt's short name, or one that couldn't be read.
   if (toName) {
@@ -53,19 +57,36 @@ function lookSummary(lines) {
       plural(toName, '1 name to check', `${toName} names to check`) + '. Tap one to confirm it.',
     )
   }
-  if (spoilFast)
-    parts.push(plural(spoilFast, '1 item spoils', `${spoilFast} items spoil`) + ' fast.')
+  if (spoilFast) {
+    parts.push(
+      plural(spoilFast, '1 item spoils', `${spoilFast} items spoil`) +
+        ' fast. Tap it to add the package date.',
+    )
+  }
   return { count: toName + spoilFast, detail: parts.join(' ') }
 }
 
-/** Rename a line, or leave it off the pantry. */
-function EditLineSheet({ line, onRename, onToggleRemoved, onClose }) {
+/** "YYYY-MM-DD" from a date input as a local Date (new Date("YYYY-MM-DD") would be UTC). */
+function fromInput(value) {
+  if (!value) return null
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const shiftDays = (date, days) =>
+  date && new Date(date.getFullYear(), date.getMonth(), date.getDate() + days)
+
+/** Rename a line, set its best-before (the package date beats an estimate), or leave it off. */
+function EditLineSheet({ line, onSave, onToggleRemoved, onClose }) {
   // A guessed name ("Vienna sausages") starts filled in, so confirming it is just Save.
   const [name, setName] = useState(line.name === UNKNOWN_ITEM ? '' : line.name)
+  const [bestBefore, setBestBefore] = useState(() => isoDate(line.bestBefore) ?? '')
+  const dateChanged = bestBefore !== (isoDate(line.bestBefore) ?? '')
 
   function submit(e) {
     e.preventDefault()
-    if (name.trim()) onRename(name.trim())
+    if (name.trim()) onSave(name.trim(), dateChanged ? fromInput(bestBefore) : undefined)
   }
 
   return (
@@ -84,6 +105,20 @@ function EditLineSheet({ line, onRename, onToggleRemoved, onClose }) {
             onChange={(e) => setName(e.target.value)}
             className={inputClass}
           />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-medium">
+          Best before
+          <input
+            type="date"
+            value={bestBefore}
+            onChange={(e) => setBestBefore(e.target.value)}
+            className={inputClass}
+          />
+          <span className="font-normal text-ink-muted">
+            {line.review === 'date'
+              ? 'Use the date on the package if it has one.'
+              : 'Our estimate. Change it if the package says otherwise.'}
+          </span>
         </label>
         <Button type="submit" disabled={!name.trim()}>
           Save
@@ -141,6 +176,9 @@ function ReviewLines({ receipt, scanId }) {
   const [editingId, setEditingId] = useState(null)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  // The reader finds the printed date only about half the time; otherwise it's the scan day.
+  const [purchasedOn, setPurchasedOn] = useState(receipt.purchasedOn)
+  const [today] = useState(() => isoDate(new Date()))
 
   const reviewIds = new Set(receipt.needsReview.map((line) => line.id))
   const toAdd = lines.filter((line) => !line.removed && !needsName(line))
@@ -148,24 +186,37 @@ function ReviewLines({ receipt, scanId }) {
   const look = lookSummary(lines)
   const editing = lines.find((line) => line.id === editingId)
 
-  const subtitle = [
-    receipt.store,
-    receipt.purchasedOn && formatShortDate(receipt.purchasedOn),
-    `${receipt.itemsRead} items read`,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const subtitle = [receipt.store, `${receipt.itemsRead} items read`].filter(Boolean).join(' · ')
 
   function updateLine(id, changes) {
     setLines((current) => current.map((line) => (line.id === id ? { ...line, ...changes } : line)))
     setEditingId(null)
   }
 
-  function rename(line, name) {
+  /** `bestBefore` is undefined when the date wasn't touched, null when it was cleared. */
+  function save(line, name, bestBefore) {
     const changes = { name, named: true, removed: false }
-    // A new name can mean a different food, so let the API estimate its date again.
-    if (name !== line.name && receipt.purchasedOn) changes.bestBefore = null
+    if (bestBefore !== undefined) {
+      // The user's date (the package's, usually) is kept as it is, whatever the purchase date.
+      Object.assign(changes, { bestBefore, dated: bestBefore !== null })
+    } else if (name !== line.name && purchasedOn && !line.dated) {
+      // A new name can mean a different food, so let the API estimate its date again.
+      changes.bestBefore = null
+    }
     updateLine(line.id, changes)
+  }
+
+  /** Estimates count from the purchase date, so moving it moves them (not dates the user set). */
+  function changePurchaseDate(value) {
+    const next = fromInput(value)
+    if (!next || !purchasedOn) return
+    const days = Math.round((next - purchasedOn) / DAY_MS)
+    setPurchasedOn(next)
+    setLines((current) =>
+      current.map((line) =>
+        line.dated ? line : { ...line, bestBefore: shiftDays(line.bestBefore, days) },
+      ),
+    )
   }
 
   async function addToPantry() {
@@ -180,8 +231,8 @@ function ReviewLines({ receipt, scanId }) {
           bestBefore: line.bestBefore,
           source: line.source,
           upc: line.upc,
-          purchasedOn: receipt.purchasedOn,
-          note: receipt.purchasedOn ? `bought ${formatShortDate(receipt.purchasedOn)}` : '',
+          purchasedOn,
+          note: purchasedOn ? `bought ${formatShortDate(purchasedOn)}` : '',
           // A weighed line's amount (896 g), when the receipt gave one. The API wants both or neither.
           ...(line.quantity != null && line.unit
             ? { quantity: line.quantity, unit: line.unit }
@@ -201,7 +252,7 @@ function ReviewLines({ receipt, scanId }) {
   }
 
   const row = (line) => {
-    const { note, chip } = lineDisplay(line, receipt.purchasedOn)
+    const { note, chip } = lineDisplay(line, purchasedOn)
     return (
       <li key={line.id} className={line.removed ? 'opacity-50' : undefined}>
         <ItemRow name={line.name} note={note} chip={chip} onClick={() => setEditingId(line.id)} />
@@ -215,6 +266,22 @@ function ReviewLines({ receipt, scanId }) {
     <Screen>
       <BackLink to="/app/scan" />
       <PageHeader title="Review receipt" subtitle={subtitle} />
+
+      {purchasedOn && (
+        <label className="mb-4 flex items-center justify-between gap-3 rounded-card bg-surface px-4 py-3 text-sm">
+          <span>
+            <span className="block font-semibold">Bought on</span>
+            <span className="text-ink-muted">Best-before estimates count from this day.</span>
+          </span>
+          <input
+            type="date"
+            value={isoDate(purchasedOn)}
+            max={today}
+            onChange={(e) => changePurchaseDate(e.target.value)}
+            className="rounded-button border border-line bg-canvas px-3 py-2 text-base text-ink focus:border-primary focus:outline-none"
+          />
+        </label>
+      )}
 
       {receipt.sample && (
         <div role="status" className="mb-4 rounded-card bg-neutral-bg p-4 text-sm">
@@ -276,7 +343,7 @@ function ReviewLines({ receipt, scanId }) {
         <EditLineSheet
           key={editing.id}
           line={editing}
-          onRename={(name) => rename(editing, name)}
+          onSave={(name, bestBefore) => save(editing, name, bestBefore)}
           onToggleRemoved={() => updateLine(editing.id, { removed: !editing.removed })}
           onClose={() => setEditingId(null)}
         />

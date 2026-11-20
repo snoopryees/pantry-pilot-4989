@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -193,7 +193,8 @@ describe('Review receipt', () => {
     stubApi()
     await scanReceipt(userEvent.setup())
 
-    expect(screen.getByText(/^Costco · .* · 3 items read$/)).toBeInTheDocument()
+    expect(screen.getByText('Costco · 3 items read')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Bought on/)).toHaveValue(TODAY)
     expect(screen.getByText('Milk 2%, 4 L')).toBeInTheDocument()
     expect(screen.getByText('Butter')).toBeInTheDocument()
     expect(screen.getByText('1 item needs a quick look')).toBeInTheDocument()
@@ -298,6 +299,79 @@ describe('Guessed names', () => {
     expect(within(sheet).getByLabelText('Name')).toHaveValue('Vienna sausages')
     await user.click(within(sheet).getByRole('button', { name: 'Save' }))
     expect(screen.getByRole('button', { name: 'Add 1 item to pantry' })).toBeEnabled()
+  })
+})
+
+describe('Dates', () => {
+  /** Review receipt for these lines, bought `boughtDaysAgo` days ago. */
+  function openReview(lines, boughtDaysAgo = 0) {
+    const receipt = {
+      store: 'Walmart',
+      purchasedOn: addDays(-boughtDaysAgo),
+      itemsRead: lines.length,
+      needsReview: lines.filter((l) => l.review),
+      matched: lines.filter((l) => !l.review),
+    }
+    const router = createMemoryRouter(routes, {
+      initialEntries: [{ pathname: '/app/scan/review', state: { receipt } }],
+    })
+    render(<RouterProvider router={router} />)
+  }
+
+  it('takes the package date for food that spoils fast, and saves it', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubApi()
+    const wieners = line('r1', 'Wieners', {
+      bestBefore: addDays(2),
+      review: 'date',
+      note: 'Spoils fast. Add the package date?',
+    })
+    openReview([wieners])
+
+    expect(await screen.findByText(/1 item spoils fast/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Wieners/ }))
+    const sheet = screen.getByRole('dialog', { name: 'Edit item' })
+    const date = within(sheet).getByLabelText(/Best before/)
+    expect(date).toHaveValue(isoDate(addDays(2))) // starts at the estimate
+    await user.clear(date)
+    await user.type(date, isoDate(addDays(12)))
+    await user.click(within(sheet).getByRole('button', { name: 'Save' }))
+
+    expect(screen.queryByText(/spoils fast/)).not.toBeInTheDocument()
+    expect(screen.getByText(/^Fridge · best-before /)).toBeInTheDocument() // no longer "est."
+    await user.click(screen.getByRole('button', { name: 'Add 1 item to pantry' }))
+    await screen.findByRole('heading', { name: 'Pantry' })
+    expect(bulkBody(fetchMock)[0].bestBefore).toBe(isoDate(addDays(12)))
+  })
+
+  it('moves the estimates with the purchase date, but not a date the user typed', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubApi()
+    openReview([
+      line('r1', 'Milk', { bestBefore: addDays(7) }),
+      line('r2', 'Wieners', { bestBefore: addDays(5) }),
+    ])
+
+    await user.click(await screen.findByRole('button', { name: /Wieners/ }))
+    const sheet = screen.getByRole('dialog', { name: 'Edit item' })
+    await user.clear(within(sheet).getByLabelText(/Best before/))
+    await user.type(within(sheet).getByLabelText(/Best before/), isoDate(addDays(20)))
+    await user.click(within(sheet).getByRole('button', { name: 'Save' }))
+
+    // The receipt was from 3 days ago, not today: milk bought then has 3 fewer days.
+    // A date picker sends the whole date at once (it can't be emptied: there's always a date).
+    fireEvent.change(screen.getByLabelText(/Bought on/), {
+      target: { value: isoDate(addDays(-3)) },
+    })
+    await user.click(screen.getByRole('button', { name: 'Add 2 items to pantry' }))
+    await screen.findByRole('heading', { name: 'Pantry' })
+
+    const [milk, wieners] = bulkBody(fetchMock)
+    expect(milk).toMatchObject({
+      bestBefore: isoDate(addDays(4)),
+      purchasedOn: isoDate(addDays(-3)),
+    })
+    expect(wieners.bestBefore).toBe(isoDate(addDays(20)))
   })
 })
 
