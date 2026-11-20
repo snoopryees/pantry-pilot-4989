@@ -199,6 +199,46 @@ def test_a_weight_is_only_believed_when_it_matches_the_price(weight, per_kg, pri
     assert receipt_pipeline.weighed_grams(line) == grams
 
 
+@pytest.mark.parametrize(
+    ("size", "amount"),
+    [
+        ("675 g", (675, "g")),
+        ("394 ml", (394, "ml")),
+        ("1.89 L", (1890, "ml")),
+        ("1,5 kg", (1500, "g")),
+        ("12 oz", (340, "g")),  # the PureFoods corned beef
+        ("6 x 355 mL", (2130, "ml")),
+        ("454 g (1 lb)", (454, "g")),
+        ("2 lbs", (907, "g")),
+        ("12 fl oz", (355, "ml")),
+        ("12 eggs", None),  # not a weight or volume
+        ("Family size", None),
+        (None, None),
+    ],
+)
+def test_package_amount_reads_open_food_facts_sizes(size, amount):
+    assert receipt_pipeline.package_amount(size) == amount
+
+
+def test_a_packaged_product_gets_its_size_as_the_amount(asked, monkeypatch):
+    async def lookup(upc, client=None):
+        return {"product_name": "Whole Wheat Bread", "quantity": "675 g"}
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    (bread,) = build([ReadLine("GV WHEAT BRD", "627735266060", "2.48")]).matched
+    assert (bread.quantity, bread.unit) == (675, "g")
+
+
+def test_a_canned_product_goes_in_the_pantry(asked, monkeypatch):
+    async def lookup(upc, client=None):
+        return {"product_name": "Chicken thighs", "categories_tags": ["en:canned-meats"]}
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
+    # The decoder says "fridge" for chicken thighs; the can says otherwise.
+    (line,) = build([ReadLine("CHKN THIGHS", "627735999990", "3.97")]).matched
+    assert line.storage == "pantry"
+
+
 def test_organic_produce_codes_are_known_too():
     assert receipt_pipeline.plu_produce("94011") == ("bananas", "pantry")
     assert receipt_pipeline.plu_produce("4011") == ("bananas", "pantry")

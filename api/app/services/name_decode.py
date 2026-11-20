@@ -25,11 +25,14 @@ For each one, give the plain grocery item a shopper would recognise, in English,
 brand or size (e.g. "GV WHEAT BRD" -> "whole wheat bread", "VIENNA SAUS" -> "vienna sausages",
 "PK BELLIES" -> "pork belly"). Some lines also give the product's name and brand after a dash
 ("BECEL STICKS — Batonnets (Becel)" -> "margarine"); use both, as the product name may be French
-or vague. Say where it's kept at home before opening: "fridge", "freezer"
-or "pantry". Set "food" to false for anything that isn't food or drink for people: pet food and
-treats aren't food ("MB FLVR SML" is Milk-Bone dog biscuits, so "food": false). If you can't
-tell what a name is, set "name" to null rather than guessing, but still set "food" to false
-when you can tell it isn't food.
+or vague. Keep "canned" in the name of anything sold in a can ("PF CORN BF" -> "canned corned
+beef"). Say where it's kept at home before opening: "fridge", "freezer" or "pantry". Cans and
+jars sold off the shelf stay in the pantry until opened, even ones refrigerated after opening
+("CON QUESO — Salsa con queso (Tostitos)" -> "salsa con queso", "pantry"). Set "food" to
+false for anything that isn't food or drink for people: pet food and treats aren't food
+("MB FLVR SML" is Milk-Bone dog biscuits, so "food": false). If you can't tell what a name is,
+set "name" to null rather than guessing, but still set "food" to false when you can tell it
+isn't food.
 
 {names}
 

@@ -21,7 +21,7 @@ import httpx
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
-from app.models import ReceiptLine, ReceiptResult, Source, Storage
+from app.models import ReceiptLine, ReceiptResult, Source, Storage, Unit
 from app.services import product_cache
 from app.services.foodkeeper import estimate_best_before
 from app.services.name_decode import decode_names
@@ -74,6 +74,37 @@ def weighed_grams(line: ReadLine) -> float | None:
     if kg is None or abs(kg * per_kg - _price(line)) > WEIGHT_PRICE_SLACK:
         return None
     return round(kg * 1000)
+
+
+# Open Food Facts' package size: "675 g", "1.89 L", "12 oz", "6 x 355 mL", "454 g (1 lb)".
+_SIZE = re.compile(
+    r"(?:(\d+)\s*[x×]\s*)?(\d+(?:[.,]\d+)?)\s*(kg|mg|g|ml|cl|dl|lbs?|l|fl\.?\s*oz|oz)(?![a-z])",
+    re.I,
+)
+_PER_UNIT: dict[str, tuple[float, Unit]] = {
+    "kg": (1000, "g"),
+    "g": (1, "g"),
+    "mg": (0.001, "g"),
+    "lb": (453.592, "g"),
+    "lbs": (453.592, "g"),
+    "oz": (28.3495, "g"),
+    "l": (1000, "ml"),
+    "dl": (100, "ml"),
+    "cl": (10, "ml"),
+    "ml": (1, "ml"),
+    "floz": (29.5735, "ml"),
+}
+
+
+def package_amount(size: str | None) -> tuple[float, Unit] | None:
+    """A packaged product's amount from its Open Food Facts size, in g or ml, or None when the
+    size isn't a weight or volume ("12 eggs", "Family size")."""
+    found = _SIZE.search(size or "")
+    if not found:
+        return None
+    per, unit = _PER_UNIT[re.sub(r"[\s.]", "", found[3].lower())]
+    amount = int(found[1] or 1) * float(found[2].replace(",", ".")) * per
+    return (round(amount), unit) if amount >= 1 else None
 
 
 def purchase_date(printed: date | None, today: date) -> date:
@@ -155,8 +186,8 @@ def _describe(line: ReadLine, product: dict | None) -> str:
     return f"{line.name} — {product['product_name']}{brand}"
 
 
-def _frozen(product: dict | None) -> bool:
-    return any("frozen" in tag for tag in (product or {}).get("categories_tags") or [])
+def _categorised(product: dict | None, word: str) -> bool:
+    return any(word in tag for tag in (product or {}).get("categories_tags") or [])
 
 
 def _price(line: ReadLine) -> float:
@@ -202,8 +233,10 @@ async def build_receipt(
         if product is None and guess is None and _price(line) <= JUNK_PRICE:
             continue  # a few cents and unreadable: a misread deposit or fee line (BC IMPPOSIT)
         storage: Storage = guess.storage if guess else "pantry"
-        if _frozen(product):
+        if _categorised(product, "frozen"):
             storage = "freezer"  # sold frozen: an LLM guess of "pantry" is wrong for these
+        elif _categorised(product, "canned"):
+            storage = "pantry"  # a can keeps on the shelf until it's opened
         source: Source = "plu" if code and code.kind == "plu" else "upc"
         upc = code.value if code else None
         produce = plu_produce(code.value) if source == "plu" else None
@@ -228,7 +261,10 @@ async def build_receipt(
         best_before = estimate_best_before(bought, storage, name=name, categories=categories)
         if review is None and best_before - today <= SPOILS_WITHIN:
             review, note = "date", SPOILS_FAST
+        # The weight printed on a weighed line, else the package size of a known product.
         grams = weighed_grams(line)
+        size = (product or {}).get("quantity")
+        amount = (grams, "g") if grams is not None else package_amount(size)
         receipt_line = ReceiptLine(
             id=f"r{i}",
             name=name[:1].upper() + name[1:],
@@ -238,8 +274,8 @@ async def build_receipt(
             upc=upc,
             note=note,
             review=review,
-            quantity=grams,
-            unit="g" if grams is not None else None,
+            quantity=amount[0] if amount else None,
+            unit=amount[1] if amount else None,
         )
         (needs_review if review else matched).append(receipt_line)
 

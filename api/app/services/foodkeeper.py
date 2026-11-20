@@ -51,6 +51,9 @@ _QUALIFIERS = set(
     words("canned cooked dried dry frozen homemade instant jarred pickled powdered roasted smoked")
     + words("shelf shredded stable uncooked")
 )
+_EXAMPLES = re.compile(r"\betc\b", re.I)
+_CANNED = frozenset(words("canned tinned"))
+_CANNED_GOODS = frozenset(words("canned goods"))  # the name of FoodKeeper's two canned goods
 # Where an item is kept already tells us these, even if its name doesn't say so.
 _IMPLIED_BY_STORAGE: dict[Storage, frozenset[str]] = {
     "fridge": frozenset(),
@@ -84,6 +87,9 @@ class _Product(NamedTuple):
     names: list[frozenset[str]]
     subtitle: frozenset[str]
     keywords: list[frozenset[str]]
+    # A subtitle ending in "etc." lists examples ("shredded; cheddar, mozzarella, etc."), so an
+    # item that names none of them can still be this product; "(parmesan; shredded)" can't.
+    examples: bool = False
 
 
 def _word_set(text: str) -> frozenset[str]:
@@ -111,6 +117,7 @@ def _products() -> list[_Product]:
                 names=[first, *(part for part in others if not part <= _GENERIC_KEYWORDS)],
                 subtitle=_word_set(subtitle),
                 keywords=[_word_set(part) for part in str(row.get("Keywords") or "").split(",")],
+                examples=bool(_EXAMPLES.search(subtitle)),
             )
         )
     return products
@@ -183,7 +190,7 @@ def _score(product: _Product, query: frozenset[str], implied: frozenset[str]) ->
         30 * len(explained)
         + (20 if names else 0)
         + 5 * len((product.subtitle & known) - _GENERIC_KEYWORDS)
-        - len(product.subtitle - known)
+        - (0 if product.examples else len(product.subtitle - known))
         - 40 * len((_QUALIFIERS & (product.subtitle | name_words)) - known)
     )
 
@@ -199,13 +206,34 @@ def _best_match(
     return min(scored)[2:] if scored else None
 
 
+def _is_canned(product: _Product) -> bool:
+    return bool(_CANNED & (frozenset().union(*product.names, *product.keywords) | product.subtitle))
+
+
+def _canned_goods(query: frozenset[str], opened: bool) -> tuple[_Product, ShelfLife] | None:
+    """FoodKeeper's low- or high-acid canned goods, whichever's examples the item's name shares
+    more words with ("canned corn" is low acid, "canned tomatoes" high). With no clue, the
+    shorter time (high acid), as best-before guidance should err early."""
+    found = []
+    for product in _products():
+        if product.names[0] == _CANNED_GOODS and (life := _guidance(product, "pantry", opened)):
+            found.append((-len(product.subtitle & query), life.days or 0, product, life))
+    return min(found)[2:] if found else None
+
+
 def _find(
     name: str, storage: Storage, opened: bool, categories: list[str] | None
 ) -> tuple[_Product, ShelfLife] | None:
     """Match by name, then by Open Food Facts categories, most specific first."""
     if not DATA_PATH.exists():
         return None
-    if match := _best_match(_word_set(name), storage, opened):
+    query = _word_set(name)
+    match = _best_match(query, storage, opened)
+    if storage == "pantry" and query & _CANNED and not (match and _is_canned(match[0])):
+        # "Canned corn" matched corn tortillas and "canned beans" coffee beans: it's the can that
+        # sets how long these keep, so use FoodKeeper's canned goods.
+        match = _canned_goods(query, opened) or match
+    if match:
         return match
     for tag in reversed(categories or []):
         if match := _best_match(_word_set(tag.partition(":")[2] or tag), storage, opened):

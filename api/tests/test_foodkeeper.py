@@ -32,6 +32,16 @@ BOUGHT = date(2026, 11, 1)
         ("Cheddar cheese", "fridge", "Cheese (hard", 180),
         ("Soy sauce", "pantry", "Soy sauce", 1095),
         ("Sourdough bread", "pantry", "Commercial bread products", 16),
+        # "etc." lists examples, so any shredded cheese is this one, not "(parmesan; shredded)".
+        ("Shredded three cheese blend", "fridge", "Cheese (shredded; cheddar", 30),
+        ("Shredded parmesan", "fridge", "Cheese (parmesan", 360),
+        ("Salsa con queso", "pantry", "Salsa (picante", 365),
+        # Canned food keeps for as long as the can does, not like the fresh food it matches.
+        ("Canned corn", "pantry", "Canned goods (low acid", 1277),  # was corn tortillas
+        ("Canned beans", "pantry", "Canned goods (low acid", 1277),  # was coffee beans
+        ("Canned tomatoes", "pantry", "Canned goods (high acid", 450),  # was fresh, 7 days
+        ("Canned corned beef", "pantry", "Canned goods (high acid", 450),  # no clue: the shorter
+        ("Canned tuna", "pantry", "Tuna (canned)", 1095),  # FoodKeeper's own canned entry wins
     ],
 )
 def test_matches_food_names_to_products(name, storage, product, days):
