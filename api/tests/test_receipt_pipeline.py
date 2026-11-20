@@ -239,6 +239,15 @@ def test_a_canned_product_goes_in_the_pantry(asked, monkeypatch):
     assert line.storage == "pantry"
 
 
+def test_food_named_frozen_goes_in_the_freezer(asked, monkeypatch):
+    async def decode(names):
+        return [DecodedName(name="frozen corn", storage="pantry", food=True) for _ in names]
+
+    monkeypatch.setattr(receipt_pipeline, "decode_names", decode)
+    (corn,) = build([ReadLine("GV CORN", "681131799590", "1.37")]).needs_review
+    assert corn.storage == "freezer"
+
+
 def test_organic_produce_codes_are_known_too():
     assert receipt_pipeline.plu_produce("94011") == ("bananas", "pantry")
     assert receipt_pipeline.plu_produce("4011") == ("bananas", "pantry")

@@ -58,6 +58,7 @@ def plu_produce(code: str) -> tuple[str, Storage] | None:
     return table.get(code)
 
 
+_FROZEN_NAME = re.compile(r"\bfrozen\b", re.I)
 _KG = re.compile(r"(\d+[.,]\d+)\s*kg", re.I)
 WEIGHT_PRICE_SLACK = 0.02  # tills round kg × $/kg their own way (0.249 × 13.19 printed as 3.29)
 
@@ -257,6 +258,8 @@ async def build_receipt(
                 if code and code.kind == "barcode"
                 else "Couldn't tell what this is"
             )
+        if _FROZEN_NAME.search(name):
+            storage = "freezer"  # the LLM named "GV CORN" frozen corn but kept it in the pantry
         categories = (product or {}).get("categories_tags")
         best_before = estimate_best_before(bought, storage, name=name, categories=categories)
         if review is None and best_before - today <= SPOILS_WITHIN:
