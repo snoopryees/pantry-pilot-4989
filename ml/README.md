@@ -35,7 +35,7 @@ The detector is **YOLO26n** (Ultralytics 8.4+). The app only reads YOLO26 models
    python grocery_detector/merge_datasets.py             # writes data/grocery/
    ```
    Photos with a class it doesn't recognise are skipped (training on them without that box would teach the model the food is background). For each one `--inspect` lists, add the suggested name to `names:` in data.yaml, or the source name to `SYNONYMS` (another name for a class we have) or `DROP` (not food) in the script. A new class in data.yaml also needs a line in `LABELS` (`api/app/services/haul.py`) and `web/src/data/haulFoods.js`, or the app ignores it.
-4. Train. On a laptop CPU this takes days, so use a GPU: **[grocery_detector/train_colab.ipynb](grocery_detector/train_colab.ipynb)** runs steps 1–4 on Google Colab's free T4 (upload it at colab.research.google.com → File → Upload notebook) and saves the dataset and checkpoints to your Google Drive. It needs two Colab secrets: `ROBOFLOW_API_KEY` and a read-only `GITHUB_TOKEN` (the repo is private). On a machine with its own GPU:
+4. Train. On a laptop CPU this takes days, so use a GPU: **[grocery_detector/train_colab.ipynb](grocery_detector/train_colab.ipynb)** runs steps 1–4 on Google Colab's free T4 (upload it at colab.research.google.com → File → Upload notebook) and saves the dataset and checkpoints to your Google Drive. Its `USE_COCO` switch adds the COCO photos, `START_FROM = "previous"` carries on from your newest `best.pt` on Drive instead of starting over, and cell 9 compares the new model with the one it started from. It needs two Colab secrets: `ROBOFLOW_API_KEY` and a read-only `GITHUB_TOKEN` (the repo is private). On a machine with its own GPU:
    ```bash
    python grocery_detector/train.py --epochs 50
    ```
