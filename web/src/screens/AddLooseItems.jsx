@@ -10,6 +10,8 @@ import { BackLink, PageHeader, Screen, SectionTitle } from '../components/Screen
 import { captureFrame, detectFile, DetectorUnavailable } from '../lib/detector'
 import { daysUntil, expiryLabel, expiryVariant, formatShortDate } from '../lib/expiry'
 import { cameraSupported, useCamera, useLiveDetections } from '../lib/useCamera'
+import { estimateBox, photoPixels } from '../lib/estimateBox'
+import { foodName } from '../lib/foodCandidates'
 import { shareTrainingPhoto } from '../lib/trainingPhoto'
 import { setPantryItems } from '../lib/usePantry'
 
@@ -58,6 +60,15 @@ function EmptyFrame({ children }) {
 const CAMERA_PROBLEM = {
   denied: 'Camera access is blocked. Allow it in your browser settings, or use a photo instead.',
   error: "We couldn't start the camera. Use a photo instead.",
+}
+
+// What the toolbar says about a box drawn by a tap, by how its size was guessed.
+const ESTIMATE_NOTE = {
+  detector: (box) =>
+    box.label || box.alternatives.length === 0
+      ? 'Box from the detector’s weaker guesses. '
+      : `The detector wasn’t sure, but it might be ${foodName(box.alternatives[0])}. `,
+  colour: () => 'Box guessed from the colour around your tap. ',
 }
 
 const DETECTOR_BADGE = {
@@ -146,6 +157,8 @@ export default function AddLooseItems() {
   const [failed, setFailed] = useState(false)
   const [share, setShare] = useState(false) // send the checked photo to the training set
   const nextBoxId = useRef(1)
+  const pixels = useRef(null) // the photo's pixels, small, once read (lib/estimateBox.js)
+  const shown = useRef(null) // the photo they belong to
 
   useEffect(() => {
     let active = true
@@ -183,13 +196,19 @@ export default function AddLooseItems() {
     }
   }
 
-  function show({ photo, detections, error }) {
+  function show({ photo, detections, hints = [], error }) {
     const start = detections.map((d) => ({
       ...d,
       alternatives: d.alternatives ?? [],
       fixed: false,
     }))
-    setShot({ photo: URL.createObjectURL(photo), blob: photo, detections, error })
+    setShot({ photo: URL.createObjectURL(photo), blob: photo, detections, hints, error })
+    // A small copy of the photo's pixels, for estimating a box where the user taps.
+    pixels.current = null
+    photoPixels(photo).then((read) => {
+      if (shown.current === photo) pixels.current = read
+    })
+    shown.current = photo
     setBoxes(start)
     setSelected(null)
     setLabelling(null)
@@ -217,11 +236,26 @@ export default function AddLooseItems() {
     if (boxes.find((b) => b.id === id)?.label) lookUp(next)
   }
 
-  function addBox(box) {
+  /** A tap where a food was missed: a box estimated around it, or `square` when there's no guess. */
+  function addBox(square, point) {
     const id = `u${nextBoxId.current++}`
+    const guess = estimateBox({
+      point,
+      hints: shot?.hints,
+      pixels: pixels.current,
+      existing: boxes.map((b) => b.box),
+    })
     setBoxes((current) => [
       ...current,
-      { id, label: null, confidence: 1, alternatives: [], fixed: true, box },
+      {
+        id,
+        label: null,
+        confidence: 1,
+        alternatives: guess?.labels ?? [],
+        fixed: true,
+        estimated: guess?.from ?? null,
+        box: guess?.box ?? square,
+      },
     ])
     setSelected(id)
   }
@@ -311,6 +345,7 @@ export default function AddLooseItems() {
         {selectedBox ? (
           <div className="mt-3 flex flex-col gap-2">
             <p className="text-sm text-ink-muted">
+              {ESTIMATE_NOTE[selectedBox.estimated]?.(selectedBox)}
               Drag the box or its corners to fit the food.
               {!selectedBox.label && ' Then choose what it is.'}
             </p>

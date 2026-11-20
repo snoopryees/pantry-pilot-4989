@@ -254,6 +254,33 @@ describe('Add loose items', () => {
       expect(screen.getByRole('button', { name: /^Lemon\. Tap to change/ })).toBeInTheDocument()
     })
 
+    it("sizes a tapped box from the detector's weaker guesses and offers their names", async () => {
+      const user = userEvent.setup()
+      const hint = { x: 0, y: 0, w: 0.25, h: 0.3 } // the tap lands at the photo's corner
+      detector.detectFile.mockImplementation(async (file) => ({
+        photo: file,
+        detections: found,
+        hints: [{ label: 'lemon', confidence: 0.2, alternatives: ['lime'], box: hint }],
+      }))
+      stubApi()
+      await uploadPhoto(user)
+      await screen.findByText('Found 2 items without a UPC')
+
+      await user.click(screen.getByRole('img', { name: 'Your haul photo' }))
+      const drawn = screen.getByRole('button', { name: /^New box/ })
+      expect(drawn.style.width).toBe('25%')
+      expect(drawn.style.height).toBe('30%')
+      expect(screen.getByText(/might be Lemon/)).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Choose food' }))
+      const likely = screen.getByRole('list', { name: 'Most likely' })
+      expect(
+        within(likely)
+          .getAllByRole('button')
+          .map((b) => b.textContent),
+      ).toEqual(['Lemon', 'Lime'])
+    })
+
     it('shares the photo with the fixed boxes when the items are added', async () => {
       const user = userEvent.setup()
       const fetchMock = stubApi({ share: true })

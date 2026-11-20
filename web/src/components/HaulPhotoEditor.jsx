@@ -84,7 +84,8 @@ export default function HaulPhotoEditor({
     if (selectedId) return onSelect(null)
     const point = pointAt(e)
     const rect = frame.current.getBoundingClientRect()
-    if (point) onCreate(newBoxAt(point.x, point.y, rect.width / rect.height))
+    // A standard square there, which the screen may swap for a box estimated around the food.
+    if (point) onCreate(newBoxAt(point.x, point.y, rect.width / rect.height), point)
   }
 
   function onBoxClick(e, item) {

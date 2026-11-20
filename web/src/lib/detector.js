@@ -11,6 +11,9 @@ import { decode, INPUT_SIZE, letterbox, PAD_GREY, toInput } from './yolo'
 const MODEL_URL = import.meta.env.VITE_DETECTOR_MODEL ?? '/models/grocery.onnx'
 const LABELS_URL = MODEL_URL.replace(/\.onnx$/, '.labels.json')
 const MIN_CONFIDENCE = 0.35
+// Below MIN_CONFIDENCE but above this, a find is kept as a hint: not shown, but when the user
+// taps where a food was missed, a hint there gives the new box its shape and a likely name.
+const HINT_CONFIDENCE = 0.05
 
 /** The model files aren't there (not exported yet) or can't run on this device. */
 export class DetectorUnavailable extends Error {}
@@ -51,11 +54,11 @@ const sizeOf = (source) => ({
 })
 
 /**
- * Find foods in a video frame, image or canvas.
+ * Find foods in a video frame, image or canvas. `minConfidence` lowers the bar (for hints).
  * @returns {Promise<{ label: string, confidence: number, box: { x: number, y: number, w: number, h: number } }[]>}
  *   boxes as fractions of the source's width and height, only foods in FOOD_LABELS.
  */
-export function detect(source) {
+export function detect(source, { minConfidence = MIN_CONFIDENCE } = {}) {
   const run = queue.then(async () => {
     const { ort, session, labels } = await loadDetector()
     const { w, h } = sizeOf(source)
@@ -77,7 +80,7 @@ export function detect(source) {
     const output = outputs[session.outputNames[0]]
     try {
       const data = await output.getData()
-      const found = decode(data, output.dims, labels, fit, w, h, MIN_CONFIDENCE)
+      const found = decode(data, output.dims, labels, fit, w, h, minConfidence)
       return found.filter((d) => FOOD_LABELS.has(d.label))
     } catch (err) {
       // The wrong kind of model (e.g. an old YOLO11 export): not set up, as far as the user goes.
@@ -94,9 +97,18 @@ export function detect(source) {
 
 const withIds = (found) => found.map((d, i) => ({ id: `d${i + 1}`, ...d }))
 
+/** One run, split into what's shown (`detections`) and what's kept for taps (`hints`). */
+async function detectWithHints(source) {
+  const all = await detect(source, { minConfidence: HINT_CONFIDENCE })
+  return {
+    detections: withIds(all.filter((d) => d.confidence >= MIN_CONFIDENCE)),
+    hints: all.filter((d) => d.confidence < MIN_CONFIDENCE),
+  }
+}
+
 /**
  * Freeze the current camera frame at full resolution and detect on it.
- * @returns {Promise<{ photo: Blob, detections: object[], error?: Error }>}
+ * @returns {Promise<{ photo: Blob, detections: object[], hints?: object[], error?: Error }>}
  */
 export async function captureFrame(video) {
   const still = document.createElement('canvas')
@@ -105,7 +117,7 @@ export async function captureFrame(video) {
   still.getContext('2d').drawImage(video, 0, 0)
   const photo = await new Promise((resolve) => still.toBlob(resolve, 'image/jpeg', 0.9))
   try {
-    return { photo, detections: withIds(await detect(still)) }
+    return { photo, ...(await detectWithHints(still)) }
   } catch (error) {
     return { photo, detections: [], error }
   }
@@ -118,7 +130,7 @@ export async function detectFile(file) {
     const image = new Image()
     image.src = url
     await image.decode()
-    return { photo: file, detections: withIds(await detect(image)) }
+    return { photo: file, ...(await detectWithHints(image)) }
   } catch (error) {
     return { photo: file, detections: [], error }
   } finally {
