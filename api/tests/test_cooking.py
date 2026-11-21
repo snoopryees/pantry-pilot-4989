@@ -1,9 +1,11 @@
 """Finished cooking: reading TheMealDB's measures, and taking what a meal used out of the pantry."""
 
+import json
 from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 
 from app.agents import graph
 from app.main import app
@@ -212,3 +214,76 @@ def test_someone_elses_item_cant_be_cooked():
     assert (
         client.post("/pantry/cook/preview", json={"ingredients": [{"name": "rice"}]}).json() == []
     )
+
+
+# --- Amounts for the meals the LLM plans ---
+
+
+def llm_plan(monkeypatch, **meal) -> list[str]:
+    prompts: list[str] = []
+
+    class LLM:
+        def invoke(self, prompt):
+            prompts.append(prompt)
+            reply = {
+                "meals": [
+                    {
+                        "day": 0,
+                        "meal": "dinner",
+                        "title": "Spinach omelette",
+                        "ingredients": ["Spinach", "eggs"],
+                        **meal,
+                    }
+                ],
+                "groceries": [],
+            }
+            return AIMessage(content=json.dumps(reply))
+
+    monkeypatch.setattr(graph, "get_llm", LLM)
+    return prompts
+
+
+PANTRY = [
+    {"id": "1", "name": "Spinach", "storage": "fridge", "best_before": TODAY},
+    {"id": "2", "name": "Eggs", "storage": "fridge", "best_before": TODAY + timedelta(days=5)},
+]
+
+
+def tonight_only() -> list[list[str]]:
+    days = [[] for _ in range(7)]
+    days[TODAY.weekday()] = ["dinner"]
+    return days
+
+
+def test_the_llm_is_asked_for_measures(monkeypatch):
+    prompts = llm_plan(monkeypatch)
+
+    graph.run_planner(PANTRY, schedule=tonight_only())
+
+    assert '"measures" says how much of each ingredient' in prompts[0]
+
+
+def test_an_llm_meal_carries_its_measures_as_amounts(monkeypatch):
+    llm_plan(monkeypatch, measures={"spinach": "200 g", "Eggs": "3", "salt": "a pinch"})
+
+    plan = graph.run_planner(PANTRY, schedule=tonight_only())
+
+    amounts = [(a.name, a.text, a.quantity, a.unit) for a in plan.meals[0].amounts]
+    assert amounts == [("Spinach", "200 g", 200, "g"), ("eggs", "3", 3, "count")]
+
+
+def test_measures_sent_as_a_list_follow_the_ingredients(monkeypatch):
+    llm_plan(monkeypatch, measures=["150 g", 2])
+
+    plan = graph.run_planner(PANTRY, schedule=tonight_only())
+
+    assert [(a.text, a.unit) for a in plan.meals[0].amounts] == [("150 g", "g"), ("2", "count")]
+
+
+def test_odd_measures_never_spoil_the_reply(monkeypatch):
+    prompts = llm_plan(monkeypatch, measures="lots")
+
+    plan = graph.run_planner(PANTRY, schedule=tonight_only())
+
+    assert len(prompts) == 1  # not retried
+    assert plan.meals[0].amounts == []

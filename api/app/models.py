@@ -277,7 +277,7 @@ class Meal(ApiModel):
     # Other recipes for the same slot, best first, shown in the swipe deck when this one is
     # skipped. Only meals given a recipe have them; each has none of its own.
     alternatives: list["Meal"] = []
-    amounts: list[IngredientAmount] = []  # from TheMealDB's measures; none for the AI's meals
+    amounts: list[IngredientAmount] = []  # from TheMealDB's measures, or the AI's own
 
 
 class CookIngredient(ApiModel):

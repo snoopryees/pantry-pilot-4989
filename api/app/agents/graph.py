@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, ValidationError, field_validator, model_validator
 
 from app.agents.critic_rules import (
     STAPLE_NAMES,
@@ -100,8 +100,30 @@ class DraftMeal(BaseModel):
     recipe_id: str | None = None  # set in code for a meal given a recipe (recipe_assign)
     steps: list[str] = []  # short method, used when the meal isn't from an offered recipe
     alternative: "DraftMeal | None" = None  # another idea for the same slot, if it's skipped
+    # How much of each ingredient ("200 g", "2", "1 tbsp"), keyed by the ingredient as written.
+    measures: dict[str, str] = {}
 
     _clean_names = field_validator("ingredients", "uses")(_without_prompt_note)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _tidy_measures(cls, data):
+        """Measures are a nice-to-have, so a reply never fails over them: a list is matched to the
+        ingredients in order, numbers become text, and anything else is dropped."""
+        if not isinstance(data, dict) or "measures" not in data:
+            return data
+        measures = data["measures"]
+        if isinstance(measures, list):
+            names = data.get("ingredients") or []
+            measures = dict(zip(names, measures, strict=False))
+        if not isinstance(measures, dict):
+            measures = {}
+        tidy = {
+            str(name): str(text).strip()
+            for name, text in measures.items()
+            if isinstance(text, (str, int, float)) and str(text).strip()
+        }
+        return {**data, "measures": tidy}
 
 
 class DraftGrocery(BaseModel):
@@ -265,9 +287,13 @@ Rules:
 - Every ingredient must be either a pantry item or listed in "groceries". A pantry item's name
   is the text before the brackets: write "Chicken thighs", not "Chicken thighs (fridge, ...)".
 - "uses" lists the pantry item names (exact) that the meal uses up.
+- "measures" says how much of each ingredient one meal for the household uses, keyed by the
+  ingredient exactly as written in "ingredients": grams for solid food ("200 g"), ml for liquids
+  ("250 ml"), or a count for things bought whole ("2"), since that's how the pantry counts them.
+  Leave out anything used only to taste.
 - Give every meal one "alternative": a different meal for the same slot, in the same shape
-  ("title", "ingredients", "uses", "steps") and keeping to the same rules, offered if the
-  household skips the first. Make it need as little shopping as possible.
+  ("title", "ingredients", "measures", "uses", "steps") and keeping to the same rules, offered if
+  the household skips the first. Make it need as little shopping as possible.
 - "groceries" is the shopping list for the meals you invent (the app lists what recipes need).
   Keep it short: only things the household must buy. Choose
   groceries that help cook the soonest-expiring pantry food into better meals. For each grocery,
@@ -318,9 +344,10 @@ Rules:
 
     prompt += """
 Reply with compact JSON only (no indentation, no other text), in exactly this shape:
-{"meals": [{"day": 0, "meal": "dinner", "title": "...", "ingredients": ["..."], "uses": ["..."],
-            "steps": ["..."], "alternative": {"title": "...", "ingredients": ["..."],
-            "uses": ["..."], "steps": ["..."]}}],
+{"meals": [{"day": 0, "meal": "dinner", "title": "...", "ingredients": ["..."],
+            "measures": {"...": "..."}, "uses": ["..."], "steps": ["..."],
+            "alternative": {"title": "...", "ingredients": ["..."], "measures": {"...": "..."},
+                            "uses": ["..."], "steps": ["..."]}}],
  "groceries": [{"item": "...", "uses": ["..."]}]}
 "steps" is 3 to 6 short cooking steps."""
     return prompt
@@ -509,6 +536,15 @@ def _build_meal(
     else:
         ingredients = draft_meal.ingredients
         used = [it for name in draft_meal.uses if (it := _find_item(name, pantry))]
+        # The LLM's own measures, matched to its ingredients whatever their case.
+        measures = {name.strip().lower(): text for name, text in draft_meal.measures.items()}
+        for ingredient in ingredients:
+            text = measures.get(ingredient.strip().lower(), "")
+            if text:
+                quantity, unit = parse_measure(text)
+                amounts.append(
+                    IngredientAmount(name=ingredient, text=text, quantity=quantity, unit=unit)
+                )
     steps = list(source.steps) if source and source.steps else draft_meal.steps
     built = Meal(
         id=meal_id,
