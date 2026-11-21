@@ -1,0 +1,85 @@
+"""Giving recipes to meal slots in code: which recipe fits which slot, and the limits."""
+
+from app.services.mealdb import Recipe
+from app.services.recipe_assign import assign_recipes, fits_meal, missing_items
+
+PANTRY = ["Spinach, bagged", "Chicken thighs", "Eggs", "Rice"]
+
+
+def recipe(id: str, *ingredients: str, category: str = "Chicken") -> Recipe:
+    return Recipe(id=id, title=f"Dish {id}", ingredients=ingredients, category=category)
+
+
+def dinners(days: int) -> list[tuple[int, str]]:
+    return [(day, "dinner") for day in range(days)]
+
+
+def test_breakfast_slots_take_only_breakfast_recipes():
+    assert fits_meal(recipe("1", "eggs", category="Breakfast"), "breakfast")
+    assert not fits_meal(recipe("2", "chicken thighs", category="Chicken"), "breakfast")
+
+
+def test_lunch_and_dinner_take_anything_but_breakfasts_and_desserts():
+    for category in ("Dessert", "Breakfast"):
+        assert not fits_meal(recipe("1", "x", category=category), "dinner")
+    # TheMealDB files soups under Side and Starter, so those count.
+    for category in ("Chicken", "Vegetarian", "Pasta", "Side", "Starter", ""):
+        assert fits_meal(recipe("1", "x", category=category), "lunch")
+
+
+def test_missing_items_leave_out_staples_and_what_the_pantry_has():
+    soup = recipe("1", "spinach", "salt", "black pepper", "onion", "chicken stock")
+
+    assert missing_items(soup, PANTRY) == ["onion", "chicken stock"]
+
+
+def test_a_staple_the_household_ran_out_of_counts_as_missing():
+    assert missing_items(recipe("1", "rice", "salt"), PANTRY, ["salt"]) == ["salt"]
+
+
+def test_every_slot_a_recipe_fits_gets_one_best_first():
+    recipes = [recipe("a", "spinach"), recipe("b", "chicken thighs"), recipe("c", "eggs")]
+
+    assigned = assign_recipes(dinners(2), recipes, PANTRY, groceries_from_day=0)
+
+    assert {slot: r.id for slot, r in assigned.items()} == {(0, "dinner"): "a", (1, "dinner"): "b"}
+
+
+def test_each_recipe_is_used_once_and_leftover_slots_go_to_the_llm():
+    assigned = assign_recipes(dinners(3), [recipe("a", "rice")], PANTRY, groceries_from_day=0)
+
+    assert list(assigned) == [(0, "dinner")]
+
+
+def test_before_the_trip_only_recipes_the_pantry_covers():
+    needs_onion = recipe("a", "spinach", "onion")
+    covered = recipe("b", "rice", "eggs")
+
+    assigned = assign_recipes(dinners(3), [needs_onion, covered], PANTRY, groceries_from_day=2)
+
+    # Days 0 and 1 are before the trip: the onion recipe waits for day 2.
+    assert {slot: r.id for slot, r in assigned.items()} == {(0, "dinner"): "b", (2, "dinner"): "a"}
+
+
+def test_with_groceries_off_only_recipes_the_pantry_covers():
+    needs_onion = recipe("a", "spinach", "onion")
+
+    assert assign_recipes(dinners(3), [needs_onion], PANTRY, groceries_from_day=None) == {}
+
+
+def test_a_recipe_missing_too_much_is_skipped():
+    long_list = recipe("a", "spinach", "b1", "b2", "b3", "b4")
+
+    assert assign_recipes(dinners(1), [long_list], PANTRY, 0, max_missing=3) == {}
+    assert assign_recipes(dinners(1), [long_list], PANTRY, 0, max_missing=4) != {}
+
+
+def test_the_whole_shopping_list_stays_within_the_limit():
+    first = recipe("a", "spinach", "x1", "x2", "x3")
+    second = recipe("b", "rice", "y1", "y2", "y3")
+    shares = recipe("c", "eggs", "x1", "x2")
+
+    assigned = assign_recipes(dinners(3), [first, second, shares], PANTRY, 0, max_groceries=5)
+
+    # The second recipe would take the list to 6 items; the third adds nothing new.
+    assert [r.id for r in assigned.values()] == ["a", "c"]

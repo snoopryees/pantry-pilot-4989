@@ -18,6 +18,7 @@ from app.llm.json_reply import parse_json_object
 from app.llm.router import get_llm
 from app.models import MEAL_SLOTS, ChipVariant, GroceryItem, Meal, MealPlan, MealUse
 from app.services.mealdb import Recipe, find_recipes
+from app.services.recipe_assign import assign_recipes
 from app.services.recipe_ranking import (
     cover_urgent,
     diversify,
@@ -35,8 +36,7 @@ def _since(started: float) -> float:
 MAX_REVISIONS = 3
 PLAN_DAYS = 7
 MAX_PROMPT_ITEMS = 40  # keeps the prompt small for the local Ollama model
-MAX_RECIPE_INGREDIENTS = 12  # per recipe in the prompt
-MAX_PROMPT_RECIPES = 12
+MAX_CANDIDATE_RECIPES = 30  # recipes kept to fill the slots from (see recipe_assign)
 MAX_STEPS = 12  # per meal, so one odd recipe can't fill the screen
 
 
@@ -48,7 +48,9 @@ class PlanState(TypedDict, total=False):
     pantry: list[dict]
     restrictions: list[str]
     cuisines: list[str]
-    recipes: list[Recipe]
+    recipes: list[Recipe]  # the recipes given to slots in code, see recipe_assign
+    fixed: list["DraftMeal"]  # those meals, as drafts, added to whatever the LLM plans
+    llm_slots: list[tuple[int, str]]  # the slots left for the LLM (none: no LLM call)
     shopping_day: int | None  # days from today to the next shopping trip, if one is set
     slots: list[tuple[int, str]]  # the (day, meal) pairs to plan, see plan_slots
     plan_with_groceries: bool
@@ -75,9 +77,9 @@ class DraftMeal(BaseModel):
     meal: str | None = None  # "breakfast", "lunch" or "dinner". Missing means the day's slot.
     when: str = ""  # ignored: the label is built from `day`
     title: str
-    ingredients: list[str]
+    ingredients: list[str] = []  # ignored when `recipe_id` is set: the recipe's list is used
     uses: list[str] = []  # pantry item names this meal uses up
-    recipe_id: str | None = None  # set when the meal is built from one of the offered recipes
+    recipe_id: str | None = None  # set in code for a meal given a recipe (recipe_assign)
     steps: list[str] = []  # short method, used when the meal isn't from an offered recipe
 
     _clean_names = field_validator("ingredients", "uses")(_without_prompt_note)
@@ -213,12 +215,12 @@ def build_prompt(
     restrictions: list[str],
     problems: list[str],
     today: date,
-    recipes: list[Recipe] | None = None,
     cuisines: list[str] | None = None,
     shopping_day: int | None = None,
     plan_with_groceries: bool = True,
     slots: list[tuple[int, str]] | None = None,
     out_of_staples: list[str] | None = None,
+    planned: list[str] | None = None,
 ) -> str:
     slots = slots if slots is not None else plan_slots(today)
     out = [s for s in STAPLE_NAMES if s in (out_of_staples or [])]
@@ -244,7 +246,8 @@ Rules:
 - Every ingredient must be either a pantry item or listed in "groceries". A pantry item's name
   is the text before the brackets: write "Chicken thighs", not "Chicken thighs (fridge, ...)".
 - "uses" lists the pantry item names (exact) that the meal uses up.
-- "groceries" is the shopping list. Keep it short: only things the household must buy. Choose
+- "groceries" is the shopping list for the meals you invent (the app lists what recipes need).
+  Keep it short: only things the household must buy. Choose
   groceries that help cook the soonest-expiring pantry food into better meals. For each grocery,
   "uses" lists the pantry item names (exact) it helps use up.
 """
@@ -281,17 +284,12 @@ Rules:
             f"- The household likes {', '.join(cuisines)} food. Prefer those styles when they "
             "still use up the expiring items.\n"
         )
-    if recipes:
+    if planned:
         prompt += (
-            "\nRecipes from TheMealDB that already fit the household's allergies and diet, "
-            "best match first. Build the plan from these first, adapting them to the pantry, "
-            'and set "recipe_id" to the id in brackets. Only invent a meal (no "recipe_id") '
-            "when none of them fit:\n"
+            "\nThese meals are already planned from recipes, so don't repeat them. Plan the "
+            "meals listed above around the pantry food they leave unused:\n"
         )
-        for rec in recipes:
-            shown = ", ".join(rec.ingredients[:MAX_RECIPE_INGREDIENTS])
-            style = f", {rec.area}" if rec.area else ""
-            prompt += f"- [{rec.id}] {rec.title}{style}: {shown}\n"
+        prompt += "\n".join(f"- {line}" for line in planned) + "\n"
     if problems:
         prompt += "\nYour last plan was rejected. Fix these problems:\n"
         prompt += "\n".join(f"- {p}" for p in problems) + "\n"
@@ -299,9 +297,9 @@ Rules:
     prompt += """
 Reply with compact JSON only (no indentation, no other text), in exactly this shape:
 {"meals": [{"day": 0, "meal": "dinner", "title": "...", "ingredients": ["..."], "uses": ["..."],
-            "recipe_id": "..." or null, "steps": ["..."]}],
+            "steps": ["..."]}],
  "groceries": [{"item": "...", "uses": ["..."]}]}
-"steps" is 3 to 6 short cooking steps. Leave it [] when "recipe_id" is set."""
+"steps" is 3 to 6 short cooking steps."""
     return prompt
 
 
@@ -374,14 +372,25 @@ def to_meal_plan(
             continue
         open_slots.remove(slot)
         day, meal = slot
-        uses = []
-        for name in draft_meal.uses:
-            item = _find_item(name, pantry)
-            if item is not None:
-                uses.append(_use_chip(item, today))
-                used_ids.add(item["id"])
         source = offered.get(draft_meal.recipe_id or "")
-        # TheMealDB's own method beats the LLM's summary when the meal is built from a recipe.
+        if source and source.ingredients:
+            # A recipe is shown as TheMealDB wrote it: its own ingredients, steps and method. The
+            # LLM only chose it for this slot. (It used to write the ingredient list itself and
+            # dropped everything not in the pantry, so a meal looked cookable when it wasn't.)
+            ingredients = list(dict.fromkeys(ing.capitalize() for ing in source.ingredients))
+            used = [
+                item
+                for item in pantry
+                if any(
+                    staples_in(ing) is None and in_pantry(ing, [item["name"]])
+                    for ing in ingredients
+                )
+            ]
+        else:
+            ingredients = draft_meal.ingredients
+            used = [it for name in draft_meal.uses if (it := _find_item(name, pantry))]
+        uses = [_use_chip(item, today) for item in used]
+        used_ids.update(item["id"] for item in used)
         steps = list(source.steps) if source and source.steps else draft_meal.steps
         meals.append(
             Meal(
@@ -390,14 +399,14 @@ def to_meal_plan(
                 meal=meal,
                 title=draft_meal.title,
                 uses=uses,
-                ingredients=draft_meal.ingredients,
+                ingredients=ingredients,
                 day=day,
                 after_shopping=shopping_day is not None and day >= shopping_day,
                 recipe_id=source.id if source else None,
                 image=(source.image or None) if source else None,
                 recipe_url=source.url if source else None,
-                have=[x for x in draft_meal.ingredients if in_pantry(x, pantry_names, out)],
-                need=[x for x in draft_meal.ingredients if not in_pantry(x, pantry_names, out)],
+                have=[x for x in ingredients if in_pantry(x, pantry_names, out)],
+                need=[x for x in ingredients if not in_pantry(x, pantry_names, out)],
                 steps=steps[:MAX_STEPS],
             )
         )
@@ -409,6 +418,7 @@ def to_meal_plan(
         summary = f"Uses {used_expiring} of the {len(expiring)} items expiring this week"
     else:
         summary = f"{len(meals)} meals from what you have"
+    draft = _list_recipe_needs(draft, meals, pantry, shopping_day, plan_with_groceries)
     needed = {s for meal in meals for x in meal.ingredients for s in (staples_in(x) or set()) & out}
     if needed:
         listed = {g.item.strip().lower() for g in draft.groceries} | {
@@ -425,6 +435,41 @@ def to_meal_plan(
         shopping_on=None if shopping_day is None else today + timedelta(days=shopping_day),
         plan_with_groceries=plan_with_groceries,
     )
+
+
+def _list_recipe_needs(
+    draft: DraftPlan,
+    meals: list[Meal],
+    pantry: list[dict],
+    shopping_day: int | None,
+    plan_with_groceries: bool,
+) -> DraftPlan:
+    """Put what a recipe meal still needs on the grocery list, in code, so the list matches the
+    recipe that is shown. Only for meals that may use groceries (on or after the shopping trip):
+    a meal before it, or with groceries off, that needs something stays unlisted, so the critic
+    sends the plan back and a recipe the pantry covers gets picked. Staples are handled apart.
+    """
+    first = groceries_from_day(shopping_day, plan_with_groceries)
+    if first is None:
+        return draft
+    listed = {g.item.strip().lower() for g in draft.groceries} | {
+        e.strip().lower() for e in draft.extras
+    }
+    added: list[DraftGrocery] = []
+    for meal in meals:
+        if not meal.recipe_id or meal.day < first:
+            continue
+        # The pantry food this meal uses up, so the grocery is ranked by how soon that expires.
+        labels = {use.label.split(" \u00b7 ")[0] for use in meal.uses}
+        helps = [item["name"] for item in pantry if _short_name(item["name"]) in labels]
+        for ingredient in meal.need:
+            if staples_in(ingredient) is not None or ingredient.lower() in listed:
+                continue
+            listed.add(ingredient.lower())
+            added.append(DraftGrocery(item=ingredient, uses=helps))
+    if not added:
+        return draft
+    return draft.model_copy(update={"groceries": [*draft.groceries, *added]})
 
 
 def _pick_slot(
@@ -452,29 +497,61 @@ def _pick_slot(
 
 
 def planner(state: PlanState) -> PlanState:
-    """Rank items by days to expiry, then ask the LLM for a plan that uses the soonest first.
+    """Ask the LLM to plan the slots no recipe was given to, using the soonest-expiring food first.
 
-    TheMealDB recipes (found once in run_planner) are offered as ideas, the user's cuisines as
-    styles to prefer. Restrictions are listed in the prompt, but the critic is what enforces them.
+    TheMealDB recipes were already given to the slots they fit, in code (run_planner), and arrive
+    as `fixed` meals; the LLM is only asked about the rest, with those meals named so it doesn't
+    repeat them. With nothing left for it, there is no LLM call at all. Restrictions are listed in
+    the prompt, but the critic is what enforces them.
     """
     today = date.today()
     pantry = state.get("pantry", [])
     shopping_day = state.get("shopping_day")
     plan_with_groceries = state.get("plan_with_groceries", True)
+    fixed = state.get("fixed", [])
+    slots = state.get("slots")
+    llm_slots = state.get("llm_slots", slots)
+    revisions = state.get("revisions", 0) + 1
+
+    def plan_from(draft: DraftPlan) -> MealPlan:
+        return to_meal_plan(
+            draft,
+            pantry,
+            today,
+            shopping_day,
+            plan_with_groceries,
+            state.get("recipes", []),
+            slots,
+            state.get("out_of_staples", []),
+        )
+
+    if llm_slots is not None and not llm_slots:
+        log.info("planner attempt %d: every meal has a recipe, no LLM call", revisions)
+        return {
+            "plan": plan_from(DraftPlan(meals=list(fixed))),
+            "revisions": revisions,
+            "reply_error": None,
+        }
+
     ranked = rank_by_expiry(pantry, today)
+    by_title = {meal.recipe_id: meal.title for meal in fixed}
+    planned = [
+        f"{meal_label(meal.day, today, meal.meal or 'dinner')}: {by_title[meal.recipe_id]}"
+        for meal in fixed
+        if meal.day is not None
+    ]
     prompt = build_prompt(
         ranked,
         state.get("restrictions", []),
         state.get("problems", []),
         today,
-        state.get("recipes", []),
         state.get("cuisines", []),
         shopping_day,
         plan_with_groceries,
-        state.get("slots"),
+        llm_slots,
         state.get("out_of_staples", []),
+        planned,
     )
-    revisions = state.get("revisions", 0) + 1
 
     llm = get_llm()
     started = time.perf_counter()
@@ -489,11 +566,14 @@ def planner(state: PlanState) -> PlanState:
         # .text joins the text blocks and skips Gemma's reasoning ("thinking") blocks.
         draft = DraftPlan.model_validate(parse_json_object(reply.text))
     except (ValueError, ValidationError) as err:
-        # Bad JSON or the wrong shape: hand back an empty plan so the critic sends it round again,
-        # with the reason, so the next prompt can tell the model what to fix.
-        # Keep an earlier attempt's meals if there are any: a plan with a warning beats a blank.
+        # Bad JSON or the wrong shape: hand back what we have so the critic sends it round again,
+        # with the reason, so the next prompt can tell the model what to fix. The recipe meals
+        # (or an earlier attempt's meals) are kept: a plan with a warning beats a blank.
         previous = state.get("plan")
-        empty = previous or MealPlan(summary="Couldn't make a plan this time", meals=[])
+        recipes_only = plan_from(DraftPlan(meals=list(fixed))) if fixed else None
+        empty = (
+            previous or recipes_only or MealPlan(summary="Couldn't make a plan this time", meals=[])
+        )
         reason = " ".join(str(err).split())[:300]
         log.warning("planner attempt %d: unreadable reply (%s)", revisions, reason)
         return {
@@ -502,17 +582,17 @@ def planner(state: PlanState) -> PlanState:
             "reply_error": f"your reply wasn't JSON in the required shape ({reason})",
         }
 
-    plan = to_meal_plan(
-        draft,
-        pantry,
-        today,
-        shopping_day,
-        plan_with_groceries,
-        state.get("recipes", []),
-        state.get("slots"),
-        state.get("out_of_staples", []),
-    )
-    return {"plan": plan, "revisions": revisions, "reply_error": None}
+    # The LLM's meals are its own: recipes are only given out in code, so a recipe id it sends
+    # is dropped. An older reply shape has no day: those meals fill the LLM's slots in order.
+    meals = []
+    for position, meal in enumerate(draft.meals):
+        changes: dict = {"recipe_id": None}
+        if meal.day is None and llm_slots and position < len(llm_slots):
+            changes |= {"day": llm_slots[position][0], "meal": llm_slots[position][1]}
+        meals.append(meal.model_copy(update=changes))
+    # The recipe meals go first, so they keep their slots.
+    draft = draft.model_copy(update={"meals": [*fixed, *meals]})
+    return {"plan": plan_from(draft), "revisions": revisions, "reply_error": None}
 
 
 def critic(state: PlanState) -> PlanState:
@@ -525,6 +605,8 @@ def critic(state: PlanState) -> PlanState:
     )
     if not plan.meals:
         problems.insert(0, state.get("reply_error") or "the plan has no meals")
+    elif state.get("reply_error"):
+        problems.insert(0, state["reply_error"])
     if problems:
         log.warning("critic rejected the plan (%d): %s", len(problems), "; ".join(problems[:5]))
         plan.critic = f"Could not confirm this plan: {'; '.join(problems[:3])}"
@@ -574,7 +656,7 @@ def suitable_recipes(
     list.
 
     The filter is plain code, like the critic, so the LLM never sees a recipe it mustn't use. It
-    runs before the list is cut to MAX_PROMPT_RECIPES, so filtered recipes don't leave it short.
+    runs before the list is cut to MAX_CANDIDATE_RECIPES, so filtered recipes don't leave it short.
     """
     fits = [
         rec
@@ -582,8 +664,8 @@ def suitable_recipes(
         if first_clash([rec.title, *rec.ingredients], restrictions or []) is None
     ]
     if foods:
-        fits = cover_urgent(fits, MAX_PROMPT_RECIPES, foods)
-    return diversify(fits, MAX_PROMPT_RECIPES, lambda rec: rec.category.lower())
+        fits = cover_urgent(fits, MAX_CANDIDATE_RECIPES, foods)
+    return diversify(fits, MAX_CANDIDATE_RECIPES, lambda rec: rec.category.lower())
 
 
 def run_planner(
@@ -633,13 +715,32 @@ def run_planner(
         restrictions,
         pantry_foods(names, days),
     )
-    log.info("plan: %d recipes found in %.1fs", len(recipes), _since(started))
+    assigned = assign_recipes(
+        slots,
+        recipes,
+        names,
+        groceries_from_day(shopping_day, plan_with_groceries),
+        out_of_staples or [],
+    )
+    fixed = [
+        DraftMeal(day=day, meal=meal, title=recipe.title, recipe_id=recipe.id)
+        for (day, meal), recipe in assigned.items()
+    ]
+    log.info(
+        "plan: %d recipes found in %.1fs, %d of %d meals from recipes",
+        len(recipes),
+        _since(started),
+        len(assigned),
+        len(slots),
+    )
     result = _graph.invoke(
         {
             "pantry": pantry,
             "restrictions": restrictions or [],
             "cuisines": cuisines or [],
-            "recipes": recipes,
+            "recipes": list(assigned.values()),
+            "fixed": fixed,
+            "llm_slots": [slot for slot in slots if slot not in assigned],
             "shopping_day": shopping_day,
             "plan_with_groceries": plan_with_groceries,
             "slots": slots,

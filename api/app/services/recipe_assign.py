@@ -1,0 +1,85 @@
+"""Giving recipes to meal slots in code, before the LLM is asked for anything.
+
+The LLM used to be offered the recipes and asked to pick, and it mostly didn't: a real recipe has
+a handful of ingredients the pantry lacks, and the model preferred inventing meals from what is
+already in the pantry. So the choice is made here, from the ranked recipes (see recipe_ranking):
+every slot a recipe can fill gets one, and the LLM only plans the slots left over.
+
+A recipe fits a slot when
+- its category suits the meal (breakfasts from TheMealDB's Breakfast category; lunch and dinner
+  from anything but breakfasts and desserts),
+- before the shopping trip (or with groceries off) the pantry covers all of it, and from the trip
+  on it is missing no more than MAX_MISSING items, so a recipe never adds a huge shopping list,
+- and the plan's whole shopping list stays within MAX_GROCERIES.
+"""
+
+from collections.abc import Collection, Sequence
+
+from app.agents.critic_rules import in_pantry
+from app.services.mealdb import Recipe
+
+# Real recipes need a few things most pantries lack (spices, stock, herbs): with a typical pantry
+# they're missing 4 to 12 items each. These limits keep most recipes usable without a huge list.
+MAX_MISSING = 8  # items one recipe may still need
+MAX_GROCERIES = 30  # items all the recipes together may add to the shopping list
+
+# TheMealDB categories that aren't lunch or dinner. Sides and starters stay in: TheMealDB files
+# many soups there (Split Pea Soup is a Side).
+_NOT_MAIN = {"breakfast", "dessert"}
+
+
+def fits_meal(recipe: Recipe, meal: str) -> bool:
+    """Whether a recipe suits a breakfast, lunch or dinner by its TheMealDB category."""
+    category = recipe.category.strip().lower()
+    if meal == "breakfast":
+        return category == "breakfast"
+    return category not in _NOT_MAIN
+
+
+def missing_items(
+    recipe: Recipe, pantry_names: Sequence[str], out_of_staples: Collection[str] = ()
+) -> list[str]:
+    """The recipe's ingredients the pantry doesn't cover. Staples (salt, pepper, sugar, water)
+    don't count unless the household has run out of them."""
+    return [
+        ingredient
+        for ingredient in dict.fromkeys(recipe.ingredients)
+        if not in_pantry(ingredient, pantry_names, out_of_staples)
+    ]
+
+
+def assign_recipes(
+    slots: Sequence[tuple[int, str]],
+    recipes: Sequence[Recipe],
+    pantry_names: Sequence[str],
+    groceries_from_day: int | None,
+    out_of_staples: Collection[str] = (),
+    max_missing: int = MAX_MISSING,
+    max_groceries: int = MAX_GROCERIES,
+) -> dict[tuple[int, str], Recipe]:
+    """The recipe for each slot it can fill. `recipes` must be best first and `slots` in time
+    order, so the earliest meals get the best recipes (the ones using the food that expires first).
+
+    `groceries_from_day` is the first day a meal may use groceries (None: never). Each recipe is
+    used once. A slot nothing fits is left out: the LLM plans it.
+    """
+    assigned: dict[tuple[int, str], Recipe] = {}
+    used: set[str] = set()
+    to_buy: set[str] = set()
+    for day, meal in slots:
+        for recipe in recipes:
+            if recipe.id in used or not fits_meal(recipe, meal):
+                continue
+            missing = missing_items(recipe, pantry_names, out_of_staples)
+            if missing:
+                if groceries_from_day is None or day < groceries_from_day:
+                    continue
+                if len(missing) > max_missing:
+                    continue
+                if len(to_buy | {m.lower() for m in missing}) > max_groceries:
+                    continue
+            assigned[(day, meal)] = recipe
+            used.add(recipe.id)
+            to_buy |= {m.lower() for m in missing}
+            break
+    return assigned

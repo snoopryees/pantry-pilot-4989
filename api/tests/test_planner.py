@@ -197,24 +197,18 @@ def test_chip_variant_matches_web_app(days, variant):
     assert graph.chip_variant(days) == variant
 
 
-def test_recipes_are_offered_in_the_prompt(monkeypatch):
-    prompts: list[str] = []
-
-    class RecordingLLM:
-        def invoke(self, prompt):
-            prompts.append(prompt)
-            return AIMessage(content=json.dumps(GOOD_PLAN))
-
+def test_a_recipe_the_pantry_covers_fills_a_slot_with_no_llm_call(monkeypatch):
+    prompts = recording_llm(monkeypatch, GOOD_PLAN)
     stir_fry = Recipe(id="2", title="Chicken stir-fry", ingredients=("chicken thighs", "spinach"))
-    monkeypatch.setattr(graph, "get_llm", RecordingLLM)
     monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [stir_fry])
+    only_dinner_tonight()
     add("Spinach, bagged", 1)
     add("Chicken thighs", 2)
 
-    client.get("/plan")
+    meals = client.get("/plan").json()["meals"]
 
-    assert "Recipes from TheMealDB" in prompts[0]
-    assert "- [2] Chicken stir-fry: chicken thighs, spinach" in prompts[0]
+    assert [m["recipeId"] for m in meals] == ["2"]
+    assert prompts == []  # every meal had a recipe, so the LLM wasn't asked
 
 
 def test_recipes_are_searched_soonest_expiring_first(monkeypatch):
@@ -303,18 +297,17 @@ GREEK_SALAD = Recipe(id="11", title="Greek salad", ingredients=("feta", "tomato"
 CURRY = Recipe(id="12", title="Green curry", ingredients=("chicken", "coconut milk"), area="Thai")
 
 
-def test_recipes_that_break_an_allergy_never_reach_the_llm(monkeypatch):
-    prompts = recording_llm(monkeypatch, GOOD_PLAN)
+def test_recipes_that_break_an_allergy_are_never_planned(monkeypatch):
+    recording_llm(monkeypatch, GOOD_PLAN)
     monkeypatch.setattr(
         graph, "find_recipes", lambda names, **kwargs: [PAD_THAI, GREEK_SALAD, CURRY]
     )
     pantry = [{"id": "1", "name": "Spinach, bagged", "storage": "fridge", "best_before": None}]
 
-    graph.run_planner(pantry, restrictions=["peanut", "dairy"])
+    plan = graph.run_planner(pantry, restrictions=["peanut", "dairy"])
 
-    assert "Pad Thai" not in prompts[0]  # peanuts
-    assert "Greek salad" not in prompts[0]  # feta is dairy
-    assert "[12] Green curry" in prompts[0]  # coconut milk isn't dairy
+    # Pad Thai has peanuts and the Greek salad has feta; coconut milk isn't dairy.
+    assert {m.recipe_id for m in plan.meals} - {None} == {"12"}
 
 
 def test_recipes_that_break_a_diet_are_dropped():
@@ -329,7 +322,7 @@ def test_suitable_recipes_keep_the_order_find_recipes_gave():
     assert [r.title for r in kept] == ["Greek salad", "Pad Thai", "Green curry"]
 
 
-def test_meal_built_from_an_offered_recipe_carries_its_photo(monkeypatch):
+def test_meal_given_a_recipe_carries_its_photo_and_the_llm_cannot_attach_one(monkeypatch):
     curry = Recipe(
         id="12",
         title="Green curry",
@@ -338,7 +331,7 @@ def test_meal_built_from_an_offered_recipe_carries_its_photo(monkeypatch):
     )
     plan = {
         "meals": [
-            {**GOOD_PLAN["meals"][0], "title": "Green curry", "recipe_id": "12"},
+            {**GOOD_PLAN["meals"][0], "title": "Copied curry", "recipe_id": "12"},
             {**GOOD_PLAN["meals"][0], "title": "Made-up dish", "recipe_id": "999"},
         ],
         "extras": ["soy sauce"],
@@ -352,9 +345,8 @@ def test_meal_built_from_an_offered_recipe_carries_its_photo(monkeypatch):
 
     assert meals[0]["recipeId"] == "12"
     assert meals[0]["image"] == curry.image
-    # An id we never offered is dropped, so the meal can't show another dish's photo.
-    assert meals[1]["recipeId"] is None
-    assert meals[1]["image"] is None
+    # The LLM's own meals never carry a recipe, so they can't show another dish's photo.
+    assert all(m["recipeId"] is None and m["image"] is None for m in meals[1:])
 
 
 def test_allergies_and_diets_both_remove_recipes():
@@ -370,8 +362,8 @@ def test_allergies_and_diets_both_remove_recipes():
 
 
 def test_recipes_are_filtered_before_the_list_is_cut(monkeypatch):
-    prompts = recording_llm(monkeypatch, GOOD_PLAN)
-    peanutty = [Recipe(id=f"p{n}", title=f"Satay {n}", ingredients=("peanut",)) for n in range(20)]
+    recording_llm(monkeypatch, GOOD_PLAN)
+    peanutty = [Recipe(id=f"p{n}", title=f"Satay {n}", ingredients=("peanut",)) for n in range(40)]
     fine = Recipe(id="ok", title="Plain rice", ingredients=("rice",))
     limits: list = []
 
@@ -382,11 +374,11 @@ def test_recipes_are_filtered_before_the_list_is_cut(monkeypatch):
     monkeypatch.setattr(graph, "find_recipes", fake_find)
     pantry = [{"id": "1", "name": "Rice", "storage": "pantry", "best_before": None}]
 
-    graph.run_planner(pantry, restrictions=["peanut"])
+    plan = graph.run_planner(pantry, restrictions=["peanut"])
 
-    # 20 peanut recipes ahead of it don't push the one safe recipe out of the prompt.
+    # 40 peanut recipes ahead of it don't push the one safe recipe out.
     assert limits == [None]
-    assert "[ok] Plain rice" in prompts[0]
+    assert plan.meals[0].recipe_id == "ok"
 
 
 def test_run_planner_searches_the_users_cuisines(monkeypatch):
@@ -420,7 +412,6 @@ def test_steps_come_from_the_recipe_when_there_is_one(monkeypatch):
     )
     plan = {
         "meals": [
-            {**GOOD_PLAN["meals"][0], "recipe_id": "12", "steps": ["LLM's own summary"]},
             {**GOOD_PLAN["meals"][0], "title": "Quick stir-fry", "steps": ["Chop.", "Fry."]},
         ],
         "extras": ["soy sauce"],
@@ -430,7 +421,9 @@ def test_steps_come_from_the_recipe_when_there_is_one(monkeypatch):
     add("Spinach, bagged", 1)
     add("Chicken thighs", 2)
 
-    from_recipe, invented = client.get("/plan").json()["meals"]
+    meals = client.get("/plan").json()["meals"]
+    from_recipe = meals[0]
+    invented = next(m for m in meals if m["title"] == "Quick stir-fry")
 
     assert from_recipe["steps"] == ["Fry the paste.", "Add the chicken.", "Stir in the spinach."]
     assert from_recipe["recipeUrl"] == "https://www.themealdb.com/meal/12"
@@ -473,3 +466,144 @@ def test_draft_drops_the_prompt_note_a_model_copies_into_names():
     assert draft.meals[0].ingredients == ["Chicken thighs", "Milk 2%, 4 L"]
     assert draft.meals[0].uses == ["Spinach, bagged"]
     assert draft.groceries[0].uses == ["Spaghetti"]
+
+
+# --- A recipe is shown as TheMealDB wrote it ---
+
+SPLIT_PEA_SOUP = Recipe(
+    id="7",
+    title="Split pea soup",
+    ingredients=("ham", "split peas", "onions", "carrots", "frozen peas", "salt"),
+    steps=("Boil the ham.", "Add the peas."),
+)
+
+
+def soup_plan(**changes) -> dict:
+    meal = {
+        "day": 0,
+        "meal": "dinner",
+        "title": "Split Pea Soup with Spinach",
+        "recipe_id": "7",
+        # What the LLM used to write: only the pantry items, which hid what you'd have to buy.
+        "ingredients": ["frozen peas", "spinach"],
+        "uses": ["Spinach, bagged"],
+        **changes,
+    }
+    return {"meals": [meal], "groceries": []}
+
+
+def only_dinner_tonight() -> None:
+    days = [[] for _ in range(7)]
+    days[TODAY.weekday()] = ["dinner"]
+    assert client.put("/me/meal-schedule", json={"days": days}).status_code == 200
+
+
+def test_a_recipe_meal_lists_the_recipes_own_ingredients(monkeypatch):
+    recording_llm(monkeypatch, soup_plan())
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [SPLIT_PEA_SOUP])
+    only_dinner_tonight()
+    add("Frozen peas", 0)
+    add("Spinach, bagged", 1)
+
+    meal = client.get("/plan").json()["meals"][0]
+
+    assert meal["ingredients"] == ["Ham", "Split peas", "Onions", "Carrots", "Frozen peas", "Salt"]
+    assert meal["have"] == ["Frozen peas", "Salt"]  # salt is a staple every kitchen has
+    assert meal["need"] == ["Ham", "Split peas", "Onions", "Carrots"]
+    assert meal["steps"] == ["Boil the ham.", "Add the peas."]
+
+
+def test_uses_chips_for_a_recipe_come_from_the_recipe_not_the_llm(monkeypatch):
+    recording_llm(monkeypatch, soup_plan())
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [SPLIT_PEA_SOUP])
+    only_dinner_tonight()
+    add("Frozen peas", 0)
+    add("Spinach, bagged", 1)
+
+    uses = client.get("/plan").json()["meals"][0]["uses"]
+
+    # The LLM said it uses the spinach, but the recipe has no spinach in it.
+    assert [u["label"] for u in uses] == ["Frozen peas · Today"]
+
+
+def test_what_a_recipe_needs_goes_on_the_grocery_list(monkeypatch):
+    recording_llm(monkeypatch, soup_plan())
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [SPLIT_PEA_SOUP])
+    only_dinner_tonight()
+    add("Frozen peas", 0)
+
+    body = client.get("/plan").json()
+
+    assert set(body["extras"]) >= {"Ham", "Split peas", "Onions", "Carrots"}
+    assert "Salt" not in body["extras"]
+    assert body["critic"].startswith("Checked")  # the list covers the recipe, so it passes
+
+
+def test_a_recipe_missing_food_is_not_given_out_before_the_shopping_trip(monkeypatch):
+    pantry_only = {
+        "meals": [
+            {"day": 0, "meal": "dinner", "title": "Buttered peas", "ingredients": ["frozen peas"]}
+        ],
+        "groceries": [],
+    }
+    prompts = recording_llm(monkeypatch, pantry_only)
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [SPLIT_PEA_SOUP])
+    only_dinner_tonight()
+    add("Frozen peas", 0)
+    trip = (TODAY + timedelta(days=3)).isoformat()
+    body = {"shoppingWeekday": None, "shoppingOn": trip, "planWithGroceries": True}
+    assert client.put("/me/shopping", json=body).status_code == 200
+
+    plan = client.get("/plan").json()
+
+    # Tonight is before the trip and the soup needs ham, so the LLM plans tonight instead.
+    assert len(prompts) == 1
+    assert [m["recipeId"] for m in plan["meals"]] == [None]
+    assert "Ham" not in plan["extras"]
+    assert plan["critic"].startswith("Checked")
+
+
+def test_a_recipe_the_pantry_covers_is_fine_before_the_trip(monkeypatch):
+    prompts = recording_llm(monkeypatch, soup_plan())
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [SPLIT_PEA_SOUP])
+    only_dinner_tonight()
+    for name in ("Ham", "Split peas", "Onions", "Carrots", "Frozen peas"):
+        add(name, 1)
+    trip = (TODAY + timedelta(days=3)).isoformat()
+    body = {"shoppingWeekday": None, "shoppingOn": trip, "planWithGroceries": True}
+    assert client.put("/me/shopping", json=body).status_code == 200
+
+    plan = client.get("/plan").json()
+
+    assert prompts == []  # the recipe filled the only slot
+    assert plan["critic"].startswith("Checked")
+    assert plan["meals"][0]["need"] == []
+
+
+def test_the_llm_is_told_which_meals_recipes_already_cover(monkeypatch):
+    prompts = recording_llm(monkeypatch, soup_plan(day=1, recipe_id=None))
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [SPLIT_PEA_SOUP])
+    days = [[] for _ in range(7)]
+    days[TODAY.weekday()] = ["dinner"]
+    days[(TODAY + timedelta(days=1)).weekday()] = ["dinner"]
+    assert client.put("/me/meal-schedule", json={"days": days}).status_code == 200
+    add("Frozen peas", 1)
+
+    client.get("/plan")
+
+    assert "Plan exactly this 1 meal" in prompts[0]  # only tomorrow is left for the LLM
+    assert "already planned from recipes" in prompts[0]
+    assert "- Tonight · Dinner: Split pea soup" in prompts[0]
+
+
+def test_a_meal_the_llm_invented_still_uses_its_own_ingredients(monkeypatch):
+    plan = soup_plan(recipe_id=None, ingredients=["frozen peas", "spinach"], steps=["Heat."])
+    use_fake_llm(monkeypatch, json.dumps(plan))
+    only_dinner_tonight()
+    add("Frozen peas", 1)
+    add("Spinach, bagged", 1)
+
+    meal = client.get("/plan").json()["meals"][0]
+
+    assert meal["ingredients"] == ["frozen peas", "spinach"]
+    assert meal["recipeId"] is None
