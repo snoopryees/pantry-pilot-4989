@@ -1,7 +1,9 @@
 """LLM router: Gemini (Gemma 4 26B by default) first, then Groq, then local Ollama.
 
 Cloud providers are skipped when their key is missing or LLM_LOCAL_ONLY=true, so development and
-tests use no API quota. Imports are lazy so the API starts without every provider installed.
+tests use no API quota. Every caller asks for a JSON object (the meal planner, receipt name
+decoding), so each provider is put in its JSON mode; json_reply.py repairs what still slips by.
+Imports are lazy so the API starts without every provider installed.
 """
 
 from langchain_core.language_models import BaseChatModel
@@ -30,6 +32,7 @@ def _groq() -> BaseChatModel | None:
         max_retries=1,
         timeout=CLOUD_TIMEOUT,
         max_tokens=MAX_OUTPUT_TOKENS,
+        model_kwargs={"response_format": {"type": "json_object"}},  # JSON mode
     )
 
 
@@ -39,12 +42,18 @@ def _gemini() -> BaseChatModel | None:
         return None
     from langchain_google_genai import ChatGoogleGenerativeAI
 
+    extra = {}
+    # JSON mode is for Gemini models. Gemma models on the same API may refuse it, which would
+    # send every call to the fallback, so they rely on the prompt and the repair in json_reply.
+    if s.gemini_model.lower().startswith("gemini"):
+        extra["response_mime_type"] = "application/json"
     return ChatGoogleGenerativeAI(
         model=s.gemini_model,
         google_api_key=s.gemini_api_key,
         timeout=CLOUD_TIMEOUT,
         max_retries=1,
         max_output_tokens=MAX_OUTPUT_TOKENS,
+        **extra,
     )
 
 
@@ -52,7 +61,7 @@ def _ollama() -> BaseChatModel:
     s = get_settings()
     from langchain_ollama import ChatOllama
 
-    return ChatOllama(model=s.ollama_model, base_url=s.ollama_base_url)
+    return ChatOllama(model=s.ollama_model, base_url=s.ollama_base_url, format="json")
 
 
 def get_llm(fast: bool = False) -> BaseChatModel:

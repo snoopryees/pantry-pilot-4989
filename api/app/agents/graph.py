@@ -4,7 +4,6 @@ See the architecture diagram in the proposal. The planner is the only LLM step h
 checks ingredients and allergens in code, not in the prompt.
 """
 
-import json
 import logging
 import re
 import time
@@ -15,6 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ValidationError, field_validator
 
 from app.agents.critic_rules import STAPLE_NAMES, check_plan, first_clash, in_pantry, staples_in
+from app.llm.json_reply import parse_json_object
 from app.llm.router import get_llm
 from app.models import MEAL_SLOTS, ChipVariant, GroceryItem, Meal, MealPlan, MealUse
 from app.services.mealdb import Recipe, find_recipes
@@ -200,14 +200,6 @@ def _slot_lines(slots: list[tuple[int, str]], today: date) -> str:
 def _find_item(name: str, pantry: list[dict]) -> dict | None:
     wanted = name.strip().lower()
     return next((item for item in pantry if item["name"].strip().lower() == wanted), None)
-
-
-def _parse_json(text: str) -> dict:
-    """Pull the JSON object out of a reply, even if the model wrapped it in ``` or chatter."""
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        raise ValueError("reply contained no JSON object")
-    return json.loads(text[start : end + 1])
 
 
 def build_prompt(
@@ -489,7 +481,7 @@ def planner(state: PlanState) -> PlanState:
 
     try:
         # .text joins the text blocks and skips Gemma's reasoning ("thinking") blocks.
-        draft = DraftPlan.model_validate(_parse_json(reply.text))
+        draft = DraftPlan.model_validate(parse_json_object(reply.text))
     except (ValueError, ValidationError) as err:
         # Bad JSON or the wrong shape: hand back an empty plan so the critic sends it round again,
         # with the reason, so the next prompt can tell the model what to fix.
