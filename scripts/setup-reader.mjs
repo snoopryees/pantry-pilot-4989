@@ -32,7 +32,12 @@ const venvPython = isWin
 // The CUDA build we test with (RTX 2080 Ti). Needs an NVIDIA driver from 2024 or newer.
 const CUDA_TORCH = 'https://download.pytorch.org/whl/cu126'
 // The model folders the API looks for, best first (api/app/services/receipt_reader.py).
-const MODELS = ['receipt_reader_weights', 'receipt_reader_long', 'receipt_reader_synth_clean']
+const MODELS = [
+  'receipt_reader_count',
+  'receipt_reader_weights',
+  'receipt_reader_long',
+  'receipt_reader_synth_clean',
+]
 const NEEDED = ['config.json', 'model.safetensors', 'task_prompt.txt', 'tokenizer.json']
 
 const step = (msg) => console.log(`\n\x1b[36m▶ ${msg}\x1b[0m`)
@@ -109,12 +114,13 @@ function findDownload() {
   return candidates[0] ?? null
 }
 
-/** Which model a download is, from its name: weights, long-receipt, or the older BEST one. The
- * BEST folder is "receipt_reader_synth weights …", so only the underscored name means weights. */
+/** Which model a download is, from its name: count, weights, long-receipt or the older BEST one.
+ * The BEST folder is "receipt_reader_synth weights …", so only the underscored name means weights. */
 const modelName = (path) => {
   const name = basename(path)
-  if (/receipt_reader_weights/i.test(name)) return MODELS[0]
-  return /long/i.test(name) ? MODELS[1] : MODELS[2]
+  if (/receipt_reader_count/i.test(name)) return MODELS[0]
+  if (/receipt_reader_weights/i.test(name)) return MODELS[1]
+  return /long/i.test(name) ? MODELS[2] : MODELS[3]
 }
 
 if (isModel(join(weightsDir, MODELS[0])) && !process.argv[2]) {
@@ -130,7 +136,7 @@ if (isModel(join(weightsDir, MODELS[0])) && !process.argv[2]) {
   if (!download) {
     fail(
       'No model weights found. From the team Drive (PantryPilot Receipts), download the\n' +
-        '  receipt_reader_weights folder, then run this again.\n' +
+        '  receipt_reader_count folder, then run this again.\n' +
         '  It looks in your Downloads folder, or give the path: npm run setup:reader -- "<zip or folder>"',
     )
   }

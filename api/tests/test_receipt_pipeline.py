@@ -69,6 +69,13 @@ def test_split_line_takes_the_last_code():
     assert split_line("BANANAS", "0.26") == ReadLine("BANANAS", "", "0.26")
 
 
+def test_the_printed_item_count_is_passed_on(asked):
+    lines = [ReadLine("DL HOMO MILK", "068700122000", "3.04")]
+    receipt = asyncio.run(build_receipt(lines, TODAY, items_printed=3))
+    assert (receipt.items_read, receipt.items_printed) == (1, 3)
+    assert receipt.model_dump(by_alias=True)["itemsPrinted"] == 3
+
+
 def test_a_walmart_receipt_becomes_pantry_items(asked):
     receipt = build(
         [
@@ -83,6 +90,7 @@ def test_a_walmart_receipt_becomes_pantry_items(asked):
     items = by_name(receipt)
     assert receipt.store == "Walmart" and receipt.purchased_on == TODAY and not receipt.sample
     assert receipt.items_read == 5  # the deposit isn't an item
+    assert receipt.items_printed is None  # no count read
     assert "Mug" not in items  # not food
 
     milk = items["Homogenized milk"]

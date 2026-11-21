@@ -26,11 +26,14 @@ log = logging.getLogger(__name__)
 
 REPO = Path(__file__).resolve().parents[3]
 ML_READER = REPO / "ml" / "receipt_reader" / "try_cord_v2.py"
-# The first of these that's installed. receipt_reader_weights (Nov 19) also reads a weighed item's
+# The first of these that's installed. receipt_reader_count (Nov 21) also reads Walmart's
+# "# ITEMS SOLD" line (19 of 20 real receipts) and reads as well as weights on 21 real receipts.
+# receipt_reader_weights (Nov 19) also reads a weighed item's
 # weight (6 of 6 on real receipts, none before). receipt_reader_long (trained with tiles of long
 # receipts, Nov 18) reads a long receipt fully however the user crops it; synth_clean (the Drive's
 # BEST) lost the top items of a 34-item receipt on 2 of 4 slightly different crops.
 MODEL_DIRS = [
+    REPO / "ml" / "weights" / "receipt_reader_count",
     REPO / "ml" / "weights" / "receipt_reader_weights",
     REPO / "ml" / "weights" / "receipt_reader_long",
     REPO / "ml" / "weights" / "receipt_reader_synth_clean",
@@ -159,10 +162,13 @@ def open_photo(image_bytes: bytes, corners: Corners | None = None) -> Image.Imag
 class ReadReceipt(NamedTuple):
     lines: list[ReadLine]
     purchased_on: date | None  # the date printed in the footer, when it was read
+    items_sold: int | None = None  # Walmart's "# ITEMS SOLD N", when the model read it
 
 
 def read_lines(image_bytes: bytes, corners: Corners | None = None) -> ReadReceipt:
-    """The receipt's item lines and date. Blocking (seconds on a GPU), so run it in a thread."""
+    """The receipt's item lines, date and printed item count.
+
+    Blocking (seconds on a GPU), so run it in a thread."""
     module, (processor, model, device, prompt) = _load()
     image = open_photo(image_bytes, corners)
     with _lock:
@@ -174,4 +180,6 @@ def read_lines(image_bytes: bytes, corners: Corners | None = None) -> ReadReceip
         for line in parsed["menu"]
     ]  # cnt/unitprice: a weighed line's weight, read only by models trained with weights
     printed = parsed.get("date")
-    return ReadReceipt(lines, date.fromisoformat(printed) if printed else None)
+    return ReadReceipt(
+        lines, date.fromisoformat(printed) if printed else None, parsed.get("items_sold")
+    )

@@ -162,7 +162,9 @@ class ReceiptLine(ApiModel):
 class ReceiptResult(ApiModel):
     store: str
     purchased_on: date | None = None
-    items_read: int
+    items_read: int  # item lines read, fees and deposits left out (as the printed count does)
+    # The item count printed on the receipt (Walmart's "# ITEMS SOLD"), when it was read.
+    items_printed: int | None = None
     needs_review: list[ReceiptLine]
     matched: list[ReceiptLine]
     # The sample receipt (no reader installed): shown, but Review receipt won't save it.

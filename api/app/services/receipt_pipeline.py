@@ -203,9 +203,11 @@ async def build_receipt(
     today: date,
     factory: sessionmaker[Session] | None = None,
     purchased_on: date | None = None,
+    items_printed: int | None = None,
 ) -> ReceiptResult:
     """`factory` (a database session factory) keeps Open Food Facts answers between receipts.
-    `purchased_on` is the date read off the receipt; best-before dates count from it."""
+    `purchased_on` is the date read off the receipt; best-before dates count from it.
+    `items_printed` is the item count printed on it, to compare with the lines read."""
     bought = purchase_date(purchased_on, today)
     items = [line for line in lines if (line.name or line.code) and not FEE.search(line.name)]
     # The reader returns item lines only, not the header that names the store, so the codes decide
@@ -286,6 +288,7 @@ async def build_receipt(
         store="Walmart" if fmt == "walmart_ca" else "",
         purchased_on=bought,
         items_read=len(items),
+        items_printed=items_printed,
         needs_review=needs_review,
         matched=matched,
     )
