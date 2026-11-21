@@ -167,8 +167,14 @@ def make_lines(canadian: bool, count: int | None = None, foods: list[str] = FOOD
     return lines
 
 
-def receipt_text(lines: list[dict], canadian: bool) -> tuple[list[str], dict, list[list[int]]]:
-    """The receipt as monospace text rows, its totals, and which rows each item line is on."""
+def receipt_text(
+    lines: list[dict], canadian: bool
+) -> tuple[list[str], dict, list[list[int]], dict[str, int]]:
+    """The receipt as monospace text rows, its totals, which rows each item line is on, and the
+    rows of the "# ITEMS SOLD" line (when printed) and the footer date.
+
+    Like real Walmart Canada receipts, ITEMS SOLD counts items only, not fee or deposit lines.
+    """
     prov, letter, tax1, rate1, tax2, rate2 = random.choice(STORES[:1] * 3 + STORES[1:]) if canadian \
         else random.choice(STORES[1:2] * 3 + STORES)
     city = random.choice(CITIES[prov])
@@ -181,8 +187,11 @@ def receipt_text(lines: list[dict], canadian: bool) -> tuple[list[str], dict, li
             f"{random.randint(204, 905)}-{random.randint(200, 999)}-{random.randint(1000, 9999)}".center(COLUMNS),
             f"ST# {store:05d} OP# {random.randint(1, 9999):06d} TE# {random.randint(1, 80)} TR# {random.randint(1, 9999):05d}".center(COLUMNS),
             ""]
+    marks: dict[str, int] = {}
+    items_sold = sum(line["kind"] == "item" for line in lines)
     if canadian and random.random() < 0.7:
-        rows += [f"# ITEMS SOLD {len(lines)}".center(COLUMNS),
+        marks["items_sold"] = len(rows)
+        rows += [f"# ITEMS SOLD {items_sold}".center(COLUMNS),
                  ("TC# " + " ".join(str(random.randint(1000, 9999)) for _ in range(5))).center(COLUMNS),
                  "@BARCODE", ""]
     line_rows = []
@@ -214,8 +223,11 @@ def receipt_text(lines: list[dict], canadian: bool) -> tuple[list[str], dict, li
              f"TRANS ID - {random.randint(10**14, 10**15 - 1)}", "",
              f"{month:02d}/{day:02d}/{year}"
              f"      {random.randint(8, 21):02d}:{random.randint(0, 59):02d}:{random.randint(0, 59):02d}"]
-    printed_on = f"20{year}-{month:02d}-{day:02d}"
-    return rows, {"subtotal": subtotal, "total": total, "purchased_on": printed_on}, line_rows
+    marks["date"] = len(rows) - 1
+    totals = {"subtotal": subtotal, "total": total, "purchased_on": f"20{year}-{month:02d}-{day:02d}"}
+    if "items_sold" in marks:
+        totals["items_sold"] = items_sold
+    return rows, totals, line_rows, marks
 
 
 def draw_receipt(rows: list[str], fonts: list[Path] = FONTS) -> tuple[Image.Image, list[tuple[int, int]]]:
@@ -366,7 +378,7 @@ def long_receipt_tiles(index: int):
     """
     canadian = random.random() < 0.7
     lines = make_lines(canadian, count=random.randint(25, 45))
-    rows, _, line_rows = receipt_text(lines, canadian)
+    rows, totals, line_rows, marks = receipt_text(lines, canadian)
     paper, spans = draw_receipt(rows)
     if random.random() < 0.5:
         paper = crumple(paper)
@@ -374,13 +386,20 @@ def long_receipt_tiles(index: int):
     for k, (left, top, right, bottom) in enumerate(
         tile_boxes(paper.width, paper.height, overlap=AUTO_OVERLAP)
     ):
+        def shows(row: int) -> bool:
+            return spans[row][0] >= top - slack and spans[row][1] <= bottom + slack
+
         inside = [
             dict(line)
             for line, row_ids in zip(lines, line_rows)
-            if all(spans[r][0] >= top - slack and spans[r][1] <= bottom + slack for r in row_ids)
+            if all(shows(r) for r in row_ids)
         ]
+        # The count and the date are labelled only on the tiles that show them.
+        printed = {key: totals[key] for key, row in
+                   (("items_sold", marks.get("items_sold")), ("purchased_on", marks["date"]))
+                   if row is not None and shows(row)}
         photo = photograph(paper.crop((left, top, right, bottom)), tile=True)
-        yield f"synth-long-{index:04d}-{k}.jpg", photo, inside
+        yield f"synth-long-{index:04d}-{k}.jpg", photo, inside, printed
 
 
 def test_receipt() -> tuple[Image.Image, dict]:
@@ -388,7 +407,7 @@ def test_receipt() -> tuple[Image.Image, dict]:
     canadian = random.random() < 0.7
     count = random.choice([random.randint(1, 12), random.randint(13, 25), random.randint(26, 45)])
     lines = make_lines(canadian, count=count, foods=TEST_FOODS)
-    rows, totals, _ = receipt_text(lines, canadian)
+    rows, totals, _, _ = receipt_text(lines, canadian)
     paper = draw_receipt(rows, fonts=TEST_FONTS)[0]
     if random.random() < 0.4:
         paper = crumple(paper)
@@ -422,7 +441,7 @@ def main() -> None:
         for i in range(args.count):
             canadian = random.random() < 0.7
             lines = make_lines(canadian)
-            rows, totals, _ = receipt_text(lines, canadian)
+            rows, totals, _, _ = receipt_text(lines, canadian)
             photo = photograph(draw_receipt(rows)[0])
             name = f"synth-{i:04d}.jpg"
             photo.save(OUT / name, quality=random.randint(55, 92))
@@ -431,9 +450,9 @@ def main() -> None:
                 previews.append(photo)
         tiles = 0
         for i in range(args.long):
-            for name, photo, lines in long_receipt_tiles(i):
+            for name, photo, lines, printed in long_receipt_tiles(i):
                 photo.save(OUT / name, quality=random.randint(55, 92))
-                truth[name] = {"store": "Walmart", "purchased_on": "", "lines": lines}
+                truth[name] = {"store": "Walmart", "purchased_on": "", "lines": lines, **printed}
                 tiles += 1
                 if args.preview and len(previews) < 6 and i == 0:
                     previews.append(photo)

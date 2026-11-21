@@ -50,8 +50,10 @@ OUT = DATA / "donut"
 # Held out from training: every real Walmart Canada receipt with food on it. (Until 2026-11-14 the
 # test set was 2 of ours and 4 public receipts; scores from before then aren't comparable.) Allen's
 # 3 Walmart Canada receipts and Jonathan's 1 joined on 2026-11-17, and Anthony's 1 on 2026-11-18;
-# walmart-allen-2 has no food, so it tests whether the reader invents lines.
+# walmart-allen-2 has no food, so it tests whether the reader invents lines. Jonathan's 12 more
+# (walmart-jonathan-2..13, one Burnaby store, 1 to 51 lines) joined on 2026-11-20.
 TEST = {
+    *(f"walmart-jonathan-{n}.png" for n in range(2, 14)),
     "walmart-1.png",
     "walmart-2.png",
     "walmart-3.png",
@@ -148,6 +150,8 @@ def our_receipts(folder: Path) -> dict[str, dict]:
                 for line in receipt["lines"]
             ],
         }
+        if receipt.get("items_sold") is not None:  # the "# ITEMS SOLD N" line, when printed
+            receipts[file_name]["items_sold"] = receipt["items_sold"]
     return receipts
 
 

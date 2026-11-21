@@ -101,6 +101,7 @@ def load_truth(folder: Path) -> dict[str, dict]:
             truth[row["file_name"]] = {
                 "store": parse.get("store", ""),
                 "purchased_on": parse.get("purchase_date", ""),
+                "items_sold": parse.get("items_sold"),
                 "lines": [
                     {
                         "kind": item.get("type", "item"),
@@ -184,6 +185,10 @@ def score(parsed, truth: dict) -> dict:
         "weights": weights,
         # None when the ground truth has no date (only read_auto's output carries one).
         "date_ok": None if not printed_on else found_on == printed_on,
+        # The "# ITEMS SOLD N" count; None when the receipt doesn't print one.
+        "count_ok": None
+        if truth.get("items_sold") is None
+        else isinstance(parsed, dict) and parsed.get("items_sold") == truth["items_sold"],
         # None when the ground truth has no total to compare with.
         "total_ok": None
         if "total" not in truth

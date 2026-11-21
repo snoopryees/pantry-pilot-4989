@@ -86,11 +86,13 @@ CODE = re.compile(r"\d{8,}")
 NOT_ITEM = re.compile(
     r"\b(AID|TC#?|TERMINAL|APPROVED|APPROVAL|INTERAC|VISA|MASTERCARD|MCARD|DEBIT|CREDIT|"
     r"CHEQUING|TEND|SUBTOTAL|TOTAL|GST|PST|HST|RRN|AUTH|ACCOUNT|SOLD|REGULATIONS|CHANGE DUE|"
-    r"PIN|VERIFIED|PURCHASE|RECORD|THANK)\b",
+    r"PIN|VERIFIED|PURCHASE|RECORD|THANK|MGR|REPRINT)\b",
     re.IGNORECASE,
 )
 # The purchase date in the footer: Walmart Canada prints MM/DD/YY ("11/11/26 09:08:20").
 RECEIPT_DATE = re.compile(r"(?<!\d)(\d{2})/(\d{2})/(\d{2})(?!\d)")
+# Walmart's count of items bought, printed above the items: "# ITEMS SOLD 41" (fees not counted).
+ITEMS_SOLD = re.compile(r"ITEMS\s+SOLD\s*:?\s*(\d{1,3})\b", re.IGNORECASE)
 
 
 def tile_boxes(
@@ -190,14 +192,54 @@ def _join(merged: list[dict], lines: list[dict]) -> list[dict]:
     match to the end of `merged` (or of the tile). An exact run is preferred, so real repeats
     (two MUSHROOM lines) stay; then one with a stutter or a missed line. If nothing lines up,
     the tiles didn't overlap on any line and the new lines are all added.
+
+    Up to MAX_SKIPS lines at the top of the new tile may match nothing: lines the earlier tile
+    missed near its bottom edge (on a 2026-11-21 phone scan it skipped "CABBAGE GRN", which the
+    next tile read). They are put back just before the line where the tiles start to match.
     """
+    for head in range(MAX_SKIPS + 1):  # 0 first: the usual case, the tile's first line matches
+        if found := _join_from(merged, lines[head:]):
+            joined, start = found
+            before = merged[start - 1] if start else None
+            missed = [line for line in lines[:head] if not (before and _same_line(before, line))]
+            return joined[:start] + missed + joined[start:]
+    return merged + lines
+
+
+def _join_from(merged: list[dict], lines: list[dict]) -> tuple[list[dict], int] | None:
+    """_join with the new tile starting at `lines[0]`, and where in `merged` it starts; None if
+    it doesn't line up. The joined lines begin with `merged[:start]`."""
     for max_skips in (0, MAX_SKIPS):
         for start in range(len(merged)):
             if lines and _same_line(merged[start], lines[0]):
                 joined = _align(merged, start, lines, max_skips)
                 if joined is not None:
-                    return joined
-    return merged + lines
+                    return joined, start
+    # The tiles start the same but then disagree by more than MAX_SKIPS lines: one tile looped
+    # (a 2026-11-21 model read a milk, fee and deposit 7 times where the receipt has 5). Adding
+    # the whole tile would read the top of the receipt twice, so the new tile's reading is kept
+    # from where they start to match.
+    start, run = _longest_match(merged, lines)
+    return (merged[:start] + lines, start) if run >= MIN_MATCH else None
+
+
+MIN_MATCH = 3  # lines in a row both tiles read the same: enough to say the tiles overlap
+
+
+def _longest_match(merged: list[dict], lines: list[dict]) -> tuple[int, int]:
+    """Where in `merged` the new tile's first lines repeat it the longest, and for how many."""
+    best = (0, 0)
+    for start in range(len(merged)):
+        run = 0
+        while (
+            start + run < len(merged)
+            and run < len(lines)
+            and _same_line(merged[start + run], lines[run])
+        ):
+            run += 1
+        if run > best[1]:
+            best = (start, run)
+    return best
 
 
 def find_date(lines: list[dict]) -> str | None:
@@ -210,6 +252,45 @@ def find_date(lines: list[dict]) -> str | None:
             except ValueError:
                 continue
     return None
+
+
+def find_items_sold(lines: list[dict]) -> int | None:
+    """The receipt's printed item count ("# ITEMS SOLD 41" -> 41) from its raw lines, or None."""
+    for line in lines:
+        if found := ITEMS_SOLD.search(str(line.get("nm", ""))):
+            return int(found[1])
+    return None
+
+
+MAX_RUN = 4  # the same line this many times in a row is real; more is the model looping
+
+
+def drop_loops(lines: list[dict]) -> list[dict]:
+    """Cut a run of more than MAX_RUN lines with the same code (or, without one, the same text)
+    down to one. A model can get stuck repeating a line: a 2026-11-20 model read Corn Flakes 23
+    times on an 8-item receipt. Real repeats (2 BLUEBERRIES, 5 milks with a fee between each)
+    stay, since they are short runs."""
+    def key(line: dict) -> str:
+        text = str(line.get("nm", ""))
+        found = CODE.search(text)
+        return found[0] if found else text
+
+    out: list[dict] = []
+    i = 0
+    while i < len(lines):
+        j = i
+        while j < len(lines) and key(lines[j]) == key(lines[i]):
+            j += 1
+        out += lines[i:j] if j - i <= MAX_RUN else lines[i : i + 1]
+        i = j
+    return out
+
+
+def _is_mark(line: dict) -> bool:
+    """A priceless line that only carries the date or the item count, not an item."""
+    price = str(line.get("price", "")).replace(",", "").strip()
+    text = str(line.get("nm", ""))
+    return not MONEY.match(price) and bool(RECEIPT_DATE.search(text) or ITEMS_SOLD.search(text))
 
 
 def read_tiled(
@@ -228,10 +309,13 @@ def read_tiled(
     """
     image = image.convert("RGB")
     merged: list[dict] = []
+    marks: list[dict] = []  # date and item-count lines, kept out of the join
     for box in tile_boxes(*image.size, overlap=overlap):
         lines = _menu_lines(read_receipt(image.crop(box), processor, model, device, task_prompt))
-        merged = _join(merged, lines)
-    return {"menu": merged}
+        lines = drop_loops(lines)
+        marks += [line for line in lines if _is_mark(line)]
+        merged = _join(merged, [line for line in lines if not _is_mark(line)])
+    return {"menu": merged, "marks": marks}
 
 
 def tidy_lines(lines: list[dict]) -> list[dict]:
@@ -253,11 +337,12 @@ def tidy_lines(lines: list[dict]) -> list[dict]:
 
 def read_auto(image: Image.Image, processor, model, device: str, task_prompt: str = TASK_PROMPT):
     """What the app should run: whole when the receipt fits one tile, tiles with half overlap
-    when it's tall, then tidy_lines. "date" is the receipt's date (find_date), read from the
-    footer lines before tidy_lines drops them."""
+    when it's tall, then tidy_lines. "date" is the receipt's date (find_date) and "items_sold" its
+    printed item count (find_items_sold), both read from lines tidy_lines would drop."""
     parsed = read_tiled(image, processor, model, device, task_prompt, overlap=AUTO_OVERLAP)
     lines = _menu_lines(parsed)
-    return {"menu": tidy_lines(lines), "date": find_date(lines)}
+    raw = parsed["marks"] + lines
+    return {"menu": tidy_lines(lines), "date": find_date(raw), "items_sold": find_items_sold(raw)}
 
 
 def main() -> None:

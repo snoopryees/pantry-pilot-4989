@@ -20,17 +20,17 @@ The receipts and weights aren't in git (`ml/data/` and `ml/weights/` are gitigno
    | `labelled_public_receipts` | `data/labelled/public_receipts/` | train + validation (`metadata.jsonl` is the labels) |
    | `Nathan receipts` | `data/raw/my_receipts/` | 3 Walmart test receipts, Costco in train (`ground_truth.json`) |
    | `Allen Receipts` | `data/raw/allen_receipts/` | 3 Walmart test receipts (`ground_truth.json`) |
-   | `Jonathan Receipts` | `data/raw/jonathan_receipts/` | 1 Walmart test receipt (`ground_truth.json`) |
+   | `Jonathan Receipts` | `data/raw/jonathan_receipts/` | 13 Walmart test receipts (`ground_truth.json`) |
    | `Anthony Receipts` | `data/raw/anthony_receipts/` | 1 Walmart test receipt (`ground_truth.json`) |
    | `receipt_reader_synth weights … BEST` | `weights/receipt_reader_synth_clean/` | the trained model, all 8 files (~806 MB) |
 
    **Rename the photos** to the names the labels use (each folder's `ground_truth.json` says so in `_about`):
    - Allen: `IMG_3109.png` → `walmart-allen-1.png`, `IMG_3110.png` → `walmart-allen-2.png`, `IMG_3111.png` → `walmart-allen-3.png`
-   - Jonathan: `IMG_4797.HEIC` is an iPhone photo, so convert it to an upright PNG (needs `pillow-heif`, in `requirements.txt`):
+   - Jonathan: his photos are iPhone `.HEIC`s, so convert each to an upright PNG named as its label says (`source` in `ground_truth.json`; `IMG_4797.HEIC` is `walmart-jonathan-1.png`). Needs `pillow-heif`, in `requirements.txt`:
      ```bash
-     .venv/Scripts/python -c "from PIL import Image, ImageOps; from pillow_heif import register_heif_opener as r; r(); ImageOps.exif_transpose(Image.open('data/raw/jonathan_receipts/IMG_4797.HEIC')).convert('RGB').save('data/raw/jonathan_receipts/walmart-jonathan-1.png')"
+     .venv/Scripts/python -c "import json; from PIL import Image, ImageOps; from pillow_heif import register_heif_opener as r; r(); d='data/raw/jonathan_receipts/'; [ImageOps.exif_transpose(Image.open(d + v.get('source', 'IMG_4797.HEIC'))).convert('RGB').save(d + k) for k, v in json.load(open(d + 'ground_truth.json')).items() if k.endswith('.png')]"
      ```
-     Then delete the `.HEIC`. The crop box in the labels is for the upright PNG.
+     Then delete the `.HEIC`s. The crop boxes in the labels are for the upright PNGs. IMG_4820 (a reshoot of jonathan-1) and IMG_4821 (torn through its codes) have no label.
    - Anthony: `IMG_7310.HEIC` is an iPhone photo too. Convert it the same way to `data/raw/anthony_receipts/walmart-anthony-1.png`.
 3. **Make the synthetic receipts and the splits** (no training; ~10 min for the synthetic ones):
    ```bash
@@ -220,6 +220,25 @@ python receipt_reader/baseline.py data/donut/test --model weights/receipt_reader
 - **First check, current `synth_clean` weights, 6 synthetic test receipts:** recall 99% (174/176), codes 166/174, precision 70% (fee lines and lines read twice where tiles overlap), weights 0/34 (never taught), dates 0/6.
 - `synth.py 400 --long 120` no longer makes the same receipts as before for the same seed (weighed meat and pet food lines are new), so retrain rather than mixing old and new data. torch and transformers are now imported inside `load_model` / `read_receipt`, so the API's tests (`api/tests/test_receipt_tiles.py`) run these helpers without torch.
 - Open Food Facts can take 25 s or more per lookup, longer than the API client's 10 s timeout. If `chain_eval.py` fails with `ReadTimeout`, rerun it: answers are cached, so each run gets further.
+
+## Item count, and dates tried (2026-11-21)
+The test set now has 21 real receipts (153 items), with 12 of Jonathan's. `train.py` puts Walmart's "# ITEMS SOLD N" in the labels as a first menu line with no price (no new tokens), and `synth.py` prints it with the right count (fee and deposit lines left out). `read_auto` keeps it out of the tile join and returns it as `items_sold`; the API passes it on as `itemsPrinted`.
+
+```bash
+python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_count   # ~110 min, best epoch 8
+```
+
+| Real (21 receipts) | `receipt_reader_weights` | `receipt_reader_count` |
+| --- | --- | --- |
+| Recall | 145/153 | 147/153 |
+| Precision | 85% | 85% |
+| Codes read | 137 | 140 |
+| Weights exact | 14/14 | 14/14 |
+| Item count right | none | 19/20 |
+| Food end to end (124): codes exact, usable | 118, 98 | 120, 99 |
+
+- **Dates didn't work.** A version with the footer date as a last line (`as_cord(..., dates=True)`) read the date on 6 of 21 real receipts, looped (Corn Flakes 23 times on jonathan-10) and fell to 56% precision. Dates are off; "Bought on" covers it.
+- **Loop guards** (`try_cord_v2.py`): `drop_loops` cuts a run of more than 4 lines with the same code to one, and when two tiles start the same but then disagree by more than 2 lines (one tile looped: 7 milk/fee/deposit groups where the receipt has 5), `_join` keeps the newer tile's reading instead of adding it whole. Before that fix the count model's precision was 76%. A phone-style crop of jonathan-5 (narrower, so 8 tiles) showed one more case: a tile whose cut-off top line was misread as a product ("CABBAGE GRN") didn't line up at all and was added whole (50 items for 41). `_join` now drops up to 2 unmatched lines at the top of a tile, as a last resort; it reads 41 of 41, and the test-set scores are unchanged. `NOT_ITEM` also drops `MGR` and `REPRINT` header lines.
 
 ## Next (training)
 1. **Label more real Walmart Canada receipts** (30 to 50) in a `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`, especially long ones. Black out card numbers and the TC# first. Every new receipt goes in test or train, never both. Auto mode already reads every test item, so the test set is too small to show whether training helps.

@@ -57,13 +57,28 @@ def json2token(value) -> str:
 WEIGHT = re.compile(r"(\d+\.\d+)\s*kg\s*@\s*\$?(\d+\.\d{2})")
 
 
-def as_cord(parse: dict) -> dict:
+def printed_date(iso: str) -> str:
+    """"2026-11-20" as Walmart prints it in the footer: "11/20/26"."""
+    year, month, day = iso.split("-")
+    return f"{month}/{day}/{year[2:]}"
+
+
+def as_cord(parse: dict, dates: bool = False) -> dict:
     """Our labels in CORD's format: one menu line per item, the printed code after the name.
 
     A weighed line's weight ("0.896 kg @ $8.11 /kg") goes in CORD's own cnt ("0.896 kg") and
     unitprice ("8.11") fields, which the CORD model's tokenizer already has.
+
+    A Walmart receipt's "# ITEMS SOLD N" line comes first, as an extra line with no price: no new
+    tokens, and read_auto pulls it out before tidy_lines (which drops priceless lines) runs.
+    Other stores print it differently, so their receipts don't get it. With dates=True the
+    footer date ("11/20/26") comes last too; that model (2026-11-20) read the count on 19 of 20
+    real receipts but the date on only 6 of 21, and looped, so dates are off by default.
     """
+    walmart = parse.get("store") == "Walmart"
     menu = []
+    if walmart and parse.get("items_sold") is not None:
+        menu.append({"nm": f"# ITEMS SOLD {parse['items_sold']}"})
     for item in parse.get("items", []):
         line = {"nm": " ".join(p for p in (item.get("name", ""), item.get("code", "")) if p)}
         if match := WEIGHT.search(item.get("weight", "")):
@@ -71,6 +86,8 @@ def as_cord(parse: dict) -> dict:
             line["unitprice"] = match[2]
         line["price"] = item["price"]
         menu.append(line)
+    if dates and walmart and parse.get("purchase_date"):
+        menu.append({"nm": printed_date(parse["purchase_date"])})
     return {"menu": menu}
 
 

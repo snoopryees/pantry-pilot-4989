@@ -58,7 +58,8 @@ def main() -> None:
     print(header + f"{'codes':>5} {'total':>5} {'secs':>5}")
 
     # Real and synthetic test receipts are summed apart, so neither hides the other.
-    keys = ("items", "predicted", "matched", "codes", "weighed", "weights", "dates", "dated")
+    keys = ("items", "predicted", "matched", "codes", "weighed", "weights", "dates", "dated",
+            "counts", "counted")
     groups = {g: dict.fromkeys(keys + ("totals", "scored"), 0) for g in ("real", "synthetic")}
     with_total = 0
     for photo in photos:
@@ -78,6 +79,8 @@ def main() -> None:
             sums[key] += s[key]
         sums["dates"] += bool(s["date_ok"])
         sums["dated"] += s["date_ok"] is not None
+        sums["counts"] += bool(s["count_ok"])
+        sums["counted"] += s["count_ok"] is not None
         sums["totals"] += bool(s["total_ok"])
         with_total += s["total_ok"] is not None
         sums["scored"] += 1
@@ -98,6 +101,8 @@ def main() -> None:
             f"codes read on {sums['codes']} of {sums['matched']} matched items"
             + (f", weights exact on {sums['weights']} of {sums['weighed']}" if sums["weighed"] else "")
             + (f", date right on {sums['dates']}/{sums['dated']}" if sums["dated"] else "")
+            + (f", items sold right on {sums['counts']}/{sums['counted']}"
+               if sums["counted"] else "")
             + (f", total right on {sums['totals']}/{with_total}." if with_total else ".")
         )
     print(f"Raw output saved in {out_dir}")
