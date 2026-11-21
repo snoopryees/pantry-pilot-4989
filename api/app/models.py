@@ -307,6 +307,10 @@ class CookChange(ApiModel):
     quantity: float | None = None  # what comes off, in the item's unit
     unit: Unit | None = None
     left: float | None = None  # what's left after, in the item's unit
+    # How much of the item there is now, so the user can type what they used when the recipe's
+    # amount couldn't be worked out. Both null when the item's amount isn't tracked.
+    item_quantity: float | None = None
+    item_unit: Unit | None = None
 
 
 class CookApplyChange(ApiModel):

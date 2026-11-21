@@ -33,6 +33,7 @@ from app.models import (
     MealPlan,
     MealUse,
 )
+from app.services.foodtext import words
 from app.services.mealdb import Recipe, find_recipes
 from app.services.measures import parse_measure
 from app.services.recipe_assign import assign_recipes, spare_recipes
@@ -496,6 +497,16 @@ def to_meal_plan(
     )
 
 
+def _loose_measure(ingredient: str, measures: dict[str, str]) -> str:
+    """The measure whose key and the ingredient share all of one side's words, or ""."""
+    wanted = set(words(ingredient))
+    for key, text in measures.items():
+        have = set(words(key))
+        if wanted and have and (have <= wanted or wanted <= have):
+            return text
+    return ""
+
+
 def _build_meal(
     meal_id: str,
     draft_meal: DraftMeal,
@@ -536,10 +547,14 @@ def _build_meal(
     else:
         ingredients = draft_meal.ingredients
         used = [it for name in draft_meal.uses if (it := _find_item(name, pantry))]
-        # The LLM's own measures, matched to its ingredients whatever their case.
+        # The LLM's own measures, matched to its ingredients whatever their case. A key that
+        # isn't written exactly like the ingredient ("pork" for "Ground pork") still counts when
+        # one name's words contain the other's.
         measures = {name.strip().lower(): text for name, text in draft_meal.measures.items()}
         for ingredient in ingredients:
-            text = measures.get(ingredient.strip().lower(), "")
+            text = measures.get(ingredient.strip().lower(), "") or _loose_measure(
+                ingredient, measures
+            )
             if text:
                 quantity, unit = parse_measure(text)
                 amounts.append(

@@ -6,7 +6,7 @@ import Chip from './Chip'
  * Full-screen recipe page for one meal: photo on top, quick facts, the ingredients (each marked
  * "In pantry" or "To buy", with the recipe's measure), then the steps and a link to the full
  * recipe. Plans saved before have/need existed still list their ingredients, just without the
- * marks. With `onCook` (a meal in the plan, not yet cooked), Done calls onCook(meal) so the
+ * marks. With `onCook` (a meal in the plan), Done calls onCook(meal) so the
  * finished-cooking check can run; otherwise it just closes.
  */
 export default function MealDetails({ meal, onClose, onCook }) {
@@ -60,7 +60,6 @@ export default function MealDetails({ meal, onClose, onCook }) {
                   <Fact icon={<BagIcon />}>{need.size} to buy</Fact>
                 </>
               )}
-              {meal.cooked && <Fact icon={<CheckIcon />}>Cooked</Fact>}
               {steps.length > 0 && (
                 <Fact icon={<ListIcon />}>
                   {steps.length} step{steps.length === 1 ? '' : 's'}
@@ -121,7 +120,7 @@ export default function MealDetails({ meal, onClose, onCook }) {
         </div>
 
         <div className="shrink-0 border-t border-line bg-canvas px-5 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]">
-          <Button onClick={onCook && !meal.cooked ? () => onCook(meal) : onClose}>Done</Button>
+          <Button onClick={onCook ? () => onCook(meal) : onClose}>Done</Button>
         </div>
       </div>
     </div>

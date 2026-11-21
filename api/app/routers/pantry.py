@@ -167,7 +167,12 @@ def cook_preview(body: CookPreviewIn, session: SessionDep, user_id: UserDep) -> 
             continue
         taken.add(item.id)
         change = CookChange(
-            ingredient=ingredient.name, item_id=item.id, item_name=item.name, action="ask"
+            ingredient=ingredient.name,
+            item_id=item.id,
+            item_name=item.name,
+            action="ask",
+            item_quantity=item.quantity,
+            item_unit=item.unit,
         )
         tracked = item.quantity is not None and item.unit is not None
         if tracked and ingredient.quantity is not None and ingredient.unit == item.unit:

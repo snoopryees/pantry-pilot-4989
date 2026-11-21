@@ -124,6 +124,8 @@ def test_preview_takes_the_recipe_amount_off_a_tracked_item():
         "quantity": 300,
         "unit": "g",
         "left": 200,
+        "itemQuantity": 500,
+        "itemUnit": "g",
     }
 
 
@@ -287,3 +289,25 @@ def test_odd_measures_never_spoil_the_reply(monkeypatch):
 
     assert len(prompts) == 1  # not retried
     assert plan.meals[0].amounts == []
+
+
+def test_preview_says_how_much_there_is_when_it_has_to_ask():
+    add("Ground pork", 600, "g")
+
+    [change] = preview({"name": "ground pork"})  # the recipe's amount wasn't known
+
+    assert change["action"] == "ask"
+    assert (change["itemQuantity"], change["itemUnit"]) == (600, "g")
+
+
+def test_an_llm_measure_keyed_loosely_still_counts(monkeypatch):
+    llm_plan(
+        monkeypatch,
+        ingredients=["Ground pork", "Spinach"],
+        measures={"pork": "300 g", "spinach leaves": "100 g"},
+    )
+
+    plan = graph.run_planner(PANTRY, schedule=tonight_only())
+
+    amounts = {a.name: (a.quantity, a.unit) for a in plan.meals[0].amounts}
+    assert amounts == {"Ground pork": (300, "g"), "Spinach": (100, "g")}

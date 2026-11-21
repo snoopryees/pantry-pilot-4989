@@ -100,15 +100,11 @@ export default function MealPlan({ demo = false }) {
     else clearPlan(userKey)
   }
 
-  // Finished cooking: the pantry was updated, so mark the meal cooked (Done won't ask again) and
-  // forget the cached pantry so Home and Pantry show what's left.
+  // Finished cooking: the pantry was updated, so the meal leaves the plan (like Remove, which
+  // also drops groceries only it needed), and the cached pantry is forgotten so Home and Pantry
+  // show what's left.
   function cooked(meal) {
-    const next = {
-      ...plan,
-      meals: plan.meals.map((m) => (m.id === meal.id ? { ...m, cooked: true } : m)),
-    }
-    setPlan(next)
-    savePlan(userKey, next)
+    remove(meal.id)
     clearPantryCache()
     setCooking(null)
     setDetails(null)
@@ -315,10 +311,7 @@ function PlanBody({ plan, demo, onOpen, onRemove, onStartOver }) {
               {group.meals.map((meal) => (
                 <li key={meal.id} className="rounded-card border border-line bg-surface p-4">
                   <div className="flex items-center justify-between text-xs text-ink-muted">
-                    <span>
-                      {slotName(meal)}
-                      {meal.cooked && <span className="text-fresh-fg"> · Cooked</span>}
-                    </span>
+                    <span>{slotName(meal)}</span>
                     {!demo && (
                       <button
                         type="button"

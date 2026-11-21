@@ -9,33 +9,38 @@ function formatAmount(quantity, unit) {
   return unit === 'count' ? `${value}` : `${value} ${unit}`
 }
 
-/** What one pantry change says, and whether it's ticked to start with. */
-function describe(change) {
+const unitLabel = (unit) => (unit === 'count' ? '' : unit)
+
+/**
+ * How a row starts. A tracked item (its amount is known) gets an amount to take off: the
+ * recipe's when it could be worked out, otherwise empty for the user to fill in. `all` means the
+ * whole item is used. An untracked item can only be "used it all up", and starts unticked.
+ */
+function startingRow(change) {
+  const tracked = change.itemQuantity != null
   if (change.action === 'subtract') {
-    const left = formatAmount(change.left, change.unit)
-    return {
-      text: `Take ${formatAmount(change.quantity, change.unit)} off (${left} left)`,
-      ticked: true,
-    }
+    return { include: true, all: false, amount: String(change.quantity) }
   }
-  if (change.action === 'use_up') return { text: 'Use it all up', ticked: true }
-  return { text: 'Used it all up?', ticked: false }
+  if (change.action === 'use_up') return { include: true, all: true, amount: '' }
+  return { include: false, all: !tracked, amount: '' }
 }
 
 /**
  * Finished cooking (step 8): asks first, as a double check, then shows what will come out of
- * the pantry (`POST /pantry/cook/preview`) with a tick for each, and saves only what stays ticked
- * (`POST /pantry/cook`). Amounts come from the recipe's measures (`meal.amounts`); where one
- * can't be worked out the user says whether the item is used up. Calls onCooked(meal) once the
- * pantry is updated.
+ * the pantry (`POST /pantry/cook/preview`) and saves only the rows left ticked (`POST
+ * /pantry/cook`). For an item whose amount is tracked, the row takes an amount off: the recipe's
+ * (from `meal.amounts`) when it could be worked out, or one the user types, with a "Used it all
+ * up" button for when the whole thing went in. Calls onCooked(meal) once the pantry is updated.
  */
 export default function CookSheet({ meal, onClose, onCooked }) {
   const [stage, setStage] = useState('ask') // ask | loading | review | saving
   const [changes, setChanges] = useState([])
-  const [ticked, setTicked] = useState({})
+  const [rows, setRows] = useState({})
   const [failed, setFailed] = useState(false)
 
   if (!meal) return null
+
+  const setRow = (id, update) => setRows({ ...rows, [id]: { ...rows[id], ...update } })
 
   async function review() {
     setStage('loading')
@@ -48,7 +53,7 @@ export default function CookSheet({ meal, onClose, onCooked }) {
     try {
       const found = await api.cookPreview(ingredients)
       setChanges(found)
-      setTicked(Object.fromEntries(found.map((c) => [c.itemId, describe(c).ticked])))
+      setRows(Object.fromEntries(found.map((c) => [c.itemId, startingRow(c)])))
       setStage('review')
     } catch (err) {
       if (err instanceof AuthError) return
@@ -57,16 +62,22 @@ export default function CookSheet({ meal, onClose, onCooked }) {
     }
   }
 
+  /** What one row asks the API to do, or null to leave the item alone. */
+  function changeFor(change) {
+    const row = rows[change.itemId]
+    if (!row?.include) return null
+    const tracked = change.itemQuantity != null
+    const amount = Number(row.amount)
+    if (!tracked || row.all || amount >= change.itemQuantity) {
+      return { itemId: change.itemId, usedUp: true }
+    }
+    return amount > 0 ? { itemId: change.itemId, quantity: amount } : null
+  }
+
   async function save() {
     setStage('saving')
     setFailed(false)
-    const chosen = changes
-      .filter((c) => ticked[c.itemId])
-      .map((c) =>
-        c.action === 'subtract'
-          ? { itemId: c.itemId, quantity: c.quantity }
-          : { itemId: c.itemId, usedUp: true },
-      )
+    const chosen = changes.map(changeFor).filter(Boolean)
     try {
       if (chosen.length) await api.cook(chosen)
       onCooked(meal)
@@ -112,25 +123,20 @@ export default function CookSheet({ meal, onClose, onCooked }) {
             </p>
           ) : (
             <>
-              <p className="mt-1 text-sm text-ink-muted">Untick anything you didn&apos;t use.</p>
-              <ul aria-label="Pantry changes" className="mt-3 flex flex-col divide-y divide-line">
+              <p className="mt-1 text-sm text-ink-muted">
+                Check how much you used. Untick anything you didn&apos;t use.
+              </p>
+              <ul
+                aria-label="Pantry changes"
+                className="mt-3 flex max-h-[55dvh] flex-col divide-y divide-line overflow-y-auto"
+              >
                 {changes.map((change) => (
-                  <li key={change.itemId}>
-                    <label className="flex items-center gap-3 py-2.5">
-                      <input
-                        type="checkbox"
-                        className="size-5 accent-primary"
-                        checked={Boolean(ticked[change.itemId])}
-                        onChange={(e) =>
-                          setTicked({ ...ticked, [change.itemId]: e.target.checked })
-                        }
-                      />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="text-[15px] font-medium">{change.itemName}</span>
-                        <span className="text-sm text-ink-muted">{describe(change).text}</span>
-                      </span>
-                    </label>
-                  </li>
+                  <CookRow
+                    key={change.itemId}
+                    change={change}
+                    row={rows[change.itemId] ?? startingRow(change)}
+                    onChange={(update) => setRow(change.itemId, update)}
+                  />
                 ))}
               </ul>
             </>
@@ -151,5 +157,74 @@ export default function CookSheet({ meal, onClose, onCooked }) {
         </>
       )}
     </BottomSheet>
+  )
+}
+
+/** One pantry item: a tick, then how much of it was used. */
+function CookRow({ change, row, onChange }) {
+  const tracked = change.itemQuantity != null
+  const amount = Number(row.amount)
+  const left = tracked && amount > 0 ? Math.max(change.itemQuantity - amount, 0) : null
+
+  return (
+    <li className="flex items-start gap-3 py-3">
+      <input
+        type="checkbox"
+        aria-label={`Update ${change.itemName}`}
+        className="mt-1 size-5 shrink-0 accent-primary"
+        checked={row.include}
+        onChange={(e) => onChange({ include: e.target.checked })}
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="text-[15px] font-medium">{change.itemName}</span>
+        {!tracked ? (
+          <span className="text-sm text-ink-muted">
+            {row.include ? 'Used it all up' : 'Used it all up?'}
+          </span>
+        ) : row.all ? (
+          <span className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-ink-muted">
+              Use all {formatAmount(change.itemQuantity, change.itemUnit)}
+            </span>
+            <button
+              type="button"
+              className="font-medium text-primary"
+              onClick={() => onChange({ all: false })}
+            >
+              Just some
+            </button>
+          </span>
+        ) : (
+          <span className="flex flex-wrap items-center gap-2 text-sm">
+            <label className="flex items-center gap-1.5 text-ink-muted">
+              Take off
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                aria-label={`How much ${change.itemName} you used`}
+                className="w-20 rounded-lg border border-line bg-surface px-2 py-1 text-ink"
+                value={row.amount}
+                placeholder="0"
+                onChange={(e) =>
+                  onChange({ amount: e.target.value, include: Number(e.target.value) > 0 })
+                }
+              />
+              {unitLabel(change.itemUnit)}
+            </label>
+            {left != null && (
+              <span className="text-ink-muted">({formatAmount(left, change.itemUnit)} left)</span>
+            )}
+            <button
+              type="button"
+              className="font-medium text-primary"
+              onClick={() => onChange({ all: true, include: true })}
+            >
+              Used it all up
+            </button>
+          </span>
+        )}
+      </div>
+    </li>
   )
 }
