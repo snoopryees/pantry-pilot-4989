@@ -176,7 +176,7 @@ function ReviewLines({ receipt, scanId }) {
   const [editingId, setEditingId] = useState(null)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
-  // The reader finds the printed date only about half the time; otherwise it's the scan day.
+  // The date printed on the receipt when the reader found it; otherwise the scan day.
   const [purchasedOn, setPurchasedOn] = useState(receipt.purchasedOn)
   const [today] = useState(() => isoDate(new Date()))
 
@@ -186,7 +186,13 @@ function ReviewLines({ receipt, scanId }) {
   const look = lookSummary(lines)
   const editing = lines.find((line) => line.id === editingId)
 
-  const subtitle = [receipt.store, `${receipt.itemsRead} items read`].filter(Boolean).join(' · ')
+  // The receipt's own item count, when the reader found it, shows if lines were missed.
+  const missed =
+    receipt.itemsPrinted > receipt.itemsRead ? receipt.itemsPrinted - receipt.itemsRead : 0
+  const read = missed
+    ? `${receipt.itemsRead} of ${receipt.itemsPrinted} items read`
+    : `${receipt.itemsRead} items read`
+  const subtitle = [receipt.store, read].filter(Boolean).join(' · ')
 
   function updateLine(id, changes) {
     setLines((current) => current.map((line) => (line.id === id ? { ...line, ...changes } : line)))
@@ -289,6 +295,19 @@ function ReviewLines({ receipt, scanId }) {
           <p className="mt-1 text-ink-muted">
             We couldn&apos;t read a receipt just now, so these items are an example and won&apos;t
             be added. Try the photo again.
+          </p>
+        </div>
+      )}
+
+      {missed > 0 && !receipt.sample && (
+        <div role="status" className="mb-4 rounded-card bg-neutral-bg p-4 text-sm">
+          <p className="font-semibold">
+            {plural(missed, '1 item', `${missed} items`)} on the receipt
+            {plural(missed, " wasn't", " weren't")} read
+          </p>
+          <p className="mt-1 text-ink-muted">
+            The receipt lists {receipt.itemsPrinted}. A flat, sharp photo of the whole receipt reads
+            best.
           </p>
         </div>
       )}

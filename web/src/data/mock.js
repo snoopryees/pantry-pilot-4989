@@ -113,6 +113,7 @@ export const receiptResult = {
   store: 'Walmart',
   purchasedOn: addDays(0),
   itemsRead: 12,
+  itemsPrinted: null,
   needsReview: [
     receiptLine('r1', 'Unknown item', 'pantry', null, {
       upc: '0628915004417',

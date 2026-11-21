@@ -300,6 +300,24 @@ describe('Guessed names', () => {
     await user.click(within(sheet).getByRole('button', { name: 'Save' }))
     expect(screen.getByRole('button', { name: 'Add 1 item to pantry' })).toBeEnabled()
   })
+
+  it('says how many printed items were not read', async () => {
+    const receipt = {
+      store: 'Walmart',
+      purchasedOn: addDays(0),
+      itemsRead: 1,
+      itemsPrinted: 3,
+      needsReview: [],
+      matched: [line('r1', 'Milk')],
+    }
+    const router = createMemoryRouter(routes, {
+      initialEntries: [{ pathname: '/app/scan/review', state: { receipt } }],
+    })
+    render(<RouterProvider router={router} />)
+
+    expect(await screen.findByText('Walmart · 1 of 3 items read')).toBeInTheDocument()
+    expect(screen.getByText("2 items on the receipt weren't read")).toBeInTheDocument()
+  })
 })
 
 describe('Dates', () => {
