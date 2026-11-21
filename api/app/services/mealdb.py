@@ -184,7 +184,7 @@ def find_recipes(
     ranked_names: list[str],
     cuisines: list[str] | tuple[str, ...] = (),
     days_left: list[int | None] | None = None,
-    items_to_search: int = 5,
+    items_to_search: int | None = None,
     per_item: int = 5,
     per_area: int = 3,
     limit: int | None = 8,
@@ -194,8 +194,10 @@ def find_recipes(
     Each recipe is scored (see recipe_ranking): food about to expire that it uses up counts most,
     a favourite cuisine adds a little, and ingredients you would have to buy count against it.
     `ranked_names` must already be sorted soonest-expiring first, and `days_left` (same order)
-    says how soon each expires; without it every item counts the same. Only a few items and areas
-    are searched, to keep the number of requests small. When TheMealDB has more recipes for an
+    says how soon each expires; without it every item counts the same. Every item expiring within
+    two days is searched (see recipe_ranking.items_to_search), or the 5 soonest if fewer, up to
+    10; `items_to_search` overrides that. Only a few areas are searched, to keep the number of
+    requests small. When TheMealDB has more recipes for an
     item or area than we take, a random few are taken, so asking again gives different
     suggestions instead of always the first ones in its list. `limit=None` returns everything
     found. Allergies and diets are not checked here: see graph.suitable_recipes.
@@ -206,7 +208,8 @@ def find_recipes(
     try:
         # The id lookups stay one after another, so a network that's down fails once, not once
         # per item. The full-recipe lookups (the bulk of the requests) then run together.
-        for name in ranked_names[:items_to_search]:
+        count = items_to_search or recipe_ranking.items_to_search(days_left)
+        for name in ranked_names[:count]:
             for query in ingredient_queries(name):
                 ids = recipe_ids_for(query)
                 if ids:

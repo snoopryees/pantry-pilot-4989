@@ -105,3 +105,77 @@ def test_recipes_with_no_category_are_not_limited():
     recipes = [recipe(n, "") for n in range(6)]
 
     assert len(rr.diversify(recipes, 5, lambda r: r.category, per_category=1)) == 5
+
+
+# --- which pantry items get a recipe search ---
+
+
+def test_five_soonest_are_searched_when_few_are_urgent():
+    assert rr.items_to_search([1, 9, 12, 20, 30, 40, 50]) == 5
+
+
+def test_every_urgent_item_is_searched():
+    assert rr.items_to_search([0, 0, 1, 1, 2, 2, 2, 9, 30]) == 7
+
+
+def test_the_search_is_capped():
+    assert rr.items_to_search([0] * 25) == rr.MAX_SEARCH_ITEMS
+
+
+def test_items_with_no_date_are_not_urgent():
+    assert rr.items_to_search([None, None, None, None, None, None, None]) == 5
+
+
+def test_without_dates_the_minimum_is_searched():
+    assert rr.items_to_search(None) == rr.MIN_SEARCH_ITEMS
+
+
+# --- a recipe for every urgent food ---
+
+
+def with_ingredients(n: int, *ingredients: str) -> Recipe:
+    return Recipe(id=str(n), title=f"Dish {n}", ingredients=tuple(ingredients))
+
+
+def titles(recipes) -> list[str]:
+    return [r.title for r in recipes]
+
+
+def test_an_urgent_food_with_no_recipe_in_the_top_gets_one():
+    pantry = foods(("Spinach", 1), ("Chicken", 1), ("Rice", 20))
+    ranked = [
+        with_ingredients(1, "chicken", "rice"),
+        with_ingredients(2, "rice", "peas"),
+        with_ingredients(3, "rice", "corn"),
+        with_ingredients(4, "spinach", "feta"),  # the only one that uses the spinach
+    ]
+
+    top = rr.cover_urgent(ranked, 3, pantry)[:3]
+
+    assert "Dish 4" in titles(top)
+    assert "Dish 1" in titles(top)  # it uses the urgent chicken, so it stays
+
+
+def test_nothing_changes_when_the_top_already_covers_every_urgent_food():
+    pantry = foods(("Spinach", 1), ("Chicken", 1))
+    ranked = [
+        with_ingredients(1, "spinach"),
+        with_ingredients(2, "chicken"),
+        with_ingredients(3, "rice"),
+    ]
+
+    assert titles(rr.cover_urgent(ranked, 2, pantry)) == ["Dish 1", "Dish 2", "Dish 3"]
+
+
+def test_an_urgent_food_that_no_recipe_uses_is_left_alone():
+    pantry = foods(("Kale", 0), ("Rice", 20))
+    ranked = [with_ingredients(1, "rice"), with_ingredients(2, "rice", "peas")]
+
+    assert titles(rr.cover_urgent(ranked, 1, pantry)) == ["Dish 1", "Dish 2"]
+
+
+def test_fresh_food_is_not_given_a_guaranteed_recipe():
+    pantry = foods(("Rice", 20))
+    ranked = [with_ingredients(1, "peas"), with_ingredients(2, "rice")]
+
+    assert titles(rr.cover_urgent(ranked, 1, pantry)) == ["Dish 1", "Dish 2"]

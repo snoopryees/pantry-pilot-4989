@@ -35,6 +35,25 @@ JITTER = 0.25  # up to this much is added at random, so near-equal recipes vary 
 
 MAX_PER_CATEGORY = 4  # recipes from one TheMealDB category (Chicken, Beef...) in the final list
 
+# Which pantry items get a recipe search. Everything that expires within URGENT_DAYS gets one, so
+# no urgent food is left without recipe ideas, but never fewer than MIN_SEARCH_ITEMS (the soonest
+# ones) and never more than MAX_SEARCH_ITEMS, to keep the number of requests down.
+MIN_SEARCH_ITEMS = 5
+MAX_SEARCH_ITEMS = 10
+
+
+def items_to_search(days_left: Sequence[int | None] | None) -> int:
+    """How many of the pantry items (soonest-expiring first) to search recipes for.
+
+    The urgent ones (best-before today up to URGENT_DAYS from now) all count, topped up to
+    MIN_SEARCH_ITEMS with the next soonest, and capped at MAX_SEARCH_ITEMS. Without dates it is
+    MIN_SEARCH_ITEMS. Food already past its date is left out of the pantry before this is called.
+    """
+    if days_left is None:
+        return MIN_SEARCH_ITEMS
+    urgent = sum(1 for days in days_left if days is not None and days <= URGENT_DAYS)
+    return min(max(urgent, MIN_SEARCH_ITEMS), MAX_SEARCH_ITEMS)
+
 
 def urgency_weight(days_left: int | None) -> float:
     if days_left is None:
@@ -115,3 +134,40 @@ def diversify(
             counts[category] = counts.get(category, 0) + 1
         picked.append(rec)
     return [*picked, *skipped][:limit] if len(picked) < limit else picked[:limit]
+
+
+def _uses(ingredients: Sequence[str], food: PantryFood) -> bool:
+    return any(_covers(food.words, frozenset(words(ingredient))) for ingredient in ingredients)
+
+
+def cover_urgent(recipes: Sequence, limit: int, foods: Sequence[PantryFood]) -> list:
+    """Reorder best-first `recipes` so the first `limit` of them include a recipe for each
+    urgent pantry food (weight URGENT_WEIGHT) that any recipe uses.
+
+    The score already favours recipes that use urgent food, but with many urgent items one can
+    still miss the cut. For each urgent food with no recipe in the first `limit`, the best recipe
+    that uses it takes the place of the lowest-ranked one that uses no urgent food. Recipes need
+    `.ingredients`.
+    """
+    urgent = [food for food in foods if food.weight == URGENT_WEIGHT and food.words]
+    top, rest = list(recipes[:limit]), list(recipes[limit:])
+    for food in urgent:
+        if any(_uses(rec.ingredients, food) for rec in top):
+            continue
+        candidate = next((rec for rec in rest if _uses(rec.ingredients, food)), None)
+        if candidate is None:
+            continue  # no recipe uses it; the LLM can plan something with it by itself
+        victim = next(
+            (
+                rec
+                for rec in reversed(top)
+                if not any(_uses(rec.ingredients, other) for other in urgent)
+            ),
+            None,
+        )
+        if victim is None:
+            break  # every recipe already uses urgent food
+        top.remove(victim)
+        rest.remove(candidate)
+        top.append(candidate)
+    return [*top, *rest]

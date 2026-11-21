@@ -18,7 +18,12 @@ from app.llm.json_reply import parse_json_object
 from app.llm.router import get_llm
 from app.models import MEAL_SLOTS, ChipVariant, GroceryItem, Meal, MealPlan, MealUse
 from app.services.mealdb import Recipe, find_recipes
-from app.services.recipe_ranking import diversify
+from app.services.recipe_ranking import (
+    cover_urgent,
+    diversify,
+    items_to_search,
+    pantry_foods,
+)
 
 log = logging.getLogger("uvicorn.error")  # shows up in the uvicorn console without extra setup
 
@@ -559,10 +564,14 @@ def build_graph():
 _graph = build_graph()
 
 
-def suitable_recipes(recipes: list[Recipe], restrictions: list[str] | None) -> list[Recipe]:
+def suitable_recipes(
+    recipes: list[Recipe], restrictions: list[str] | None, foods: list | None = None
+) -> list[Recipe]:
     """Recipes worth offering the LLM: those that break an allergy or diet are removed, and the
     rest keep find_recipes' order (best score first), except that no more than MAX_PER_CATEGORY
-    come from one category, so the list isn't twelve chicken dishes.
+    come from one category, so the list isn't twelve chicken dishes. With `foods` (the pantry as
+    recipe_ranking.pantry_foods gives it), every urgent food that some recipe uses gets one in the
+    list.
 
     The filter is plain code, like the critic, so the LLM never sees a recipe it mustn't use. It
     runs before the list is cut to MAX_PROMPT_RECIPES, so filtered recipes don't leave it short.
@@ -572,6 +581,8 @@ def suitable_recipes(recipes: list[Recipe], restrictions: list[str] | None) -> l
         for rec in recipes
         if first_clash([rec.title, *rec.ingredients], restrictions or []) is None
     ]
+    if foods:
+        fits = cover_urgent(fits, MAX_PROMPT_RECIPES, foods)
     return diversify(fits, MAX_PROMPT_RECIPES, lambda rec: rec.category.lower())
 
 
@@ -614,14 +625,13 @@ def run_planner(
     # Fetch recipes once, not on every retry. No internet means no recipes, not an error.
     started = time.perf_counter()
     ranked = rank_by_expiry(pantry, today)
+    names = [item["name"] for item in ranked]
+    days = [days_left(item, today) for item in ranked]
+    log.info("plan: searching recipes for the %d soonest items", items_to_search(days))
     recipes = suitable_recipes(
-        find_recipes(
-            [item["name"] for item in ranked],
-            cuisines=cuisines or [],
-            days_left=[days_left(item, today) for item in ranked],
-            limit=None,
-        ),
+        find_recipes(names, cuisines=cuisines or [], days_left=days, limit=None),
         restrictions,
+        pantry_foods(names, days),
     )
     log.info("plan: %d recipes found in %.1fs", len(recipes), _since(started))
     result = _graph.invoke(
