@@ -13,7 +13,15 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ValidationError, field_validator
 
-from app.agents.critic_rules import STAPLE_NAMES, check_plan, first_clash, in_pantry, staples_in
+from app.agents.critic_rules import (
+    STAPLE_NAMES,
+    check_plan,
+    clash_verb,
+    first_clash,
+    in_pantry,
+    meal_foods,
+    staples_in,
+)
 from app.llm.json_reply import parse_json_object
 from app.llm.router import get_llm
 from app.models import MEAL_SLOTS, ChipVariant, GroceryItem, Meal, MealPlan, MealUse
@@ -646,6 +654,47 @@ def build_graph():
 _graph = build_graph()
 
 
+def drop_unsafe(plan: MealPlan, restrictions: list[str]) -> MealPlan:
+    """The plan without any meal or grocery that breaks an allergy or diet.
+
+    The critic sends such a plan back to the LLM, but after the last try the plan is returned
+    anyway, and allergies and diets are hard rules: a meal that breaks one is never shown. What
+    was left out is said in the critic note.
+    """
+    if not restrictions:
+        return plan
+    kept, notes = [], []
+    for meal in plan.meals:
+        clash = first_clash(meal_foods(meal), restrictions)
+        if clash:
+            notes.append(f'"{meal.title}" {clash_verb(clash)} {clash}')
+        else:
+            kept.append(meal)
+    groceries = [g for g in plan.grocery_list if first_clash([g.name], restrictions) is None]
+    dropped = [g.name for g in plan.grocery_list if g not in groceries]
+    if not notes and not dropped:
+        return plan
+    left_out = []
+    if notes:
+        meals = "meal" if len(notes) == 1 else "meals"
+        left_out.append(f"{len(notes)} {meals} ({'; '.join(notes)})")
+    if dropped:
+        left_out.append(f"{', '.join(dropped)} from the grocery list")
+    note = f"Left out {' and '.join(left_out)}: they don't fit your household's allergies or diet."
+    summary = plan.summary
+    if not kept:
+        summary = "No meals fit everyone's allergies and diet this time. Try again."
+    return plan.model_copy(
+        update={
+            "meals": kept,
+            "grocery_list": groceries,
+            "extras": [g.name for g in groceries],
+            "summary": summary,
+            "critic": f"{plan.critic} {note}".strip(),
+        }
+    )
+
+
 def suitable_recipes(
     recipes: list[Recipe], restrictions: list[str] | None, foods: list | None = None
 ) -> list[Recipe]:
@@ -754,4 +803,5 @@ def run_planner(
     if not result["plan"].meals:
         # Every attempt was unreadable. An error with "Try again" beats a blank screen.
         raise LLMUnavailableError(result.get("reply_error") or "the planner returned no meals")
-    return result["plan"]
+    # Allergies and diets are hard rules: whatever still breaks one after the last try goes.
+    return drop_unsafe(result["plan"], restrictions or [])
