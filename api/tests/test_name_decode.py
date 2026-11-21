@@ -75,11 +75,16 @@ def test_an_unknown_or_bad_item_is_none_and_the_rest_still_decode(monkeypatch):
     ]
 
 
-def test_not_food_counts_even_without_a_name(monkeypatch):
-    use(monkeypatch, '{"items":[{"n":1,"name":null,"food":false},{"n":2,"name":null}]}')
-    dog_treats, unknown = decode(["MB FLVR SML", "XYZ QRT"])
-    assert dog_treats is not None and dog_treats.food is False  # dropped, not left to name
-    assert unknown is None  # food or not, nobody knows: the user names it
+def test_not_food_needs_a_name(monkeypatch):
+    # gpt-oss gives "food": false to food it can't place; dropping those would lose real food.
+    use(
+        monkeypatch,
+        '{"items":[{"n":1,"name":null,"storage":null,"food":false},'
+        '{"n":2,"name":"toothpaste","storage":null,"food":false}]}',
+    )
+    sauce, toothpaste = decode(["NDO MED 490", "COLG REG TP"])
+    assert sauce is None  # the user names it on Review
+    assert toothpaste == DecodedName(name="toothpaste", storage="pantry", food=False)
 
 
 def test_the_prompt_says_pet_food_isnt_food(monkeypatch):
