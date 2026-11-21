@@ -17,6 +17,7 @@ from functools import lru_cache
 
 import httpx
 
+from app.services import recipe_ranking
 from app.services.foodtext import words
 
 BASE_URL = "https://www.themealdb.com/api/json/v1/1"
@@ -170,12 +171,6 @@ def _fetch_recipes(recipe_ids: list[str]) -> list[Recipe]:
         return [rec for rec in pool.map(fetch, recipe_ids) if rec is not None]
 
 
-def _pantry_overlap(rec: Recipe, pantry_words: list[set[str]]) -> int:
-    """How many pantry items this recipe uses, by shared words ("chicken thighs" ~ "chicken")."""
-    recipe_words = [set(words(ingredient)) for ingredient in rec.ingredients]
-    return sum(1 for item in pantry_words if any(item & r for r in recipe_words))
-
-
 def _pick(options: list[str] | tuple[str, ...], count: int) -> list[str]:
     """`count` of the options, chosen at random when there are more than that, else all of them
     in their order. TheMealDB lists recipes in a fixed order, so taking the first few would
@@ -188,6 +183,7 @@ def _pick(options: list[str] | tuple[str, ...], count: int) -> list[str]:
 def find_recipes(
     ranked_names: list[str],
     cuisines: list[str] | tuple[str, ...] = (),
+    days_left: list[int | None] | None = None,
     items_to_search: int = 5,
     per_item: int = 5,
     per_area: int = 3,
@@ -195,14 +191,14 @@ def find_recipes(
 ) -> list[Recipe]:
     """Recipes for the soonest-expiring pantry items and from the user's favourite cuisines.
 
-    Using up food comes first, so cuisines are a hint, not a filter: recipes that use something
-    in the pantry rank above those that don't, then a favourite cuisine comes first, then the
-    recipe using the most pantry items. `ranked_names` must already be sorted soonest-expiring
-    first. Only a few items and areas are searched, to keep the number of requests small. When
-    TheMealDB has more recipes for an item or area than we take, a random few are taken, so
-    asking again gives different suggestions instead of always the first ones in its list.
-    `limit=None` returns everything found. Allergies and diets are not checked here: see
-    graph.suitable_recipes.
+    Each recipe is scored (see recipe_ranking): food about to expire that it uses up counts most,
+    a favourite cuisine adds a little, and ingredients you would have to buy count against it.
+    `ranked_names` must already be sorted soonest-expiring first, and `days_left` (same order)
+    says how soon each expires; without it every item counts the same. Only a few items and areas
+    are searched, to keep the number of requests small. When TheMealDB has more recipes for an
+    item or area than we take, a random few are taken, so asking again gives different
+    suggestions instead of always the first ones in its list. `limit=None` returns everything
+    found. Allergies and diets are not checked here: see graph.suitable_recipes.
     """
     found: dict[str, Recipe] = {}
     liked_areas = areas_for(cuisines)
@@ -224,11 +220,12 @@ def find_recipes(
     for rec in _fetch_recipes(list(dict.fromkeys(wanted))):
         found[rec.id] = rec
 
-    pantry_words = [set(words(name)) for name in ranked_names]
+    foods = recipe_ranking.pantry_foods(ranked_names, days_left)
     liked = {area.lower() for area in liked_areas}
-
-    def rank(rec: Recipe) -> tuple[bool, bool, int]:
-        overlap = _pantry_overlap(rec, pantry_words)
-        return (overlap > 0, rec.area.lower() in liked, overlap)
-
-    return sorted(found.values(), key=rank, reverse=True)[:limit]
+    scores = {
+        rec.id: recipe_ranking.score_recipe(
+            rec.ingredients, rec.area, foods, liked, recipe_ranking.JITTER
+        )
+        for rec in found.values()
+    }
+    return sorted(found.values(), key=lambda rec: scores[rec.id], reverse=True)[:limit]

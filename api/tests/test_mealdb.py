@@ -3,7 +3,14 @@
 import httpx
 import pytest
 
-from app.services import mealdb
+from app.services import mealdb, recipe_ranking
+
+
+@pytest.fixture(autouse=True)
+def no_jitter(monkeypatch):
+    """Scores get a little random jitter in real use; tests want the plain order."""
+    monkeypatch.setattr(recipe_ranking, "JITTER", 0)
+
 
 FILTER = {
     "spinach": {"meals": [{"idMeal": "1", "strMeal": "Spinach pie"}]},
@@ -201,13 +208,14 @@ def test_favourite_cuisines_are_searched_but_using_up_food_comes_first(with_thai
     assert ("filter.php", {"a": "Thai"}) in with_thai
 
 
-def test_a_favourite_cuisine_comes_first_among_recipes_that_use_the_pantry(with_thai):
-    # Pad see ew uses the rice noodles (1 item), the stir-fry uses 2, but Thai is a favourite.
+def test_using_up_more_food_beats_a_favourite_cuisine(with_thai):
+    # Pad see ew uses the rice noodles (1 item), the stir-fry uses 2. Thai is a favourite, but it
+    # only adds a little, so using up more food still wins.
     recipes = mealdb.find_recipes(
         ["Rice noodles", "Spinach, bagged", "Chicken thighs"], cuisines=["thai"]
     )
 
-    assert [r.title for r in recipes] == ["Pad see ew", "Chicken stir-fry", "Spinach pie"]
+    assert [r.title for r in recipes] == ["Chicken stir-fry", "Pad see ew", "Spinach pie"]
 
 
 def test_limit_none_returns_everything_found(with_thai):
