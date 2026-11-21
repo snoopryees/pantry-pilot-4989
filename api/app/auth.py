@@ -5,6 +5,7 @@ API checks signatures locally and needs no shared secret. Without SUPABASE_URL e
 request is refused (503), never let through.
 """
 
+import logging
 from functools import lru_cache
 from typing import Annotated
 
@@ -14,8 +15,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import get_settings
 
+log = logging.getLogger("uvicorn.error")  # shows in the uvicorn console without extra setup
+
 ALGORITHMS = ["ES256", "RS256"]
 AUDIENCE = "authenticated"
+# Seconds of difference allowed between this computer's clock and Supabase's. A token is issued
+# ("iat") a moment before it's used, so a laptop clock a second or two slow made every fresh
+# token "not yet valid" and sent the user straight back to the login screen.
+CLOCK_LEEWAY_SECONDS = 30
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -42,6 +49,7 @@ def verify_token(token: str, supabase_url: str) -> str:
             algorithms=ALGORITHMS,
             audience=AUDIENCE,
             issuer=f"{supabase_url}/auth/v1",
+            leeway=CLOCK_LEEWAY_SECONDS,
             options={"require": ["exp", "sub"]},
         )
     except jwt.PyJWKClientConnectionError as err:
@@ -49,6 +57,8 @@ def verify_token(token: str, supabase_url: str) -> str:
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Couldn't reach Supabase to check login"
         ) from err
     except jwt.PyJWTError as err:
+        # The reason is for whoever runs the server (wrong project, clock, expired token...).
+        log.warning("login token rejected: %s: %s", type(err).__name__, err)
         raise _unauthorized("Invalid or expired login") from err
     return claims["sub"]
 
