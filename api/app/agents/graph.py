@@ -26,7 +26,7 @@ from app.llm.json_reply import parse_json_object
 from app.llm.router import get_llm
 from app.models import MEAL_SLOTS, ChipVariant, GroceryItem, Meal, MealPlan, MealUse
 from app.services.mealdb import Recipe, find_recipes
-from app.services.recipe_assign import assign_recipes
+from app.services.recipe_assign import assign_recipes, spare_recipes
 from app.services.recipe_ranking import (
     cover_urgent,
     diversify,
@@ -59,6 +59,7 @@ class PlanState(TypedDict, total=False):
     recipes: list[Recipe]  # the recipes given to slots in code, see recipe_assign
     fixed: list["DraftMeal"]  # those meals, as drafts, added to whatever the LLM plans
     llm_slots: list[tuple[int, str]]  # the slots left for the LLM (none: no LLM call)
+    spares: dict[tuple[int, str], list[Recipe]]  # other recipes per slot, see spare_recipes
     shopping_day: int | None  # days from today to the next shopping trip, if one is set
     slots: list[tuple[int, str]]  # the (day, meal) pairs to plan, see plan_slots
     plan_with_groceries: bool
@@ -358,6 +359,7 @@ def to_meal_plan(
     recipes: list[Recipe] | None = None,
     slots: list[tuple[int, str]] | None = None,
     out_of_staples: list[str] | None = None,
+    spares: dict[tuple[int, str], list[Recipe]] | None = None,
 ) -> MealPlan:
     """Turn the LLM's draft into the app's MealPlan.
 
@@ -366,6 +368,7 @@ def to_meal_plan(
     dropped, so a meal never shows another dish's photo. Only the scheduled meals (`slots`) are
     kept: a meal for a slot that isn't scheduled, or a second meal for a filled slot, is dropped.
     A staple the household is out of that a meal needs goes on the grocery list here, in code.
+    A meal given a recipe carries its slot's `spares` as `alternatives`, built the same way.
     """
     out = set(out_of_staples or [])
     slots = slots if slots is not None else plan_slots(today)
@@ -381,43 +384,26 @@ def to_meal_plan(
         open_slots.remove(slot)
         day, meal = slot
         source = offered.get(draft_meal.recipe_id or "")
-        if source and source.ingredients:
-            # A recipe is shown as TheMealDB wrote it: its own ingredients, steps and method. The
-            # LLM only chose it for this slot. (It used to write the ingredient list itself and
-            # dropped everything not in the pantry, so a meal looked cookable when it wasn't.)
-            ingredients = list(dict.fromkeys(ing.capitalize() for ing in source.ingredients))
-            used = [
-                item
-                for item in pantry
-                if any(
-                    staples_in(ing) is None and in_pantry(ing, [item["name"]])
-                    for ing in ingredients
-                )
-            ]
-        else:
-            ingredients = draft_meal.ingredients
-            used = [it for name in draft_meal.uses if (it := _find_item(name, pantry))]
-        uses = [_use_chip(item, today) for item in used]
-        used_ids.update(item["id"] for item in used)
-        steps = list(source.steps) if source and source.steps else draft_meal.steps
-        meals.append(
-            Meal(
-                id=f"meal{i}",
-                when=meal_label(day, today, meal),
-                meal=meal,
-                title=draft_meal.title,
-                uses=uses,
-                ingredients=ingredients,
-                day=day,
-                after_shopping=shopping_day is not None and day >= shopping_day,
-                recipe_id=source.id if source else None,
-                image=(source.image or None) if source else None,
-                recipe_url=source.url if source else None,
-                have=[x for x in ingredients if in_pantry(x, pantry_names, out)],
-                need=[x for x in ingredients if not in_pantry(x, pantry_names, out)],
-                steps=steps[:MAX_STEPS],
-            )
+        built, used = _build_meal(
+            f"meal{i}", draft_meal, source, slot, pantry, pantry_names, today, shopping_day, out
         )
+        used_ids.update(item["id"] for item in used)
+        if source:
+            built.alternatives = [
+                _build_meal(
+                    f"meal{i}-alt{k}",
+                    DraftMeal(title=spare.title, recipe_id=spare.id),
+                    spare,
+                    slot,
+                    pantry,
+                    pantry_names,
+                    today,
+                    shopping_day,
+                    out,
+                )[0]
+                for k, spare in enumerate((spares or {}).get(slot, []), start=1)
+            ]
+        meals.append(built)
     meals.sort(key=lambda meal: (meal.day, MEAL_SLOTS.index(meal.meal)))
 
     expiring = [i for i in pantry if (d := days_left(i, today)) is not None and d <= PLAN_DAYS]
@@ -443,6 +429,56 @@ def to_meal_plan(
         shopping_on=None if shopping_day is None else today + timedelta(days=shopping_day),
         plan_with_groceries=plan_with_groceries,
     )
+
+
+def _build_meal(
+    meal_id: str,
+    draft_meal: DraftMeal,
+    source: Recipe | None,
+    slot: tuple[int, str],
+    pantry: list[dict],
+    pantry_names: list[str],
+    today: date,
+    shopping_day: int | None,
+    out: set[str],
+) -> tuple[Meal, list[dict]]:
+    """One meal for a slot, and the pantry items it uses up.
+
+    A recipe is shown as TheMealDB wrote it: its own ingredients, steps and photo. (The LLM used to
+    write the ingredient list itself and dropped everything not in the pantry, so a meal looked
+    cookable when it wasn't.) A meal the LLM invented keeps its own ingredients and steps.
+    """
+    day, meal = slot
+    if source and source.ingredients:
+        ingredients = list(dict.fromkeys(ing.capitalize() for ing in source.ingredients))
+        used = [
+            item
+            for item in pantry
+            if any(
+                staples_in(ing) is None and in_pantry(ing, [item["name"]]) for ing in ingredients
+            )
+        ]
+    else:
+        ingredients = draft_meal.ingredients
+        used = [it for name in draft_meal.uses if (it := _find_item(name, pantry))]
+    steps = list(source.steps) if source and source.steps else draft_meal.steps
+    built = Meal(
+        id=meal_id,
+        when=meal_label(day, today, meal),
+        meal=meal,
+        title=draft_meal.title,
+        uses=[_use_chip(item, today) for item in used],
+        ingredients=ingredients,
+        day=day,
+        after_shopping=shopping_day is not None and day >= shopping_day,
+        recipe_id=source.id if source else None,
+        image=(source.image or None) if source else None,
+        recipe_url=source.url if source else None,
+        have=[x for x in ingredients if in_pantry(x, pantry_names, out)],
+        need=[x for x in ingredients if not in_pantry(x, pantry_names, out)],
+        steps=steps[:MAX_STEPS],
+    )
+    return built, used
 
 
 def _list_recipe_needs(
@@ -531,6 +567,7 @@ def planner(state: PlanState) -> PlanState:
             state.get("recipes", []),
             slots,
             state.get("out_of_staples", []),
+            state.get("spares"),
         )
 
     if llm_slots is not None and not llm_slots:
@@ -786,6 +823,14 @@ def run_planner(
         DraftMeal(day=day, meal=meal, title=recipe.title, recipe_id=recipe.id)
         for (day, meal), recipe in assigned.items()
     ]
+    spares = spare_recipes(
+        slots,
+        recipes,
+        assigned,
+        names,
+        groceries_from_day(shopping_day, plan_with_groceries),
+        out_of_staples or [],
+    )
     log.info(
         "plan: %d recipes found in %.1fs, %d of %d meals from recipes",
         len(recipes),
@@ -798,7 +843,8 @@ def run_planner(
             "pantry": pantry,
             "restrictions": restrictions or [],
             "cuisines": cuisines or [],
-            "recipes": list(assigned.values()),
+            "recipes": [*assigned.values(), *(r for picks in spares.values() for r in picks)],
+            "spares": spares,
             "fixed": fixed,
             "llm_slots": [slot for slot in slots if slot not in assigned],
             "shopping_day": shopping_day,

@@ -660,3 +660,54 @@ def test_a_breakfast_slot_gets_a_breakfast_recipe(monkeypatch):
 
     assert meals == {"breakfast": "b1", "dinner": "s1"}
     assert prompts == []  # both slots had a recipe
+
+
+# --- Alternatives when a meal is skipped ---
+
+
+def test_a_recipe_meal_comes_with_alternatives_for_its_slot(monkeypatch):
+    recording_llm(monkeypatch, GOOD_PLAN)
+    stews = [
+        Recipe(id=f"s{n}", title=f"Stew {n}", ingredients=("chicken thighs", f"herb {n}"))
+        for n in range(4)
+    ]
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: stews)
+    only_dinner_tonight()
+    add("Chicken thighs", 1)
+
+    meal = client.get("/plan").json()["meals"][0]
+
+    assert meal["recipeId"] == "s0"
+    alternatives = meal["alternatives"]
+    assert [a["recipeId"] for a in alternatives] == ["s1", "s2"]
+    assert [a["id"] for a in alternatives] == ["meal1-alt1", "meal1-alt2"]
+    # Each is a full meal for the same slot, with its own shopping needs and no alternatives.
+    assert all(a["when"] == meal["when"] for a in alternatives)
+    assert alternatives[0]["need"] == ["Herb 1"]
+    assert alternatives[0]["alternatives"] == []
+
+
+def test_alternatives_are_not_on_the_grocery_list_until_chosen(monkeypatch):
+    recording_llm(monkeypatch, GOOD_PLAN)
+    stews = [
+        Recipe(id=f"s{n}", title=f"Stew {n}", ingredients=("chicken thighs", f"herb {n}"))
+        for n in range(3)
+    ]
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: stews)
+    only_dinner_tonight()
+    add("Chicken thighs", 1)
+
+    plan = client.get("/plan").json()
+
+    assert "Herb 0" in plan["extras"]
+    assert "Herb 1" not in plan["extras"]
+
+
+def test_meals_the_llm_invented_have_no_alternatives(monkeypatch):
+    use_fake_llm(monkeypatch, json.dumps(GOOD_PLAN))
+    add("Spinach, bagged", 1)
+    add("Chicken thighs", 2)
+
+    meals = client.get("/plan").json()["meals"]
+
+    assert all(m["alternatives"] == [] for m in meals)

@@ -52,6 +52,24 @@ def missing_items(
     ]
 
 
+def _missing_if_usable(
+    recipe: Recipe,
+    day: int,
+    pantry_names: Sequence[str],
+    groceries_from_day: int | None,
+    out_of_staples: Collection[str],
+    max_missing: int,
+) -> list[str] | None:
+    """What the recipe still needs if it can be cooked on `day`, or None if it can't: before the
+    shopping trip (or with groceries off) it must need nothing, after it at most `max_missing`."""
+    missing = missing_items(recipe, pantry_names, out_of_staples)
+    if missing and (groceries_from_day is None or day < groceries_from_day):
+        return None
+    if len(missing) > max_missing:
+        return None
+    return missing
+
+
 def assign_recipes(
     slots: Sequence[tuple[int, str]],
     recipes: Sequence[Recipe],
@@ -74,16 +92,55 @@ def assign_recipes(
         for recipe in recipes:
             if recipe.id in used or not fits_meal(recipe, meal):
                 continue
-            missing = missing_items(recipe, pantry_names, out_of_staples)
-            if missing:
-                if groceries_from_day is None or day < groceries_from_day:
-                    continue
-                if len(missing) > max_missing:
-                    continue
-                if len(to_buy | {m.lower() for m in missing}) > max_groceries:
-                    continue
+            missing = _missing_if_usable(
+                recipe, day, pantry_names, groceries_from_day, out_of_staples, max_missing
+            )
+            if missing is None:
+                continue
+            if len(to_buy | {m.lower() for m in missing}) > max_groceries:
+                continue
             assigned[(day, meal)] = recipe
             used.add(recipe.id)
             to_buy |= {m.lower() for m in missing}
             break
     return assigned
+
+
+def spare_recipes(
+    slots: Sequence[tuple[int, str]],
+    recipes: Sequence[Recipe],
+    assigned: dict[tuple[int, str], Recipe],
+    pantry_names: Sequence[str],
+    groceries_from_day: int | None,
+    out_of_staples: Collection[str] = (),
+    per_slot: int = 2,
+    max_missing: int = MAX_MISSING,
+) -> dict[tuple[int, str], list[Recipe]]:
+    """Up to `per_slot` other recipes for each slot that has one, offered when the user skips it.
+
+    They follow the same rules as assign_recipes (meal type, the shopping trip, `max_missing`), but
+    not the plan-wide grocery limit: what they need is added only if one is chosen. Each recipe is
+    offered for one slot at most, and none that is already planned, so picking alternatives can't
+    put the same dish in the plan twice. Slots without a recipe (the LLM's) get none.
+    """
+    taken = {recipe.id for recipe in assigned.values()}
+    spares: dict[tuple[int, str], list[Recipe]] = {}
+    for day, meal in slots:
+        if (day, meal) not in assigned:
+            continue
+        picks: list[Recipe] = []
+        for recipe in recipes:
+            if len(picks) >= per_slot:
+                break
+            if recipe.id in taken or not fits_meal(recipe, meal):
+                continue
+            usable = _missing_if_usable(
+                recipe, day, pantry_names, groceries_from_day, out_of_staples, max_missing
+            )
+            if usable is None:
+                continue
+            picks.append(recipe)
+            taken.add(recipe.id)
+        if picks:
+            spares[(day, meal)] = picks
+    return spares

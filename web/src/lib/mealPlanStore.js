@@ -167,7 +167,31 @@ export function keepAccepted(plan, accepted) {
   const needed = (name) =>
     lacksIngredients || matches(name, keptNeeds) || !matches(name, skippedNeeds)
   const extras = (plan.extras ?? []).filter(needed)
-  const next = { ...plan, meals: accepted, extras, moreDays: 0 }
-  if (plan.groceryList) next.groceryList = plan.groceryList.filter((g) => needed(g.name))
+  const groceryList = plan.groceryList?.filter((g) => needed(g.name))
+  // An alternative chosen in the deck (a meal that wasn't in the plan) brings what it needs:
+  // the API only listed the groceries for the meals it planned.
+  const planned = new Set((plan.meals ?? []).map((meal) => meal.id))
+  for (const meal of accepted) {
+    if (planned.has(meal.id)) continue
+    for (const name of meal.need ?? []) {
+      if (
+        matches(
+          name,
+          extras.map((n) => n.toLowerCase()),
+        )
+      )
+        continue
+      extras.push(name)
+      groceryList?.push({ name, helpsUse: meal.uses ?? [] })
+    }
+  }
+  const meals = accepted.map((meal) => {
+    const kept = { ...meal }
+    delete kept.alternatives // only needed while choosing
+    delete kept.alternativeFor
+    return kept
+  })
+  const next = { ...plan, meals, extras, moreDays: 0 }
+  if (groceryList) next.groceryList = groceryList
   return next
 }

@@ -264,6 +264,9 @@ class Meal(ApiModel):
     steps: list[str] = []  # how to make it
     day: int = 0  # 0 is tonight, 1 tomorrow, and so on
     after_shopping: bool = False  # on or after the next shopping trip
+    # Other recipes for the same slot, best first, shown in the swipe deck when this one is
+    # skipped. Only meals given a recipe have them; each has none of its own.
+    alternatives: list["Meal"] = []
 
 
 class GroceryItem(ApiModel):

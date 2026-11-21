@@ -1,7 +1,7 @@
 """Giving recipes to meal slots in code: which recipe fits which slot, and the limits."""
 
 from app.services.mealdb import Recipe
-from app.services.recipe_assign import assign_recipes, fits_meal, missing_items
+from app.services.recipe_assign import assign_recipes, fits_meal, missing_items, spare_recipes
 
 PANTRY = ["Spinach, bagged", "Chicken thighs", "Eggs", "Rice"]
 
@@ -91,3 +91,47 @@ def test_the_whole_shopping_list_stays_within_the_limit():
 
     # The second recipe would take the list to 6 items; the third adds nothing new.
     assert [r.id for r in assigned.values()] == ["a", "c"]
+
+
+# --- Alternatives for a skipped meal ---
+
+
+def test_each_slot_with_a_recipe_gets_up_to_two_others():
+    recipes = [recipe(x, "rice") for x in "abcdef"]
+    assigned = assign_recipes(dinners(2), recipes, PANTRY, 0)
+
+    spares = spare_recipes(dinners(2), recipes, assigned, PANTRY, 0)
+
+    assert {slot: [r.id for r in rs] for slot, rs in spares.items()} == {
+        (0, "dinner"): ["c", "d"],
+        (1, "dinner"): ["e", "f"],
+    }
+
+
+def test_spares_are_never_a_planned_recipe_or_repeated():
+    recipes = [recipe(x, "rice") for x in "abc"]
+    assigned = assign_recipes(dinners(2), recipes, PANTRY, 0)
+
+    spares = spare_recipes(dinners(2), recipes, assigned, PANTRY, 0)
+
+    offered = [r.id for rs in spares.values() for r in rs]
+    assert offered == ["c"]
+
+
+def test_spares_follow_the_meal_type_and_the_shopping_trip():
+    planned = recipe("a", "rice")
+    needs_onion = recipe("b", "rice", "onion")
+    pancakes = recipe("c", "eggs", category="Breakfast")
+    assigned = {(0, "dinner"): planned}
+
+    spares = spare_recipes(dinners(1), [planned, needs_onion, pancakes], assigned, PANTRY, 2)
+
+    # Tonight is before the trip (day 2), so the onion recipe can't be offered; pancakes aren't
+    # a dinner.
+    assert spares == {}
+
+
+def test_slots_the_llm_plans_get_no_spares():
+    recipes = [recipe("a", "rice"), recipe("b", "rice")]
+
+    assert spare_recipes(dinners(1), recipes, {}, PANTRY, 0) == {}

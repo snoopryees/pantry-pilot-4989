@@ -646,3 +646,70 @@ describe('matching groceries to meals', () => {
     expect(keepAccepted(plan, [plan.meals[0]]).extras).toEqual([])
   })
 })
+
+describe('alternatives when a meal is skipped', () => {
+  const WITH_ALTERNATIVES = {
+    ...PLAN,
+    meals: [
+      meal('meal1', 'Green curry', ['spinach', 'coconut milk'], {
+        alternatives: [
+          meal('meal1-alt1', 'Spinach soup', ['spinach', 'leeks']),
+          meal('meal1-alt2', 'Spinach pie', ['spinach', 'feta']),
+        ],
+      }),
+      ...PLAN.meals.slice(1),
+    ],
+  }
+
+  it('puts another recipe for the same meal in place of a skipped one', async () => {
+    stubPlan(WITH_ALTERNATIVES)
+    const user = userEvent.setup()
+    renderMeals()
+    const deck = await openDeck()
+
+    await user.click(screen.getByRole('button', { name: 'Skip Green curry' }))
+
+    expect(await within(deck).findByRole('heading', { name: 'Spinach soup' })).toBeInTheDocument()
+    expect(within(deck).getByText('Instead of Green curry')).toBeInTheDocument()
+    expect(within(deck).getByText('1 of 3')).toBeInTheDocument() // still the first meal
+  })
+
+  it('offers the next alternative if that one is skipped too, then moves on', async () => {
+    stubPlan(WITH_ALTERNATIVES)
+    const user = userEvent.setup()
+    renderMeals()
+    const deck = await openDeck()
+
+    await user.click(screen.getByRole('button', { name: 'Skip Green curry' }))
+    await user.click(await screen.findByRole('button', { name: 'Skip Spinach soup' }))
+    await user.click(await screen.findByRole('button', { name: 'Skip Spinach pie' }))
+
+    expect(await within(deck).findByRole('heading', { name: 'Tomato pasta' })).toBeInTheDocument()
+    expect(within(deck).getByText('2 of 3')).toBeInTheDocument()
+  })
+
+  it('plans a chosen alternative and adds what it needs to the grocery list', async () => {
+    stubPlan(WITH_ALTERNATIVES)
+    const user = userEvent.setup()
+    renderMeals()
+    await openDeck()
+
+    await user.click(screen.getByRole('button', { name: 'Skip Green curry' }))
+    await user.click(await screen.findByRole('button', { name: 'Add Spinach soup' }))
+    await user.click(await screen.findByRole('button', { name: 'Skip Tomato pasta' }))
+    await user.click(await screen.findByRole('button', { name: 'Skip Banana pancakes' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const list = screen.getByRole('list', { name: "This week's meals" })
+    expect(within(list).getByText('Spinach soup')).toBeInTheDocument()
+    expect(within(list).queryByText('Green curry')).not.toBeInTheDocument()
+    const groceries = screen.getByRole('region', { name: 'Grocery list' })
+    // Coconut milk was only for the skipped curry; the soup needs leeks, for the spinach.
+    const rows = within(groceries)
+      .getAllByRole('listitem')
+      .map((row) => row.textContent)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatch(/^leeks/)
+    expect(rows[0]).toContain('Spinach')
+  })
+})

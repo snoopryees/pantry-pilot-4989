@@ -9,8 +9,13 @@ const EXIT_MS = 220
  * Tinder-style deck: swipe a card right (or tap ✓, or press →) to accept it, left (✕, ←) to skip.
  * Tapping the card (or the ⓘ button) calls onOpen(meal) to show its details; `paused` stops the
  * arrow keys while those are open. Calls onDone(accepted) once every card has been decided.
+ *
+ * Skipping a meal that has `alternatives` (other recipes for the same slot) puts the first one
+ * in its place, so the slot isn't left empty; the rest come up if that one is skipped too.
  */
 export default function SwipeDeck({ meals, onDone, onOpen, paused = false }) {
+  const [deck, setDeck] = useState(meals)
+  const [shownMeals, setShownMeals] = useState(meals)
   const [index, setIndex] = useState(0)
   const [accepted, setAccepted] = useState([])
   const [dx, setDx] = useState(0)
@@ -18,18 +23,32 @@ export default function SwipeDeck({ meals, onDone, onOpen, paused = false }) {
   const [dragging, setDragging] = useState(false)
   const startX = useRef(0)
 
-  const meal = meals[index]
-  const next = meals[index + 1]
+  // New suggestions start a new deck.
+  if (meals !== shownMeals) {
+    setShownMeals(meals)
+    setDeck(meals)
+    setIndex(0)
+    setAccepted([])
+  }
+
+  const meal = deck[index]
+  const next = deck[index + 1]
 
   function decide(direction) {
     if (!meal || leaving) return
     setLeaving(direction)
     setTimeout(() => {
-      const nowAccepted = direction === 'right' ? [...accepted, meal] : accepted
-      setAccepted(nowAccepted)
       setLeaving(null)
       setDx(0)
-      if (index + 1 >= meals.length) onDone(nowAccepted)
+      const [alternative, ...others] = meal.alternatives ?? []
+      if (direction === 'left' && alternative) {
+        const swap = { ...alternative, alternatives: others, alternativeFor: meal.title }
+        setDeck([...deck.slice(0, index), swap, ...deck.slice(index + 1)])
+        return
+      }
+      const nowAccepted = direction === 'right' ? [...accepted, meal] : accepted
+      setAccepted(nowAccepted)
+      if (index + 1 >= deck.length) onDone(nowAccepted)
       else setIndex(index + 1)
     }, EXIT_MS)
   }
@@ -76,7 +95,7 @@ export default function SwipeDeck({ meals, onDone, onOpen, paused = false }) {
   return (
     <div className="flex flex-col items-center gap-5">
       <p className="text-sm text-ink-muted" aria-live="polite">
-        {index + 1} of {meals.length}
+        {index + 1} of {deck.length}
       </p>
 
       <div className="relative h-107.5 w-full">
@@ -147,6 +166,9 @@ function MealCard({ meal, hint }) {
       )}
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-4">
         <p className="text-xs text-ink-muted">{meal.when}</p>
+        {meal.alternativeFor && (
+          <p className="text-xs font-medium text-primary">Instead of {meal.alternativeFor}</p>
+        )}
         <h2 className="text-xl leading-tight font-semibold">{meal.title}</h2>
         {meal.uses?.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
