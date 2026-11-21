@@ -24,8 +24,17 @@ from app.agents.critic_rules import (
 )
 from app.llm.json_reply import parse_json_object
 from app.llm.router import get_llm
-from app.models import MEAL_SLOTS, ChipVariant, GroceryItem, Meal, MealPlan, MealUse
+from app.models import (
+    MEAL_SLOTS,
+    ChipVariant,
+    GroceryItem,
+    IngredientAmount,
+    Meal,
+    MealPlan,
+    MealUse,
+)
 from app.services.mealdb import Recipe, find_recipes
+from app.services.measures import parse_measure
 from app.services.recipe_assign import assign_recipes, spare_recipes
 from app.services.recipe_ranking import (
     cover_urgent,
@@ -478,8 +487,18 @@ def _build_meal(
     cookable when it wasn't.) A meal the LLM invented keeps its own ingredients and steps.
     """
     day, meal = slot
+    amounts: list[IngredientAmount] = []
     if source and source.ingredients:
         ingredients = list(dict.fromkeys(ing.capitalize() for ing in source.ingredients))
+        measures = dict(zip(source.ingredients, source.measures, strict=False))
+        for ingredient in source.ingredients:
+            text = measures.get(ingredient, "")
+            quantity, unit = parse_measure(text)
+            amounts.append(
+                IngredientAmount(
+                    name=ingredient.capitalize(), text=text, quantity=quantity, unit=unit
+                )
+            )
         used = [
             item
             for item in pantry
@@ -506,6 +525,7 @@ def _build_meal(
         have=[x for x in ingredients if in_pantry(x, pantry_names, out)],
         need=[x for x in ingredients if not in_pantry(x, pantry_names, out)],
         steps=steps[:MAX_STEPS],
+        amounts=amounts,
     )
     return built, used
 

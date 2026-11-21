@@ -35,6 +35,7 @@ class Recipe:
     area: str = ""
     image: str = ""  # TheMealDB photo URL
     steps: tuple[str, ...] = ()  # the method, one step per item
+    measures: tuple[str, ...] = ()  # each ingredient's measure as written ("200g"), same order
 
     @property
     def url(self) -> str:
@@ -126,11 +127,12 @@ def recipe(recipe_id: str) -> Recipe | None:
     if not meals:
         return None
     meal = meals[0]
-    ingredients = []
+    ingredients, measures = [], []
     for i in range(1, MAX_INGREDIENTS + 1):
         name = (meal.get(f"strIngredient{i}") or "").strip()
         if name:
             ingredients.append(name.lower())
+            measures.append((meal.get(f"strMeasure{i}") or "").strip())
     return Recipe(
         id=meal["idMeal"],
         title=meal["strMeal"],
@@ -139,6 +141,7 @@ def recipe(recipe_id: str) -> Recipe | None:
         area=meal.get("strArea") or "",
         image=meal.get("strMealThumb") or "",
         steps=recipe_steps(meal.get("strInstructions") or ""),
+        measures=tuple(measures),
     )
 
 

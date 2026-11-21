@@ -211,6 +211,20 @@ export const api = {
   },
 
   /**
+   * What cooking a meal would take out of the pantry, for the user to check (nothing is saved).
+   * `ingredients` is [{ name, quantity, unit }], quantity and unit null when unknown. Returns
+   * [{ ingredient, itemId, itemName, action: 'subtract' | 'use_up' | 'ask', quantity, unit, left }].
+   */
+  cookPreview: (ingredients) =>
+    request('/pantry/cook/preview', { method: 'POST', body: JSON.stringify({ ingredients }) }),
+
+  /**
+   * Takes a cooked meal's ingredients out of the pantry: [{ itemId, quantity }] takes an amount
+   * off, [{ itemId, usedUp: true }] uses the item up. A write: it throws on failure, no mock.
+   */
+  cook: (changes) => request('/pantry/cook', { method: 'POST', body: JSON.stringify({ changes }) }),
+
+  /**
    * How the user shops and when the next trip is (see mock.shopping). Dates are Dates or null.
    * `shoppingWeekday` is 0 for Monday, every `shoppingEveryWeeks` weeks (1 to 4). `shoppingOn`
    * is a picked date that overrides it.

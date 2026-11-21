@@ -3,12 +3,14 @@ import { Link, Outlet } from 'react-router'
 import { api } from '../api/client'
 import Button from '../components/Button'
 import Chip from '../components/Chip'
+import CookSheet from '../components/CookSheet'
 import MealDetails from '../components/MealDetails'
 import { PageHeader, Screen } from '../components/Screen'
 import SwipeDeck from '../components/SwipeDeck'
 import { mealPlan as demoPlan, shopping as demoShopping } from '../data/mock'
 import { useAuth } from '../lib/authContext'
 import { formatLongDate, formatShortDate } from '../lib/expiry'
+import { clearPantryCache } from '../lib/usePantry'
 import {
   clearPlan,
   clearSuggestions,
@@ -39,6 +41,7 @@ export default function MealPlan({ demo = false }) {
   )
   const [status, setStatus] = useState(plan || suggestions ? 'ready' : 'loading') // loading | ready | error
   const [details, setDetails] = useState(null) // the meal whose recipe sheet is open
+  const [cooking, setCooking] = useState(null) // the meal in the finished-cooking check
   const [shopping, setShopping] = useState(demo ? demoShopping : null)
 
   const showResult = useCallback(
@@ -97,6 +100,20 @@ export default function MealPlan({ demo = false }) {
     else clearPlan(userKey)
   }
 
+  // Finished cooking: the pantry was updated, so mark the meal cooked (Done won't ask again) and
+  // forget the cached pantry so Home and Pantry show what's left.
+  function cooked(meal) {
+    const next = {
+      ...plan,
+      meals: plan.meals.map((m) => (m.id === meal.id ? { ...m, cooked: true } : m)),
+    }
+    setPlan(next)
+    savePlan(userKey, next)
+    clearPantryCache()
+    setCooking(null)
+    setDetails(null)
+  }
+
   function remove(mealId) {
     const meals = plan.meals.filter((meal) => meal.id !== mealId)
     const next = keepAccepted(plan, meals)
@@ -153,7 +170,15 @@ export default function MealPlan({ demo = false }) {
         </div>
       )}
 
-      <MealDetails meal={details} onClose={() => setDetails(null)} />
+      <MealDetails
+        meal={details}
+        onClose={() => setDetails(null)}
+        // Only a meal in the plan can be cooked, not a suggestion still in the deck.
+        onCook={
+          !demo && !suggestions && plan?.meals.some((m) => m.id === details?.id) ? setCooking : null
+        }
+      />
+      <CookSheet meal={cooking} onClose={() => setCooking(null)} onCooked={cooked} />
       <Outlet />
     </Screen>
   )
@@ -290,7 +315,10 @@ function PlanBody({ plan, demo, onOpen, onRemove, onStartOver }) {
               {group.meals.map((meal) => (
                 <li key={meal.id} className="rounded-card border border-line bg-surface p-4">
                   <div className="flex items-center justify-between text-xs text-ink-muted">
-                    <span>{slotName(meal)}</span>
+                    <span>
+                      {slotName(meal)}
+                      {meal.cooked && <span className="text-fresh-fg"> · Cooked</span>}
+                    </span>
                     {!demo && (
                       <button
                         type="button"
