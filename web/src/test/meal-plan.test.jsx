@@ -713,3 +713,49 @@ describe('alternatives when a meal is skipped', () => {
     expect(rows[0]).toContain('Spinach')
   })
 })
+
+describe('top-ups and alternatives the AI wrote', () => {
+  it('marks the groceries to buy before the trip', async () => {
+    stubPlan({
+      ...PLAN,
+      meals: [PLAN.meals[0]],
+      groceryList: [
+        { name: 'coconut milk', helpsUse: [], beforeTrip: true },
+        { name: 'basil', helpsUse: [], beforeTrip: false },
+      ],
+      extras: ['coconut milk', 'basil'],
+    })
+    const user = userEvent.setup()
+    renderMeals()
+    await openDeck()
+
+    await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+
+    const groceries = await screen.findByRole('region', { name: 'Grocery list' })
+    const rows = within(groceries).getAllByRole('listitem')
+    expect(within(rows[0]).getByText('Buy before the trip')).toBeInTheDocument()
+    expect(within(rows[1]).queryByText('Buy before the trip')).not.toBeInTheDocument()
+  })
+
+  it("drops the groceries of an alternative that wasn't chosen", async () => {
+    const { keepAccepted } = await import('../lib/mealPlanStore')
+    const plan = {
+      ...PLAN,
+      meals: [
+        meal('meal1', 'Omelette', ['eggs', 'chives'], {
+          alternatives: [meal('meal1-alt1', 'Saffron rice', ['rice', 'saffron'])],
+        }),
+      ],
+      extras: ['chives', 'saffron'],
+      groceryList: [
+        { name: 'chives', helpsUse: [] },
+        { name: 'saffron', helpsUse: [] },
+      ],
+    }
+
+    const kept = keepAccepted(plan, [plan.meals[0]])
+
+    expect(kept.extras).toEqual(['chives'])
+    expect(kept.meals[0].alternatives).toBeUndefined()
+  })
+})

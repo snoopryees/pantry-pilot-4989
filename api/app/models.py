@@ -274,6 +274,9 @@ class GroceryItem(ApiModel):
 
     name: str
     helps_use: list[MealUse] = []
+    # A small top-up a recipe needs before the shopping trip (recipe_assign.MAX_TOPUP), so it's
+    # bought before the trip rather than on it.
+    before_trip: bool = False
 
 
 class Preferences(ApiModel):

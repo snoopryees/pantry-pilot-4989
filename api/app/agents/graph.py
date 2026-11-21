@@ -90,6 +90,7 @@ class DraftMeal(BaseModel):
     uses: list[str] = []  # pantry item names this meal uses up
     recipe_id: str | None = None  # set in code for a meal given a recipe (recipe_assign)
     steps: list[str] = []  # short method, used when the meal isn't from an offered recipe
+    alternative: "DraftMeal | None" = None  # another idea for the same slot, if it's skipped
 
     _clean_names = field_validator("ingredients", "uses")(_without_prompt_note)
 
@@ -255,6 +256,9 @@ Rules:
 - Every ingredient must be either a pantry item or listed in "groceries". A pantry item's name
   is the text before the brackets: write "Chicken thighs", not "Chicken thighs (fridge, ...)".
 - "uses" lists the pantry item names (exact) that the meal uses up.
+- Give every meal one "alternative": a different meal for the same slot, in the same shape
+  ("title", "ingredients", "uses", "steps") and keeping to the same rules, offered if the
+  household skips the first. Make it need as little shopping as possible.
 - "groceries" is the shopping list for the meals you invent (the app lists what recipes need).
   Keep it short: only things the household must buy. Choose
   groceries that help cook the soonest-expiring pantry food into better meals. For each grocery,
@@ -306,21 +310,28 @@ Rules:
     prompt += """
 Reply with compact JSON only (no indentation, no other text), in exactly this shape:
 {"meals": [{"day": 0, "meal": "dinner", "title": "...", "ingredients": ["..."], "uses": ["..."],
-            "steps": ["..."]}],
+            "steps": ["..."], "alternative": {"title": "...", "ingredients": ["..."],
+            "uses": ["..."], "steps": ["..."]}}],
  "groceries": [{"item": "...", "uses": ["..."]}]}
 "steps" is 3 to 6 short cooking steps."""
     return prompt
 
 
 def grocery_list(
-    draft: DraftPlan, pantry: list[dict], today: date, shopping_day: int | None
+    draft: DraftPlan,
+    pantry: list[dict],
+    today: date,
+    shopping_day: int | None,
+    before_trip: set[str] | None = None,
 ) -> list[GroceryItem]:
     """What to buy, ranked by how soon the pantry food each item helps use expires.
 
     The ranking is done here from the pantry dates, not by the LLM. Pantry food that expires
     before the trip doesn't count: buying something for it on shopping day is too late.
-    Groceries that help no dated food go last, in the LLM's order.
+    Groceries that help no dated food go last, in the LLM's order. Top-ups to buy before the
+    trip (`before_trip`, lowercase names) come first and are marked.
     """
+    before_trip = before_trip or set()
     drafts = list(draft.groceries)
     named = {g.item.strip().lower() for g in drafts}
     for extra in draft.extras:
@@ -328,25 +339,29 @@ def grocery_list(
             drafts.append(DraftGrocery(item=extra))
             named.add(extra.strip().lower())
 
-    ranked: list[tuple[tuple[bool, int, int], GroceryItem]] = []
+    ranked: list[tuple[tuple[bool, bool, int, int], GroceryItem]] = []
     for order, grocery in enumerate(drafts):
         if not grocery.item.strip():
             continue
+        topup = grocery.item.strip().lower() in before_trip
         items = []
         for name in grocery.uses:
             item = _find_item(name, pantry)
             if item is None:
                 continue
             days = days_left(item, today)
-            if shopping_day is not None and days is not None and days < shopping_day:
+            late = shopping_day is not None and days is not None and days < shopping_day
+            if late and not topup:
                 continue  # it expires before the trip, so buying for it then is too late
             if all(i["id"] != item["id"] for i in items):
                 items.append(item)
         items = rank_by_expiry(items, today)
         dated = [d for i in items if (d := days_left(i, today)) is not None]
-        key = (not dated, min(dated) if dated else 0, order)
+        key = (not topup, not dated, min(dated) if dated else 0, order)
         chips = [_use_chip(item, today) for item in items]
-        ranked.append((key, GroceryItem(name=grocery.item.strip(), helps_use=chips)))
+        ranked.append(
+            (key, GroceryItem(name=grocery.item.strip(), helps_use=chips, before_trip=topup))
+        )
     return [grocery for _, grocery in sorted(ranked, key=lambda pair: pair[0])]
 
 
@@ -403,6 +418,20 @@ def to_meal_plan(
                 )[0]
                 for k, spare in enumerate((spares or {}).get(slot, []), start=1)
             ]
+        elif draft_meal.alternative:
+            built.alternatives = [
+                _build_meal(
+                    f"meal{i}-alt1",
+                    draft_meal.alternative,
+                    None,
+                    slot,
+                    pantry,
+                    pantry_names,
+                    today,
+                    shopping_day,
+                    out,
+                )[0]
+            ]
         meals.append(built)
     meals.sort(key=lambda meal: (meal.day, MEAL_SLOTS.index(meal.meal)))
 
@@ -412,7 +441,7 @@ def to_meal_plan(
         summary = f"Uses {used_expiring} of the {len(expiring)} items expiring this week"
     else:
         summary = f"{len(meals)} meals from what you have"
-    draft = _list_recipe_needs(draft, meals, pantry, shopping_day, plan_with_groceries)
+    draft, topups = _list_recipe_needs(draft, meals, pantry, shopping_day, plan_with_groceries)
     needed = {s for meal in meals for x in meal.ingredients for s in (staples_in(x) or set()) & out}
     if needed:
         listed = {g.item.strip().lower() for g in draft.groceries} | {
@@ -420,7 +449,7 @@ def to_meal_plan(
         }
         extra = [DraftGrocery(item=s.title()) for s in sorted(needed) if s not in listed]
         draft = draft.model_copy(update={"groceries": [*draft.groceries, *extra]})
-    groceries = grocery_list(draft, pantry, today, shopping_day)
+    groceries = grocery_list(draft, pantry, today, shopping_day, topups)
     return MealPlan(
         summary=summary,
         meals=meals,
@@ -487,21 +516,23 @@ def _list_recipe_needs(
     pantry: list[dict],
     shopping_day: int | None,
     plan_with_groceries: bool,
-) -> DraftPlan:
+) -> tuple[DraftPlan, set[str]]:
     """Put what a recipe meal still needs on the grocery list, in code, so the list matches the
-    recipe that is shown. Only for meals that may use groceries (on or after the shopping trip):
-    a meal before it, or with groceries off, that needs something stays unlisted, so the critic
-    sends the plan back and a recipe the pantry covers gets picked. Staples are handled apart.
+    recipe that is shown, and return the names to buy before the trip (lowercase). A recipe meal
+    before the shopping trip may need a small top-up (recipe_assign.MAX_TOPUP), which is marked to
+    buy before the trip. With groceries off nothing is listed, so the critic sends back a meal
+    that needs anything. Staples are handled apart.
     """
     first = groceries_from_day(shopping_day, plan_with_groceries)
     if first is None:
-        return draft
+        return draft, set()
     listed = {g.item.strip().lower() for g in draft.groceries} | {
         e.strip().lower() for e in draft.extras
     }
     added: list[DraftGrocery] = []
+    topups: set[str] = set()
     for meal in meals:
-        if not meal.recipe_id or meal.day < first:
+        if not meal.recipe_id:
             continue
         # The pantry food this meal uses up, so the grocery is ranked by how soon that expires.
         labels = {use.label.split(" \u00b7 ")[0] for use in meal.uses}
@@ -511,9 +542,11 @@ def _list_recipe_needs(
                 continue
             listed.add(ingredient.lower())
             added.append(DraftGrocery(item=ingredient, uses=helps))
+            if meal.day < first:
+                topups.add(ingredient.lower())
     if not added:
-        return draft
-    return draft.model_copy(update={"groceries": [*draft.groceries, *added]})
+        return draft, topups
+    return draft.model_copy(update={"groceries": [*draft.groceries, *added]}), topups
 
 
 def _pick_slot(
@@ -632,6 +665,10 @@ def planner(state: PlanState) -> PlanState:
     meals = []
     for position, meal in enumerate(draft.meals):
         changes: dict = {"recipe_id": None}
+        if meal.alternative:
+            changes["alternative"] = meal.alternative.model_copy(
+                update={"recipe_id": None, "alternative": None}
+            )
         if meal.day is None and llm_slots and position < len(llm_slots):
             changes |= {"day": llm_slots[position][0], "meal": llm_slots[position][1]}
         meals.append(meal.model_copy(update=changes))
@@ -645,9 +682,21 @@ def critic(state: PlanState) -> PlanState:
     plan = state["plan"]
     names = [item["name"] for item in state.get("pantry", [])]
     first = groceries_from_day(state.get("shopping_day"), state.get("plan_with_groceries", True))
-    problems = check_plan(
-        plan, names, state.get("restrictions", []), first, state.get("out_of_staples", [])
-    )
+    restrictions = state.get("restrictions", [])
+    out = state.get("out_of_staples", [])
+    # An alternative the LLM wrote that breaks a rule is just dropped: it's only a spare, so it
+    # isn't worth sending the whole plan back. TheMealDB alternatives were checked when chosen.
+    for meal in plan.meals:
+        if meal.recipe_id or not meal.alternatives:
+            continue
+        meal.alternatives = [
+            alt
+            for alt in meal.alternatives
+            if not check_plan(
+                plan.model_copy(update={"meals": [alt]}), names, restrictions, first, out
+            )
+        ]
+    problems = check_plan(plan, names, restrictions, first, out)
     if not plan.meals:
         problems.insert(0, state.get("reply_error") or "the plan has no meals")
     elif state.get("reply_error"):
@@ -706,6 +755,9 @@ def drop_unsafe(plan: MealPlan, restrictions: list[str]) -> MealPlan:
         if clash:
             notes.append(f'"{meal.title}" {clash_verb(clash)} {clash}')
         else:
+            meal.alternatives = [
+                alt for alt in meal.alternatives if not first_clash(meal_foods(alt), restrictions)
+            ]
             kept.append(meal)
     groceries = [g for g in plan.grocery_list if first_clash([g.name], restrictions) is None]
     dropped = [g.name for g in plan.grocery_list if g not in groceries]

@@ -59,13 +59,24 @@ def test_each_recipe_is_used_once_and_leftover_slots_go_to_the_llm():
     assert list(assigned) == [(0, "dinner")]
 
 
-def test_before_the_trip_only_recipes_the_pantry_covers():
+def test_before_the_trip_a_recipe_may_need_a_small_top_up():
+    needs_two = recipe("a", "spinach", "onion", "lemon")
+    needs_three = recipe("b", "rice", "leeks", "cream", "bacon")
+
+    assigned = assign_recipes(dinners(3), [needs_three, needs_two], PANTRY, groceries_from_day=2)
+
+    # Days 0 and 1 are before the trip: two missing items is a top-up, three waits for day 2.
+    assert {slot: r.id for slot, r in assigned.items()} == {(0, "dinner"): "a", (2, "dinner"): "b"}
+
+
+def test_the_top_up_limit_can_be_set_to_nothing():
     needs_onion = recipe("a", "spinach", "onion")
     covered = recipe("b", "rice", "eggs")
 
-    assigned = assign_recipes(dinners(3), [needs_onion, covered], PANTRY, groceries_from_day=2)
+    assigned = assign_recipes(
+        dinners(3), [needs_onion, covered], PANTRY, groceries_from_day=2, max_topup=0
+    )
 
-    # Days 0 and 1 are before the trip: the onion recipe waits for day 2.
     assert {slot: r.id for slot, r in assigned.items()} == {(0, "dinner"): "b", (2, "dinner"): "a"}
 
 
@@ -120,14 +131,14 @@ def test_spares_are_never_a_planned_recipe_or_repeated():
 
 def test_spares_follow_the_meal_type_and_the_shopping_trip():
     planned = recipe("a", "rice")
-    needs_onion = recipe("b", "rice", "onion")
+    needs_three = recipe("b", "rice", "onion", "leeks", "cream")
     pancakes = recipe("c", "eggs", category="Breakfast")
     assigned = {(0, "dinner"): planned}
 
-    spares = spare_recipes(dinners(1), [planned, needs_onion, pancakes], assigned, PANTRY, 2)
+    spares = spare_recipes(dinners(1), [planned, needs_three, pancakes], assigned, PANTRY, 2)
 
-    # Tonight is before the trip (day 2), so the onion recipe can't be offered; pancakes aren't
-    # a dinner.
+    # Tonight is before the trip (day 2) and three missing items is more than a top-up;
+    # pancakes aren't a dinner.
     assert spares == {}
 
 

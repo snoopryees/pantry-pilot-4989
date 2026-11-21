@@ -8,8 +8,9 @@ every slot a recipe can fill gets one, and the LLM only plans the slots left ove
 A recipe fits a slot when
 - its category suits the meal (breakfasts from TheMealDB's Breakfast category; lunch from
   anything but breakfasts and desserts; dinner from the main dishes, not sides or starters),
-- before the shopping trip (or with groceries off) the pantry covers all of it, and from the trip
-  on it is missing no more than MAX_MISSING items, so a recipe never adds a huge shopping list,
+- before the shopping trip it is missing no more than MAX_TOPUP items (a small top-up, bought
+  before the trip: almost no real recipe is fully covered by a pantry), from the trip on no
+  more than MAX_MISSING, and with groceries off nothing at all,
 - and the plan's whole shopping list stays within MAX_GROCERIES.
 """
 
@@ -21,6 +22,7 @@ from app.services.mealdb import Recipe
 # Real recipes need a few things most pantries lack (spices, stock, herbs): with a typical pantry
 # they're missing 4 to 12 items each. These limits keep most recipes usable without a huge list.
 MAX_MISSING = 8  # items one recipe may still need
+MAX_TOPUP = 2  # items a recipe before the shopping trip may need, bought before the trip
 MAX_GROCERIES = 30  # items all the recipes together may add to the shopping list
 
 # TheMealDB categories that don't suit a meal. Lunch takes sides and starters (TheMealDB files
@@ -59,15 +61,19 @@ def _missing_if_usable(
     groceries_from_day: int | None,
     out_of_staples: Collection[str],
     max_missing: int,
+    max_topup: int = MAX_TOPUP,
 ) -> list[str] | None:
-    """What the recipe still needs if it can be cooked on `day`, or None if it can't: before the
-    shopping trip (or with groceries off) it must need nothing, after it at most `max_missing`."""
+    """What the recipe still needs if it can be cooked on `day`, or None if it can't: with
+    groceries off it must need nothing, before the shopping trip at most `max_topup`, after it at
+    most `max_missing`."""
     missing = missing_items(recipe, pantry_names, out_of_staples)
-    if missing and (groceries_from_day is None or day < groceries_from_day):
-        return None
-    if len(missing) > max_missing:
-        return None
-    return missing
+    if groceries_from_day is None:
+        allowed = 0
+    elif day < groceries_from_day:
+        allowed = max_topup
+    else:
+        allowed = max_missing
+    return missing if len(missing) <= allowed else None
 
 
 def assign_recipes(
@@ -78,6 +84,7 @@ def assign_recipes(
     out_of_staples: Collection[str] = (),
     max_missing: int = MAX_MISSING,
     max_groceries: int = MAX_GROCERIES,
+    max_topup: int = MAX_TOPUP,
 ) -> dict[tuple[int, str], Recipe]:
     """The recipe for each slot it can fill. `recipes` must be best first and `slots` in time
     order, so the earliest meals get the best recipes (the ones using the food that expires first).
@@ -93,7 +100,13 @@ def assign_recipes(
             if recipe.id in used or not fits_meal(recipe, meal):
                 continue
             missing = _missing_if_usable(
-                recipe, day, pantry_names, groceries_from_day, out_of_staples, max_missing
+                recipe,
+                day,
+                pantry_names,
+                groceries_from_day,
+                out_of_staples,
+                max_missing,
+                max_topup,
             )
             if missing is None:
                 continue
@@ -115,6 +128,7 @@ def spare_recipes(
     out_of_staples: Collection[str] = (),
     per_slot: int = 2,
     max_missing: int = MAX_MISSING,
+    max_topup: int = MAX_TOPUP,
 ) -> dict[tuple[int, str], list[Recipe]]:
     """Up to `per_slot` other recipes for each slot that has one, offered when the user skips it.
 
@@ -135,7 +149,13 @@ def spare_recipes(
             if recipe.id in taken or not fits_meal(recipe, meal):
                 continue
             usable = _missing_if_usable(
-                recipe, day, pantry_names, groceries_from_day, out_of_staples, max_missing
+                recipe,
+                day,
+                pantry_names,
+                groceries_from_day,
+                out_of_staples,
+                max_missing,
+                max_topup,
             )
             if usable is None:
                 continue

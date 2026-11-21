@@ -711,3 +711,148 @@ def test_meals_the_llm_invented_have_no_alternatives(monkeypatch):
     meals = client.get("/plan").json()["meals"]
 
     assert all(m["alternatives"] == [] for m in meals)
+
+
+# --- A small top-up before the shopping trip ---
+
+
+def set_trip(days: int) -> None:
+    trip = (TODAY + timedelta(days=days)).isoformat()
+    body = {"shoppingWeekday": None, "shoppingOn": trip, "planWithGroceries": True}
+    assert client.put("/me/shopping", json=body).status_code == 200
+
+
+def test_a_recipe_before_the_trip_lists_its_top_up_to_buy_first(monkeypatch):
+    prompts = recording_llm(monkeypatch, GOOD_PLAN)
+    soup = Recipe(id="9", title="Pea soup", ingredients=("frozen peas", "onion", "stock"))
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [soup])
+    only_dinner_tonight()
+    add("Frozen peas", 0)
+    set_trip(3)
+
+    plan = client.get("/plan").json()
+
+    assert plan["meals"][0]["recipeId"] == "9"
+    assert plan["critic"].startswith("Checked")  # the top-up counts for a meal before the trip
+    assert prompts == []
+    top_ups = [g["name"] for g in plan["groceryList"] if g["beforeTrip"]]
+    assert top_ups == ["Onion", "Stock"]
+    assert [g["name"] for g in plan["groceryList"]][:2] == ["Onion", "Stock"]  # they come first
+
+
+def test_with_groceries_off_a_recipe_needs_nothing_missing(monkeypatch):
+    pantry_only = {
+        "meals": [{"day": 0, "meal": "dinner", "title": "Peas", "ingredients": ["frozen peas"]}],
+        "groceries": [],
+    }
+    recording_llm(monkeypatch, pantry_only)
+    soup = Recipe(id="9", title="Pea soup", ingredients=("frozen peas", "onion"))
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [soup])
+    only_dinner_tonight()
+    add("Frozen peas", 0)
+    body = {"shoppingWeekday": None, "shoppingOn": None, "planWithGroceries": False}
+    assert client.put("/me/shopping", json=body).status_code == 200
+
+    plan = client.get("/plan").json()
+
+    assert plan["meals"][0]["recipeId"] is None
+    assert plan["groceryList"] == []
+
+
+def test_an_llm_meal_cannot_use_a_top_up_before_the_trip(monkeypatch):
+    soup = Recipe(id="9", title="Pea soup", ingredients=("frozen peas", "onion"))
+    invented = {
+        "meals": [
+            {"day": 1, "meal": "dinner", "title": "Onion bhaji", "ingredients": ["onion"]},
+        ],
+        "groceries": [],
+    }
+    prompts = recording_llm(monkeypatch, invented)
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [soup])
+    days = [[] for _ in range(7)]
+    days[TODAY.weekday()] = ["dinner"]
+    days[(TODAY + timedelta(days=1)).weekday()] = ["dinner"]
+    assert client.put("/me/meal-schedule", json={"days": days}).status_code == 200
+    add("Frozen peas", 0)
+    set_trip(3)
+
+    plan = client.get("/plan").json()
+
+    # The onion is a top-up for the soup; the LLM's bhaji can't lean on it before the trip.
+    assert len(prompts) == graph.MAX_REVISIONS
+    assert "before the shopping trip" in plan["critic"]
+
+
+# --- An alternative for the meals the LLM plans ---
+
+
+def test_an_llm_meal_carries_its_alternative(monkeypatch):
+    reply = {
+        "meals": [
+            {
+                "day": 0,
+                "meal": "dinner",
+                "title": "Spinach omelette",
+                "ingredients": ["spinach", "eggs"],
+                "uses": ["Spinach, bagged"],
+                "alternative": {
+                    "title": "Spinach rice",
+                    "ingredients": ["spinach", "rice"],
+                    "uses": ["Spinach, bagged"],
+                    "steps": ["Cook the rice.", "Stir in the spinach."],
+                    "recipe_id": "52772",
+                },
+            }
+        ],
+        "groceries": [],
+    }
+    use_fake_llm(monkeypatch, json.dumps(reply))
+    only_dinner_tonight()
+    add("Spinach, bagged", 0)
+    add("Eggs", 5)
+    add("Rice", 30)
+
+    meal = client.get("/plan").json()["meals"][0]
+
+    assert [a["title"] for a in meal["alternatives"]] == ["Spinach rice"]
+    alternative = meal["alternatives"][0]
+    assert alternative["id"] == "meal1-alt1"
+    assert alternative["when"] == meal["when"]
+    assert alternative["recipeId"] is None  # the LLM can't attach a recipe
+    assert alternative["steps"] == ["Cook the rice.", "Stir in the spinach."]
+
+
+def test_an_alternative_that_breaks_a_rule_is_dropped_not_retried(monkeypatch):
+    reply = {
+        "meals": [
+            {
+                "day": 0,
+                "meal": "dinner",
+                "title": "Spinach omelette",
+                "ingredients": ["spinach", "eggs"],
+                "alternative": {"title": "Saffron rice", "ingredients": ["saffron", "rice"]},
+            }
+        ],
+        "groceries": [],
+    }
+    prompts = recording_llm(monkeypatch, reply)
+    only_dinner_tonight()
+    add("Spinach, bagged", 0)
+    add("Eggs", 5)
+    add("Rice", 30)
+
+    plan = client.get("/plan").json()
+
+    # Saffron isn't in the pantry or on the list: the spare goes, the plan itself is fine.
+    assert len(prompts) == 1
+    assert plan["critic"].startswith("Checked")
+    assert plan["meals"][0]["alternatives"] == []
+
+
+def test_the_llm_is_asked_for_an_alternative(monkeypatch):
+    prompts = recording_llm(monkeypatch, GOOD_PLAN)
+    add("Spinach, bagged", 1)
+
+    client.get("/plan")
+
+    assert 'Give every meal one "alternative"' in prompts[0]

@@ -390,6 +390,7 @@ def test_plan_endpoint_uses_the_saved_trip(monkeypatch):
         {
             "name": "lemon",
             "helpsUse": [{"label": "Chicken thighs · 4 days", "variant": "soon", "daysLeft": 4}],
+            "beforeTrip": False,
         }
     ]
     assert body["meals"][0]["afterShopping"] is False

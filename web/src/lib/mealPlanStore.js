@@ -158,8 +158,12 @@ export function keepAccepted(plan, accepted) {
       .flatMap((meal) => meal.ingredients ?? [])
       .filter(Boolean)
       .map((n) => n.toLowerCase())
+  // Alternatives that weren't chosen count as skipped, so their groceries go too.
+  const unchosen = (plan.meals ?? [])
+    .flatMap((meal) => meal.alternatives ?? [])
+    .filter((alternative) => !keptIds.has(alternative.id))
   const keptNeeds = ingredientsOf(accepted)
-  const skippedNeeds = ingredientsOf(skipped)
+  const skippedNeeds = ingredientsOf([...skipped, ...unchosen])
   const matches = (name, needs) => {
     const grocery = name.toLowerCase()
     return needs.some((need) => containsWords(need, grocery) || containsWords(grocery, need))
@@ -173,16 +177,13 @@ export function keepAccepted(plan, accepted) {
   const planned = new Set((plan.meals ?? []).map((meal) => meal.id))
   for (const meal of accepted) {
     if (planned.has(meal.id)) continue
+    // Before the shopping trip, what it needs is a top-up to buy first.
+    const beforeTrip = Boolean(plan.shoppingOn) && !meal.afterShopping
     for (const name of meal.need ?? []) {
-      if (
-        matches(
-          name,
-          extras.map((n) => n.toLowerCase()),
-        )
-      )
-        continue
+      const listed = extras.map((n) => n.toLowerCase())
+      if (matches(name, listed)) continue
       extras.push(name)
-      groceryList?.push({ name, helpsUse: meal.uses ?? [] })
+      groceryList?.push({ name, helpsUse: meal.uses ?? [], beforeTrip })
     }
   }
   const meals = accepted.map((meal) => {

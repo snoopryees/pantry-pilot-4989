@@ -269,6 +269,8 @@ def check_plan(
     """
     pantry_stock = [set(_normalize(name).split()) for name in pantry_names]
     grocery_stock = [set(_normalize(name).split()) for name in plan.extras]
+    # Small top-ups a recipe meal may buy before the trip (GroceryItem.before_trip).
+    topup_stock = [set(_normalize(g.name).split()) for g in plan.grocery_list if g.before_trip]
     problems: list[str] = []
     flagged: set[str] = set()  # foods already reported in a meal, so a grocery isn't said twice
 
@@ -304,7 +306,9 @@ def check_plan(
                     f'"{meal.title}" needs {ingredient} from the grocery list, but meals must use '
                     "only what's in the pantry"
                 )
-            elif not can_use_groceries:
+            elif not can_use_groceries and not (
+                meal.recipe_id and _is_stocked(ingredient, topup_stock)
+            ):
                 problems.append(
                     f'"{meal.title}" ({meal.when}) needs {ingredient} from the grocery list, '
                     "before the shopping trip"

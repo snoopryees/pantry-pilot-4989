@@ -371,6 +371,7 @@ function GroceryList({ plan }) {
             {groceries.map((grocery) => (
               <li key={grocery.name} className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold">{grocery.name}</span>
+                {grocery.beforeTrip && <Chip variant="soon">Buy before the trip</Chip>}
                 {grocery.helpsUse.length > 0 && <span className="text-xs text-ink-muted">for</span>}
                 {grocery.helpsUse.map((use) => (
                   <Chip key={use.label} variant={use.variant}>
