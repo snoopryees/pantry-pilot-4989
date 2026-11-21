@@ -19,12 +19,20 @@ def test_breakfast_slots_take_only_breakfast_recipes():
     assert not fits_meal(recipe("2", "chicken thighs", category="Chicken"), "breakfast")
 
 
-def test_lunch_and_dinner_take_anything_but_breakfasts_and_desserts():
-    for category in ("Dessert", "Breakfast"):
-        assert not fits_meal(recipe("1", "x", category=category), "dinner")
-    # TheMealDB files soups under Side and Starter, so those count.
+def test_lunch_takes_soups_and_salads_from_sides_and_starters():
+    # TheMealDB files soups under Side and Starter, so lunch takes those.
     for category in ("Chicken", "Vegetarian", "Pasta", "Side", "Starter", ""):
         assert fits_meal(recipe("1", "x", category=category), "lunch")
+    for category in ("Dessert", "Breakfast"):
+        assert not fits_meal(recipe("1", "x", category=category), "lunch")
+
+
+def test_dinner_takes_main_dishes_only():
+    for category in ("Chicken", "Vegetarian", "Pasta", ""):
+        assert fits_meal(recipe("1", "x", category=category), "dinner")
+    # Sides and starters also hold breads and nibbles, which aren't a dinner.
+    for category in ("Dessert", "Breakfast", "Side", "Starter"):
+        assert not fits_meal(recipe("1", "x", category=category), "dinner")
 
 
 def test_missing_items_leave_out_staples_and_what_the_pantry_has():

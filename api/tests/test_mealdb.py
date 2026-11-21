@@ -341,3 +341,24 @@ def test_five_are_searched_when_fewer_are_urgent(monkeypatch, requests):
 
     assert {"apple", "banana", "carrot", "date", "egg"} <= set(searched)
     assert "fig" not in searched and "grape" not in searched
+
+
+def test_categories_are_searched_too(monkeypatch, requests):
+    asked: list[dict] = []
+
+    def fake_get(path, params):
+        asked.append(params)
+        if path == "filter.php" and params.get("c") == "Breakfast":
+            return {"meals": [{"idMeal": "1"}]}
+        if path == "lookup.php":
+            return LOOKUP.get(params["i"], {"meals": None})
+        return {"meals": None}
+
+    monkeypatch.setattr(mealdb, "_get", fake_get)
+    mealdb.recipe_ids_for_category.cache_clear()
+
+    recipes = mealdb.find_recipes([], categories=["Breakfast"])
+
+    assert {"c": "Breakfast"} in asked
+    assert [r.id for r in recipes] == ["1"]
+    mealdb.recipe_ids_for_category.cache_clear()

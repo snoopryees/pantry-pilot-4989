@@ -102,6 +102,14 @@ def areas_for(cuisines: list[str] | tuple[str, ...]) -> list[str]:
     return areas
 
 
+@lru_cache(maxsize=32)
+def recipe_ids_for_category(category: str) -> tuple[str, ...]:
+    """Recipe ids from one TheMealDB category, such as Breakfast (it has only about 20)."""
+    data = _get("filter.php", {"c": category})
+    meals = (data or {}).get("meals") or []
+    return tuple(meal["idMeal"] for meal in meals)
+
+
 @lru_cache(maxsize=64)
 def recipe_ids_for_area(area: str) -> tuple[str, ...]:
     """Recipe ids from one TheMealDB area (cuisine), such as Thai or Italian."""
@@ -187,6 +195,8 @@ def find_recipes(
     items_to_search: int | None = None,
     per_item: int = 5,
     per_area: int = 3,
+    categories: list[str] | tuple[str, ...] = (),
+    per_category: int = 8,
     limit: int | None = 8,
 ) -> list[Recipe]:
     """Recipes for the soonest-expiring pantry items and from the user's favourite cuisines.
@@ -200,7 +210,9 @@ def find_recipes(
     requests small. When TheMealDB has more recipes for an
     item or area than we take, a random few are taken, so asking again gives different
     suggestions instead of always the first ones in its list. `limit=None` returns everything
-    found. Allergies and diets are not checked here: see graph.suitable_recipes.
+    found. `categories` are TheMealDB categories searched as well (Breakfast, when breakfasts
+    are planned: searching by ingredient almost never finds one). Allergies and diets are not
+    checked here: see graph.suitable_recipes.
     """
     found: dict[str, Recipe] = {}
     liked_areas = areas_for(cuisines)
@@ -217,6 +229,8 @@ def find_recipes(
                     break  # the most specific query that worked is enough
         for area in _pick(liked_areas, MAX_AREAS):
             wanted.extend(_pick(recipe_ids_for_area(area), per_area))
+        for category in categories:
+            wanted.extend(_pick(recipe_ids_for_category(category), per_category))
     except FETCH_ERRORS:
         pass  # TheMealDB is unreachable: plan with the recipes found so far, maybe none
 

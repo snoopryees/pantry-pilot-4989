@@ -607,3 +607,56 @@ def test_a_meal_the_llm_invented_still_uses_its_own_ingredients(monkeypatch):
 
     assert meal["ingredients"] == ["frozen peas", "spinach"]
     assert meal["recipeId"] is None
+
+
+# --- Breakfasts come from TheMealDB's Breakfast category ---
+
+PANCAKES = Recipe(
+    id="b1", title="Oatmeal pancakes", ingredients=("eggs", "milk"), category="Breakfast"
+)
+
+
+def test_the_breakfast_category_is_searched_only_when_breakfasts_are_planned(monkeypatch):
+    use_fake_llm(monkeypatch, json.dumps(GOOD_PLAN))
+    calls: list[dict] = []
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: calls.append(kwargs) or [])
+    pantry = [{"id": "1", "name": "Eggs", "storage": "fridge", "best_before": None}]
+    breakfasts = [["breakfast", "dinner"]] * 7
+
+    graph.run_planner(pantry)
+    graph.run_planner(pantry, schedule=breakfasts)
+
+    assert calls[0]["categories"] == []
+    assert calls[1]["categories"] == ["Breakfast"]
+
+
+def test_breakfast_recipes_survive_the_cut_and_the_category_cap():
+    mains = [Recipe(id=f"m{n}", title=f"Main {n}", ingredients=("rice",)) for n in range(40)]
+    breakfasts = [
+        Recipe(id=f"b{n}", title=f"Breakfast {n}", ingredients=("eggs",), category="Breakfast")
+        for n in range(8)
+    ]
+
+    kept = graph.suitable_recipes([*mains, *breakfasts], [])
+
+    assert len([r for r in kept if r.category == "Breakfast"]) == 8
+    assert len([r for r in kept if r.category != "Breakfast"]) == graph.MAX_CANDIDATE_RECIPES
+
+
+def test_a_breakfast_slot_gets_a_breakfast_recipe(monkeypatch):
+    prompts = recording_llm(monkeypatch, GOOD_PLAN)
+    stew = Recipe(
+        id="s1", title="Chicken stew", ingredients=("chicken thighs",), category="Chicken"
+    )
+    monkeypatch.setattr(graph, "find_recipes", lambda names, **kwargs: [stew, PANCAKES])
+    days = [[] for _ in range(7)]
+    days[(TODAY + timedelta(days=1)).weekday()] = ["breakfast", "dinner"]
+    assert client.put("/me/meal-schedule", json={"days": days}).status_code == 200
+    add("Eggs", 3)
+    add("Milk 2%", 3)
+    add("Chicken thighs", 3)
+
+    meals = {m["meal"]: m["recipeId"] for m in client.get("/plan").json()["meals"]}
+
+    assert meals == {"breakfast": "b1", "dinner": "s1"}
+    assert prompts == []  # both slots had a recipe

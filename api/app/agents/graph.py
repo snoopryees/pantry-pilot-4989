@@ -698,13 +698,13 @@ def drop_unsafe(plan: MealPlan, restrictions: list[str]) -> MealPlan:
 def suitable_recipes(
     recipes: list[Recipe], restrictions: list[str] | None, foods: list | None = None
 ) -> list[Recipe]:
-    """Recipes worth offering the LLM: those that break an allergy or diet are removed, and the
+    """The recipes to give out to slots: those that break an allergy or diet are removed, and the
     rest keep find_recipes' order (best score first), except that no more than MAX_PER_CATEGORY
     come from one category, so the list isn't twelve chicken dishes. With `foods` (the pantry as
     recipe_ranking.pantry_foods gives it), every urgent food that some recipe uses gets one in the
     list.
 
-    The filter is plain code, like the critic, so the LLM never sees a recipe it mustn't use. It
+    The filter is plain code, like the critic, so a recipe that breaks a rule is never given out. It
     runs before the list is cut to MAX_CANDIDATE_RECIPES, so filtered recipes don't leave it short.
     """
     fits = [
@@ -712,9 +712,14 @@ def suitable_recipes(
         for rec in recipes
         if first_clash([rec.title, *rec.ingredients], restrictions or []) is None
     ]
+    # Breakfast recipes are kept apart: there are few of them, they fill only breakfast slots,
+    # and they rarely use the expiring food, so the cut would otherwise drop them all.
+    breakfasts = [rec for rec in fits if rec.category.strip().lower() == "breakfast"]
+    mains = [rec for rec in fits if rec not in breakfasts]
     if foods:
-        fits = cover_urgent(fits, MAX_CANDIDATE_RECIPES, foods)
-    return diversify(fits, MAX_CANDIDATE_RECIPES, lambda rec: rec.category.lower())
+        mains = cover_urgent(mains, MAX_CANDIDATE_RECIPES, foods)
+    mains = diversify(mains, MAX_CANDIDATE_RECIPES, lambda rec: rec.category.lower())
+    return [*mains, *breakfasts]
 
 
 def run_planner(
@@ -760,7 +765,13 @@ def run_planner(
     days = [days_left(item, today) for item in ranked]
     log.info("plan: searching recipes for the %d soonest items", items_to_search(days))
     recipes = suitable_recipes(
-        find_recipes(names, cuisines=cuisines or [], days_left=days, limit=None),
+        find_recipes(
+            names,
+            cuisines=cuisines or [],
+            days_left=days,
+            categories=["Breakfast"] if any(meal == "breakfast" for _, meal in slots) else [],
+            limit=None,
+        ),
         restrictions,
         pantry_foods(names, days),
     )

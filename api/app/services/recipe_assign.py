@@ -6,8 +6,8 @@ already in the pantry. So the choice is made here, from the ranked recipes (see 
 every slot a recipe can fill gets one, and the LLM only plans the slots left over.
 
 A recipe fits a slot when
-- its category suits the meal (breakfasts from TheMealDB's Breakfast category; lunch and dinner
-  from anything but breakfasts and desserts),
+- its category suits the meal (breakfasts from TheMealDB's Breakfast category; lunch from
+  anything but breakfasts and desserts; dinner from the main dishes, not sides or starters),
 - before the shopping trip (or with groceries off) the pantry covers all of it, and from the trip
   on it is missing no more than MAX_MISSING items, so a recipe never adds a huge shopping list,
 - and the plan's whole shopping list stays within MAX_GROCERIES.
@@ -23,9 +23,13 @@ from app.services.mealdb import Recipe
 MAX_MISSING = 8  # items one recipe may still need
 MAX_GROCERIES = 30  # items all the recipes together may add to the shopping list
 
-# TheMealDB categories that aren't lunch or dinner. Sides and starters stay in: TheMealDB files
-# many soups there (Split Pea Soup is a Side).
-_NOT_MAIN = {"breakfast", "dessert"}
+# TheMealDB categories that don't suit a meal. Lunch takes sides and starters (TheMealDB files
+# its soups and salads there: Split Pea Soup is a Side); dinner doesn't, as those also hold breads
+# and nibbles (Danish wheat buns, baked brie).
+_NOT_FOR = {
+    "lunch": {"breakfast", "dessert"},
+    "dinner": {"breakfast", "dessert", "side", "starter"},
+}
 
 
 def fits_meal(recipe: Recipe, meal: str) -> bool:
@@ -33,7 +37,7 @@ def fits_meal(recipe: Recipe, meal: str) -> bool:
     category = recipe.category.strip().lower()
     if meal == "breakfast":
         return category == "breakfast"
-    return category not in _NOT_MAIN
+    return category not in _NOT_FOR.get(meal, _NOT_FOR["dinner"])
 
 
 def missing_items(
