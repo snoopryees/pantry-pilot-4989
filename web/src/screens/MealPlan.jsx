@@ -174,7 +174,14 @@ export default function MealPlan({ demo = false }) {
           !demo && !suggestions && plan?.meals.some((m) => m.id === details?.id) ? setCooking : null
         }
       />
-      <CookSheet meal={cooking} onClose={() => setCooking(null)} onCooked={cooked} />
+      {/* key: a fresh sheet for each meal, so one meal's pantry list (or a stuck "Updating…")
+          never carries over to the next and takes the same food out twice. */}
+      <CookSheet
+        key={cooking?.id}
+        meal={cooking}
+        onClose={() => setCooking(null)}
+        onCooked={cooked}
+      />
       <Outlet />
     </Screen>
   )

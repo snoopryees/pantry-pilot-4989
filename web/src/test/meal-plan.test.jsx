@@ -924,4 +924,72 @@ describe('finished cooking', () => {
     expect(within(changes).getByText('Use all 600 g')).toBeInTheDocument()
     expect(await sentChanges(fetchMock, user)).toEqual([{ itemId: 'p3', usedUp: true }])
   })
+
+  describe('with two meals planned', () => {
+    const PASTA = meal('meal2', 'Tomato pasta', ['Penne pasta', 'Basil'])
+
+    function stubTwoMeals() {
+      const fetchMock = vi.fn(async (url) => {
+        const path = String(url)
+        if (path.endsWith('/me/shopping')) return new Response(JSON.stringify(NO_TRIP))
+        if (path.endsWith('/plan')) {
+          return new Response(JSON.stringify({ ...PLAN, meals: [CURRY, PASTA] }))
+        }
+        if (path.endsWith('/pantry/cook/preview')) return new Response(JSON.stringify(PREVIEW))
+        return new Response('[]')
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      return fetchMock
+    }
+
+    async function planBoth(user) {
+      renderMeals()
+      await openDeck()
+      await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+      await user.click(await screen.findByRole('button', { name: 'Add Tomato pasta' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    }
+
+    async function reachPantryList(user, title) {
+      await user.click(screen.getByRole('button', { name: `Recipe for ${title}` }))
+      await user.click(screen.getByRole('button', { name: 'Done' }))
+      await user.click(screen.getByRole('button', { name: 'Yes, I cooked it' }))
+      await screen.findByRole('list', { name: 'Pantry changes' })
+    }
+
+    it('starts fresh for the next meal after one is cooked', async () => {
+      stubTwoMeals()
+      const user = userEvent.setup()
+      await planBoth(user)
+
+      await reachPantryList(user, 'Green curry')
+      await user.click(screen.getByRole('button', { name: 'Update pantry' }))
+      await waitFor(() => expect(screen.queryByText('Green curry')).not.toBeInTheDocument())
+      await user.click(screen.getByRole('button', { name: 'Recipe for Tomato pasta' }))
+      await user.click(screen.getByRole('button', { name: 'Done' }))
+
+      // The question for this meal, not the last meal's list with a stuck "Updating…".
+      expect(
+        screen.getByRole('heading', { name: 'Did you finish cooking Tomato pasta?' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Updating…' })).not.toBeInTheDocument()
+    })
+
+    it("doesn't carry a cancelled list over to the next meal", async () => {
+      const fetchMock = stubTwoMeals()
+      const user = userEvent.setup()
+      await planBoth(user)
+
+      await reachPantryList(user, 'Green curry')
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await user.click(screen.getByRole('button', { name: 'Recipe for Tomato pasta' }))
+      await user.click(screen.getByRole('button', { name: 'Done' }))
+
+      expect(
+        screen.getByRole('heading', { name: 'Did you finish cooking Tomato pasta?' }),
+      ).toBeInTheDocument()
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/pantry/cook'))).toBe(false)
+    })
+  })
 })
