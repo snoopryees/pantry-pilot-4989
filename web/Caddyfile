@@ -1,0 +1,27 @@
+# Serves the built web app on Railway (web/Dockerfile). Like Vite's dev proxy, /api/* goes to the
+# API with the /api prefix removed, so the app calls its own domain: no CORS, and the API needs no
+# public address. API_URL is the API over Railway's private network, e.g.
+# http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}} (set on the web service).
+{
+	admin off
+}
+
+:{$PORT:8080} {
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy {$API_URL}
+	}
+
+	handle {
+		root * /srv
+		# The app shell and service worker must be checked on every visit, or phones keep an old
+		# version. Everything in /assets has a hashed name, so it can be cached for good.
+		@shell path / /index.html /sw.js /push-sw.js /manifest.webmanifest
+		header @shell Cache-Control "no-cache"
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		# Client-side routes (/app/pantry, …) all load index.html.
+		try_files {path} /index.html
+		file_server
+	}
+}
