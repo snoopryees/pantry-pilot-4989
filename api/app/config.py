@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     off_user_agent: str = "PantryPilot/0.1 (BCIT COMP 4989 student project)"
     # The receipt reader's weights folder. Empty = the first of receipt_reader.MODEL_DIRS installed.
     receipt_model_dir: str = ""
+    # The receipt reader Space (ml/receipt_reader/space): with a URL, receipts are read there
+    # instead of here, which is how a deployed API without torch reads them. The token is the
+    # Space's READER_TOKEN secret.
+    receipt_reader_url: str = ""
+    receipt_reader_token: str = ""
     database_url: str = f"sqlite:///{DEFAULT_DATABASE_PATH.as_posix()}"
 
     # Web Push (VAPID). The public key goes to browsers; the private key signs each push and

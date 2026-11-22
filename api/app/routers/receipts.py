@@ -138,7 +138,9 @@ async def upload_receipt(
 # Background scans: the upload answers at once, the app polls, and a push goes out if it's closed.
 # ---------------------------------------------------------------------------------------------
 
-STALE_AFTER = timedelta(minutes=3)  # still "reading" by then: the server restarted mid-read
+# Still "reading" by then: the server restarted mid-read. Long enough for the receipt reader
+# Space to wake up (a minute or two) and read a long receipt on its CPUs.
+STALE_AFTER = timedelta(minutes=10)
 PUSH_IF_QUIET_FOR = timedelta(seconds=10)  # the app polls every few seconds while it's open
 LATEST_WITHIN = timedelta(days=1)  # an unreviewed scan older than this isn't brought back
 

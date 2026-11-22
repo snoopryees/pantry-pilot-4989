@@ -240,6 +240,24 @@ python receipt_reader/train.py --epochs 10 --out weights/receipt_reader_count   
 - **Dates didn't work.** A version with the footer date as a last line (`as_cord(..., dates=True)`) read the date on 6 of 21 real receipts, looped (Corn Flakes 23 times on jonathan-10) and fell to 56% precision. Dates are off; "Bought on" covers it.
 - **Loop guards** (`try_cord_v2.py`): `drop_loops` cuts a run of more than 4 lines with the same code to one, and when two tiles start the same but then disagree by more than 2 lines (one tile looped: 7 milk/fee/deposit groups where the receipt has 5), `_join` keeps the newer tile's reading instead of adding it whole. Before that fix the count model's precision was 76%. A phone-style crop of jonathan-5 (narrower, so 8 tiles) showed one more case: a tile whose cut-off top line was misread as a product ("CABBAGE GRN") didn't line up at all and was added whole (50 items for 41). `_join` now drops up to 2 unmatched lines at the top of a tile, as a last resort; it reads 41 of 41, and the test-set scores are unchanged. `NOT_ITEM` also drops `MGR` and `REPRINT` header lines.
 
+## On a Hugging Face Space
+
+The deployed API (Railway) has no torch, so it reads receipts on a Hugging Face Space instead: [space/](space/) is a small FastAPI app (Docker, free CPU tier: 2 vCPUs, 16 GB) that loads the weights from a model repo and answers `POST /read` with `read_auto`'s result. The API crops the photo, sends it, and turns the answer into lines exactly as when it reads locally. Any copy of the API reads there when `RECEIPT_READER_URL` is set, a laptop included.
+
+1. Make a Hugging Face token that can write (huggingface.co → Settings → Access Tokens), and a fine-grained **read-only** one for the weights repo.
+2. From `ml/` with its venv (`pip install huggingface_hub` if it's missing): `hf auth login`, then
+   ```bash
+   python receipt_reader/space/publish.py --space <you>/pantry-receipt-reader \
+       --model-repo <you>/pantry-receipt-reader-weights --weights weights/receipt_reader_count \
+       --hf-read-token <the read-only token>
+   ```
+   It uploads the weights to a **private** model repo, creates the **public** Space with `READER_TOKEN` (a password it makes up), `MODEL_REPO` and `HF_TOKEN` set, uploads `app.py`, `Dockerfile`, `requirements.txt`, `README.md` and a copy of `try_cord_v2.py`, and prints the two API settings.
+3. Set `RECEIPT_READER_URL` (`https://<you>-pantry-receipt-reader.hf.space`) and `RECEIPT_READER_TOKEN` on the API: Railway → `api` → Variables, or `api/.env`.
+
+The first build takes a few minutes; `GET /` on the Space says `"ready": true` once the model has loaded. To change the Space, edit `space/` (or `try_cord_v2.py`) and run `publish.py` again without `--weights`.
+
+**What to expect:** a short receipt in about 10–20 s on the 2 CPUs and a long one in a minute or more (the app reads in the background, so the user gets the "receipt ready" banner). A free Space sleeps after about two days unused; the API wakes it when it starts and retries for up to 5 minutes while it wakes (`REMOTE_WAKE_WINDOW`), and a scan only counts as lost after 10 minutes (`STALE_AFTER`). The photo goes to Hugging Face's servers, cropped to the receipt, and only callers with `READER_TOKEN` can use the Space.
+
 ## Next (training)
 1. **Label more real Walmart Canada receipts** (30 to 50) in a `ground_truth.json` or [Label Studio](https://labelstud.io/) exported to `gt_parse`, especially long ones. Black out card numbers and the TC# first. Every new receipt goes in test or train, never both. Auto mode already reads every test item, so the test set is too small to show whether training helps.
 2. **Then retrain and compare** with `--long` tiles in the mix (above): train to a new folder, score with `baseline.py --auto` and `chain_eval.py`, and replace the shared weights only if **usable now** is clearly better. Upload a new folder to the Drive with a `README.txt` saying what changed.

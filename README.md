@@ -596,7 +596,7 @@ Every push to `main` redeploys the services whose files changed (their watch pat
 **What works differently there:**
 - **HTTPS is real,** so phones open it without the certificate warning, the camera works, and the landing page's QR codes point at it.
 - **Migrations run on deploy,** against the shared database, like `npm start` does. A broken migration fails the deploy and the old version keeps running.
-- **No receipt reader:** the image has no torch or model weights (gigabytes, and Railway has no GPU), so scans return the sample receipt, which Review receipt won't save. Running it elsewhere is a separate decision.
+- **The receipt reader runs on a Hugging Face Space, not on Railway:** the image has no torch or model weights (gigabytes, and Railway has no GPU). Put the reader on a free Space with [ml/receipt_reader/space/publish.py](ml/receipt_reader/space/publish.py) (steps in [ml/receipt_reader/README.md](ml/receipt_reader/README.md#on-a-hugging-face-space)), then set `RECEIPT_READER_URL` and `RECEIPT_READER_TOKEN` on `api`. Without them, scans return the sample receipt, which Review receipt won't save.
 - **No grocery detector unless it's hosted:** `web/public/models/` is gitignored, so it isn't in the build. Upload `grocery.onnx` and `grocery.labels.json` side by side somewhere public (a Hugging Face model repo works) and set `VITE_DETECTOR_MODEL` to the `.onnx` URL.
 - **No Ollama:** use the Gemini or Groq keys for meal plans.
 

@@ -5,6 +5,10 @@ when tall, junk lines dropped), loaded from there so there's one copy. It needs 
 transformers in the API venv (`pip install -e ".[reader]"`, CUDA torch first for a GPU) and the
 trained weights: RECEIPT_MODEL_DIR, or else the first of MODEL_DIRS that's installed (synth_clean
 is on the team Drive). Without them available() is False and /receipts returns the sample receipt.
+
+Or it reads on the receipt reader Space (ml/receipt_reader/space, a Hugging Face Space running the
+same read_auto) when RECEIPT_READER_URL is set: the API crops the photo, sends it, and turns the
+answer into lines exactly as below. That's how the deployed API reads receipts with no torch.
 """
 
 import importlib.util
@@ -14,10 +18,12 @@ import logging
 import math
 import re
 import threading
+import time
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
+import httpx
 from PIL import Image, ImageOps
 
 from app.config import get_settings
@@ -38,6 +44,13 @@ MODEL_DIRS = [
     REPO / "ml" / "weights" / "receipt_reader_long",
     REPO / "ml" / "weights" / "receipt_reader_synth_clean",
 ]
+# The Space: a free one sleeps when unused and takes a minute or two to wake, then a long receipt
+# can take a minute or more on its 2 CPUs. 503s (asleep, waking, model loading) are retried.
+REMOTE_WAKE_WINDOW = 300.0  # seconds to keep retrying a Space that isn't up yet
+REMOTE_RETRY_EVERY = 10.0
+REMOTE_TIMEOUT = httpx.Timeout(600.0, connect=30.0)
+REMOTE_MAX_SIDE = 2560  # longer than this is shrunk before sending; Donut reads at 2560 tall
+_RETRY_STATUSES = {502, 503, 504}
 _CODE = re.compile(r"(\d{4,})(?!.*\d{4,})")  # the last run of digits on a line is its code
 
 
@@ -61,7 +74,18 @@ def model_dir() -> Path:
     return next((d for d in MODEL_DIRS if (d / "model.safetensors").is_file()), MODEL_DIRS[-1])
 
 
+def remote_url() -> str:
+    """The receipt reader Space's address, or "" to read here."""
+    return get_settings().receipt_reader_url.strip().rstrip("/")
+
+
+class RemoteReaderError(RuntimeError):
+    """The Space couldn't read the receipt (down, refused the token, or failed)."""
+
+
 def available() -> bool:
+    if remote_url():
+        return True
     return (
         importlib.util.find_spec("torch") is not None
         and importlib.util.find_spec("transformers") is not None
@@ -83,7 +107,18 @@ def _load() -> tuple:
 
 
 def warm_up() -> None:
-    """Start loading the model in a background thread, if the reader is installed."""
+    """Start loading the model in a background thread, if the reader is installed. With a
+    Space, wake it instead, so the first scan doesn't wait for it to start."""
+    if url := remote_url():
+
+        def wake() -> None:
+            try:
+                httpx.get(f"{url}/", timeout=60.0)
+            except httpx.HTTPError:
+                log.info("receipt reader Space didn't answer yet; the first scan will wake it")
+
+        threading.Thread(target=wake, name="receipt-reader-wake", daemon=True).start()
+        return
     if not available():
         return
 
@@ -168,11 +203,14 @@ class ReadReceipt(NamedTuple):
 def read_lines(image_bytes: bytes, corners: Corners | None = None) -> ReadReceipt:
     """The receipt's item lines, date and printed item count.
 
-    Blocking (seconds on a GPU), so run it in a thread."""
-    module, (processor, model, device, prompt) = _load()
+    Blocking (seconds on a GPU, a minute or more on the Space), so run it in a thread."""
     image = open_photo(image_bytes, corners)
-    with _lock:
-        parsed = module.read_auto(image, processor, model, device, prompt)
+    if remote_url():
+        parsed = read_remote(image)
+    else:
+        module, (processor, model, device, prompt) = _load()
+        with _lock:
+            parsed = module.read_auto(image, processor, model, device, prompt)
     lines = [
         split_line(
             line.get("nm", ""), line.get("price", ""), line.get("cnt"), line.get("unitprice")
@@ -183,3 +221,45 @@ def read_lines(image_bytes: bytes, corners: Corners | None = None) -> ReadReceip
     return ReadReceipt(
         lines, date.fromisoformat(printed) if printed else None, parsed.get("items_sold")
     )
+
+
+def read_remote(image: Image.Image) -> dict:
+    """read_auto's result for a cropped, upright receipt, from the Space.
+
+    Raises RemoteReaderError when the Space is down, refuses the token or fails."""
+    settings = get_settings()
+    image = image.copy()
+    image.thumbnail((REMOTE_MAX_SIDE, REMOTE_MAX_SIDE))
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=92)
+    files = {"image": ("receipt.jpg", out.getvalue(), "image/jpeg")}
+    headers = {"X-Reader-Token": settings.receipt_reader_token}
+    url = f"{remote_url()}/read"
+
+    deadline = time.monotonic() + REMOTE_WAKE_WINDOW
+    while True:
+        try:
+            res = httpx.post(url, files=files, headers=headers, timeout=REMOTE_TIMEOUT)
+        except httpx.TransportError as err:
+            if time.monotonic() >= deadline:
+                raise RemoteReaderError(f"The receipt reader Space didn't answer: {err}") from err
+        else:
+            if res.status_code not in _RETRY_STATUSES:
+                break
+            if time.monotonic() >= deadline:
+                raise RemoteReaderError(
+                    f"The receipt reader Space is still starting ({res.status_code})"
+                )
+        log.info("receipt reader Space isn't up yet; retrying")
+        time.sleep(REMOTE_RETRY_EVERY)
+
+    if res.status_code == 401:
+        raise RemoteReaderError("The receipt reader Space refused RECEIPT_READER_TOKEN")
+    if res.status_code != 200:
+        raise RemoteReaderError(f"The receipt reader Space failed ({res.status_code})")
+    try:
+        parsed = res.json()
+        parsed["menu"]  # noqa: B018 - the one key read_lines can't do without
+    except (ValueError, KeyError, TypeError) as err:
+        raise RemoteReaderError("The receipt reader Space sent something unreadable") from err
+    return parsed
