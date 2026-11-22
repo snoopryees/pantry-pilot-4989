@@ -249,6 +249,16 @@ class MealUse(ApiModel):
     days_left: int | None = None  # so a plan saved in the browser can count down day by day
 
 
+class IngredientAmount(ApiModel):
+    """How much of an ingredient a recipe uses: its measure as written, and as an amount in the
+    pantry's units when it could be read ("200g" is 200 g; "to serve" has none)."""
+
+    name: str  # as in Meal.ingredients
+    text: str = ""
+    quantity: float | None = None
+    unit: Unit | None = None
+
+
 class Meal(ApiModel):
     id: str
     when: str
@@ -264,6 +274,53 @@ class Meal(ApiModel):
     steps: list[str] = []  # how to make it
     day: int = 0  # 0 is tonight, 1 tomorrow, and so on
     after_shopping: bool = False  # on or after the next shopping trip
+    # Other recipes for the same slot, best first, shown in the swipe deck when this one is
+    # skipped. Only meals given a recipe have them; each has none of its own.
+    alternatives: list["Meal"] = []
+    amounts: list[IngredientAmount] = []  # from TheMealDB's measures, or the AI's own
+
+
+class CookIngredient(ApiModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    quantity: Quantity | None = None
+    unit: Unit | None = None
+
+
+class CookPreviewIn(ApiModel):
+    """The meal that was cooked: its ingredients and, where known, how much of each."""
+
+    ingredients: list[CookIngredient] = Field(max_length=40)
+
+
+CookAction = Literal["subtract", "use_up", "ask"]
+
+
+class CookChange(ApiModel):
+    """What cooking would do to one pantry item. "subtract" takes `quantity` off it, "use_up"
+    uses it all, and "ask" means the amount can't be worked out (the item's amount isn't tracked,
+    or the recipe's measure is in other units), so the user says whether it's used up."""
+
+    ingredient: str
+    item_id: str
+    item_name: str
+    action: CookAction
+    quantity: float | None = None  # what comes off, in the item's unit
+    unit: Unit | None = None
+    left: float | None = None  # what's left after, in the item's unit
+    # How much of the item there is now, so the user can type what they used when the recipe's
+    # amount couldn't be worked out. Both null when the item's amount isn't tracked.
+    item_quantity: float | None = None
+    item_unit: Unit | None = None
+
+
+class CookApplyChange(ApiModel):
+    item_id: str
+    quantity: Quantity | None = None  # take this much off (in the item's unit)
+    used_up: bool = False  # or use the whole item
+
+
+class CookApplyIn(ApiModel):
+    changes: list[CookApplyChange] = Field(max_length=40)
 
 
 class GroceryItem(ApiModel):
@@ -271,6 +328,9 @@ class GroceryItem(ApiModel):
 
     name: str
     helps_use: list[MealUse] = []
+    # A small top-up a recipe needs before the shopping trip (recipe_assign.MAX_TOPUP), so it's
+    # bought before the trip rather than on it.
+    before_trip: bool = False
 
 
 class Preferences(ApiModel):

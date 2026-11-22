@@ -50,6 +50,15 @@ def test_valid_token_is_accepted(real_auth):
     assert get_pantry(make_token()).status_code == 200
 
 
+def test_a_token_issued_a_moment_ahead_of_our_clock_is_accepted(real_auth):
+    # A computer clock a few seconds slow made fresh tokens "not yet valid" (iat in the future).
+    assert get_pantry(make_token(iat=int(time.time()) + 5)).status_code == 200
+
+
+def test_a_token_issued_far_in_the_future_is_still_refused(real_auth):
+    assert get_pantry(make_token(iat=int(time.time()) + 3600)).status_code == 401
+
+
 def test_missing_token_is_401(real_auth):
     res = get_pantry()
     assert res.status_code == 401

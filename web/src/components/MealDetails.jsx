@@ -4,10 +4,12 @@ import Chip from './Chip'
 
 /**
  * Full-screen recipe page for one meal: photo on top, quick facts, the ingredients (each marked
- * "In pantry" or "To buy"), then the steps and a link to the full recipe.
- * Plans saved before have/need existed still list their ingredients, just without the marks.
+ * "In pantry" or "To buy", with the recipe's measure), then the steps and a link to the full
+ * recipe. Plans saved before have/need existed still list their ingredients, just without the
+ * marks. With `onCook` (a meal in the plan), Done calls onCook(meal) so the
+ * finished-cooking check can run; otherwise it just closes.
  */
-export default function MealDetails({ meal, onClose }) {
+export default function MealDetails({ meal, onClose, onCook }) {
   useEffect(() => {
     if (!meal) return undefined
     const onKey = (e) => e.key === 'Escape' && onClose?.()
@@ -22,6 +24,7 @@ export default function MealDetails({ meal, onClose }) {
   const marked = have.size > 0 || need.size > 0
   const ingredients = meal.ingredients?.length ? meal.ingredients : [...have, ...need]
   const steps = meal.steps ?? []
+  const measures = new Map((meal.amounts ?? []).map((a) => [a.name.toLowerCase(), a.text]))
 
   return (
     <div
@@ -81,6 +84,7 @@ export default function MealDetails({ meal, onClose }) {
                   <IngredientRow
                     key={item}
                     name={item}
+                    measure={measures.get(item.toLowerCase())}
                     status={!marked ? null : have.has(item) ? 'have' : 'need'}
                   />
                 ))}
@@ -116,14 +120,14 @@ export default function MealDetails({ meal, onClose }) {
         </div>
 
         <div className="shrink-0 border-t border-line bg-canvas px-5 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]">
-          <Button onClick={onClose}>Done</Button>
+          <Button onClick={onCook ? () => onCook(meal) : onClose}>Done</Button>
         </div>
       </div>
     </div>
   )
 }
 
-function IngredientRow({ name, status }) {
+function IngredientRow({ name, measure, status }) {
   return (
     <li className="flex items-center gap-3 py-2.5">
       <span
@@ -132,7 +136,10 @@ function IngredientRow({ name, status }) {
       >
         {name.trim().charAt(0)}
       </span>
-      <span className="min-w-0 flex-1 text-[15px] first-letter:uppercase">{name}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-[15px] first-letter:uppercase">{name}</span>
+        {measure && <span className="text-xs text-ink-muted">{measure}</span>}
+      </span>
       {status === 'have' && <span className="text-sm text-fresh-fg">In pantry</span>}
       {status === 'need' && <span className="text-sm font-medium text-soon-fg">To buy</span>}
     </li>

@@ -3,12 +3,14 @@ import { Link, Outlet } from 'react-router'
 import { api } from '../api/client'
 import Button from '../components/Button'
 import Chip from '../components/Chip'
+import CookSheet from '../components/CookSheet'
 import MealDetails from '../components/MealDetails'
 import { PageHeader, Screen } from '../components/Screen'
 import SwipeDeck from '../components/SwipeDeck'
 import { mealPlan as demoPlan, shopping as demoShopping } from '../data/mock'
 import { useAuth } from '../lib/authContext'
 import { formatLongDate, formatShortDate } from '../lib/expiry'
+import { clearPantryCache } from '../lib/usePantry'
 import {
   clearPlan,
   clearSuggestions,
@@ -39,6 +41,7 @@ export default function MealPlan({ demo = false }) {
   )
   const [status, setStatus] = useState(plan || suggestions ? 'ready' : 'loading') // loading | ready | error
   const [details, setDetails] = useState(null) // the meal whose recipe sheet is open
+  const [cooking, setCooking] = useState(null) // the meal in the finished-cooking check
   const [shopping, setShopping] = useState(demo ? demoShopping : null)
 
   const showResult = useCallback(
@@ -97,6 +100,16 @@ export default function MealPlan({ demo = false }) {
     else clearPlan(userKey)
   }
 
+  // Finished cooking: the pantry was updated, so the meal leaves the plan (like Remove, which
+  // also drops groceries only it needed), and the cached pantry is forgotten so Home and Pantry
+  // show what's left.
+  function cooked(meal) {
+    remove(meal.id)
+    clearPantryCache()
+    setCooking(null)
+    setDetails(null)
+  }
+
   function remove(mealId) {
     const meals = plan.meals.filter((meal) => meal.id !== mealId)
     const next = keepAccepted(plan, meals)
@@ -153,7 +166,22 @@ export default function MealPlan({ demo = false }) {
         </div>
       )}
 
-      <MealDetails meal={details} onClose={() => setDetails(null)} />
+      <MealDetails
+        meal={details}
+        onClose={() => setDetails(null)}
+        // Only a meal in the plan can be cooked, not a suggestion still in the deck.
+        onCook={
+          !demo && !suggestions && plan?.meals.some((m) => m.id === details?.id) ? setCooking : null
+        }
+      />
+      {/* key: a fresh sheet for each meal, so one meal's pantry list (or a stuck "Updating…")
+          never carries over to the next and takes the same food out twice. */}
+      <CookSheet
+        key={cooking?.id}
+        meal={cooking}
+        onClose={() => setCooking(null)}
+        onCooked={cooked}
+      />
       <Outlet />
     </Screen>
   )
@@ -371,6 +399,7 @@ function GroceryList({ plan }) {
             {groceries.map((grocery) => (
               <li key={grocery.name} className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold">{grocery.name}</span>
+                {grocery.beforeTrip && <Chip variant="soon">Buy before the trip</Chip>}
                 {grocery.helpsUse.length > 0 && <span className="text-xs text-ink-muted">for</span>}
                 {grocery.helpsUse.map((use) => (
                   <Chip key={use.label} variant={use.variant}>

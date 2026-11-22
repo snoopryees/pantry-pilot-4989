@@ -6,9 +6,18 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents.critic_rules import in_pantry, staples_in
 from app.auth import UserDep
 from app.db import ItemLogRow, PantryItemRow, get_session
-from app.models import ItemLogCreate, PantryItem, PantryItemCreate, PantryItemUpdate
+from app.models import (
+    CookApplyIn,
+    CookChange,
+    CookPreviewIn,
+    ItemLogCreate,
+    PantryItem,
+    PantryItemCreate,
+    PantryItemUpdate,
+)
 from app.services.foodkeeper import estimate_best_before, thawed_days
 
 router = APIRouter(prefix="/pantry", tags=["pantry"])
@@ -132,6 +141,70 @@ def thaw_item(item_id: str, session: SessionDep, user_id: UserDep) -> PantryItem
     item.best_before = date.today() + timedelta(days=days)
     session.commit()
     return item
+
+
+def _soonest_first(item: PantryItemRow) -> tuple[bool, date]:
+    return (item.best_before is None, item.best_before or date.max)
+
+
+@router.post("/cook/preview", response_model=list[CookChange])
+def cook_preview(body: CookPreviewIn, session: SessionDep, user_id: UserDep) -> list[CookChange]:
+    """What cooking a meal would take out of the pantry, for the user to check before anything
+    changes. Each ingredient is matched to the pantry item it names (the critic's strict match),
+    the soonest-expiring first when there are several; staples and ingredients the pantry doesn't
+    have are left out. Nothing is saved."""
+    items = sorted(list_pantry(session, user_id), key=_soonest_first)
+    changes: list[CookChange] = []
+    taken: set[str] = set()
+    for ingredient in body.ingredients:
+        if staples_in(ingredient.name) is not None:
+            continue
+        item = next(
+            (i for i in items if i.id not in taken and in_pantry(ingredient.name, [i.name])),
+            None,
+        )
+        if item is None:
+            continue
+        taken.add(item.id)
+        change = CookChange(
+            ingredient=ingredient.name,
+            item_id=item.id,
+            item_name=item.name,
+            action="ask",
+            item_quantity=item.quantity,
+            item_unit=item.unit,
+        )
+        tracked = item.quantity is not None and item.unit is not None
+        if tracked and ingredient.quantity is not None and ingredient.unit == item.unit:
+            used = min(ingredient.quantity, item.quantity)
+            left = round(item.quantity - used, 2)
+            change.action = "use_up" if left <= 0 else "subtract"
+            change.quantity, change.unit, change.left = round(used, 2), item.unit, max(left, 0)
+        changes.append(change)
+    return changes
+
+
+@router.post("/cook", response_model=list[PantryItem])
+def cook(body: CookApplyIn, session: SessionDep, user_id: UserDep) -> list[PantryItemRow]:
+    """Take what a cooked meal used out of the pantry, as the user confirmed it. An amount comes
+    off the item; an item used up (or brought down to nothing) leaves the pantry with a "used"
+    check-in. Items already used or tossed are skipped. Returns the items that changed."""
+    now = datetime.now(UTC)
+    changed: list[PantryItemRow] = []
+    for change in body.changes:
+        item = _get_item(session, change.item_id, user_id)
+        if item.removed_at is not None:
+            continue
+        used_up = change.used_up
+        if not used_up and change.quantity is not None and item.quantity is not None:
+            item.quantity = round(max(item.quantity - change.quantity, 0), 2)
+            used_up = item.quantity <= 0
+        if used_up:
+            item.removed_at = now
+            session.add(ItemLogRow(item_id=item.id, outcome="used", logged_at=now))
+        changed.append(item)
+    session.commit()
+    return changed
 
 
 @router.post("/{item_id}/log", response_model=PantryItem)

@@ -9,11 +9,11 @@ A name the LLM can't decode, or any failure, comes back as None: the Review rece
 shows the receipt's own name for the user to fix, so a failure never blocks a scan.
 """
 
-import json
 import logging
 
 from pydantic import BaseModel, ValidationError, field_validator
 
+from app.llm.json_reply import parse_json_object
 from app.llm.router import get_llm
 from app.models import Storage
 from app.services.privacy import strip_sensitive
@@ -67,10 +67,7 @@ def clear_cache() -> None:
 
 
 def _parse(text: str) -> list[_Reply]:
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        raise ValueError("reply contained no JSON object")
-    items = json.loads(text[start : end + 1]).get("items", [])
+    items = parse_json_object(text).get("items", [])
     replies = []
     for item in items:
         try:

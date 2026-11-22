@@ -242,3 +242,54 @@ def test_household_preferences_combine_everyone(session_factory):
     assert combined.custom_allergies == ["kiwi"]
     assert combined.diets == ["vegan"]
     assert combined.cuisines == ["thai", "korean"]
+
+
+# --- Allergies and diets are hard rules: what breaks one is never shown ---
+
+
+def test_a_meal_that_breaks_an_allergy_is_left_out_not_shown():
+    stock_stub_plan_ingredients()
+    save(allergies=["soy"])
+
+    plan = client.get("/plan").json()
+
+    # The stir-fry has soy sauce, and the LLM kept suggesting it, so it's taken out.
+    assert plan["meals"] == []
+    assert plan["summary"] == "No meals fit everyone's allergies and diet this time. Try again."
+    assert "Left out 1 meal" in plan["critic"]
+    assert "soy sauce" not in plan["extras"]
+
+
+def test_a_members_diet_also_takes_a_meal_out():
+    stock_stub_plan_ingredients()
+    add_member("Ava", diets=["vegetarian"])
+
+    plan = client.get("/plan").json()
+
+    assert plan["meals"] == []  # chicken
+    assert "doesn't fit vegetarian" in plan["critic"]
+
+
+def test_a_grocery_that_breaks_an_allergy_is_dropped_but_the_meal_stays(monkeypatch):
+    reply = {
+        "meals": [
+            {
+                "when": "Tonight · Dinner",
+                "title": "Spinach & chicken stir-fry",
+                "ingredients": ["spinach", "chicken thigh"],
+                "uses": ["Spinach, bagged", "Chicken thighs"],
+            }
+        ],
+        "extras": ["peanut butter", "oats"],
+    }
+    fake = FakeListChatModel(responses=[json.dumps(reply)])
+    monkeypatch.setattr(graph, "get_llm", lambda: fake)
+    stock_stub_plan_ingredients()
+    save(allergies=["peanut"])
+
+    plan = client.get("/plan").json()
+
+    assert [m["title"] for m in plan["meals"]] == ["Spinach & chicken stir-fry"]
+    assert "peanut butter" not in plan["extras"]
+    assert "oats" in plan["extras"]
+    assert "peanut butter from the grocery list" in plan["critic"]

@@ -183,3 +183,31 @@ def test_steps_from_a_themealdb_recipe_are_not_checked():
     plan.meals[0].steps = ["Serve with peanut sauce on the side if you like."]
 
     assert check_plan(plan, ["Noodles"], ["peanut"]) == []
+
+
+# --- The grocery list is checked too ---
+
+
+def test_a_grocery_that_breaks_an_allergy_is_a_problem():
+    plan = plan_with(["spinach"], extras=["peanut butter"])
+
+    problems = check_plan(plan, ["Spinach"], ["peanut"])
+
+    assert problems == ["the grocery list has peanut butter, which contains peanut"]
+
+
+def test_a_grocery_that_breaks_a_diet_reads_as_a_diet():
+    plan = plan_with(["spinach"], extras=["bacon"])
+
+    assert check_plan(plan, ["Spinach"], ["vegetarian"]) == [
+        "the grocery list has bacon, which doesn't fit vegetarian"
+    ]
+
+
+def test_a_grocery_already_reported_in_a_meal_is_not_reported_twice():
+    plan = plan_with(["spinach", "peanut butter"], extras=["peanut butter"])
+
+    problems = check_plan(plan, ["Spinach"], ["peanut"])
+
+    assert len(problems) == 1
+    assert problems[0].startswith('"Dinner" contains peanut')

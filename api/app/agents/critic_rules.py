@@ -234,6 +234,18 @@ def restrictions_for(preferences: Preferences) -> list[str]:
     return [*preferences.allergies, *preferences.custom_allergies, *preferences.diets]
 
 
+def clash_verb(restriction: str) -> str:
+    """How a clash reads: a meal "contains" an allergen but "doesn't fit" a diet."""
+    return "doesn't fit" if _normalize(restriction) in DIETS else "contains"
+
+
+def meal_foods(meal) -> list[str]:
+    """Everything in a meal that a restriction is checked against: its title, ingredients and
+    the steps the LLM wrote. A TheMealDB recipe's own steps aren't: the recipe was filtered
+    before it was given out, and the LLM couldn't change them anyway."""
+    return [meal.title, *meal.ingredients, *([] if meal.recipe_id else meal.steps)]
+
+
 def first_clash(foods: list[str], restrictions: list[str]) -> str | None:
     """The first restriction any of these foods breaks, or None if they all fit."""
     for restriction in restrictions:
@@ -257,19 +269,22 @@ def check_plan(
     """
     pantry_stock = [set(_normalize(name).split()) for name in pantry_names]
     grocery_stock = [set(_normalize(name).split()) for name in plan.extras]
+    # Small top-ups a recipe meal may buy before the trip (GroceryItem.before_trip).
+    topup_stock = [set(_normalize(g.name).split()) for g in plan.grocery_list if g.before_trip]
     problems: list[str] = []
+    flagged: set[str] = set()  # foods already reported in a meal, so a grocery isn't said twice
 
     for meal in plan.meals:
         if not meal.ingredients:
             problems.append(f'"{meal.title}" lists no ingredients to check')
-        # Steps the LLM wrote are checked too ("top with peanuts"). A TheMealDB recipe's own
-        # steps aren't: the recipe was already filtered, and the LLM couldn't fix them anyway.
-        steps = [] if meal.recipe_id else meal.steps
+        # Steps the LLM wrote are checked too ("top with peanuts"), see meal_foods.
         for restriction in restrictions:
-            for food in [meal.title, *meal.ingredients, *steps]:
+            for food in meal_foods(meal):
                 if _has_allergen(food, restriction):
-                    clash = "doesn't fit" if _normalize(restriction) in DIETS else "contains"
-                    problems.append(f'"{meal.title}" {clash} {restriction}: {food}')
+                    problems.append(
+                        f'"{meal.title}" {clash_verb(restriction)} {restriction}: {food}'
+                    )
+                    flagged.add(_normalize(food))
                     break
         can_use_groceries = groceries_from_day is not None and meal.day >= groceries_from_day
         for ingredient in meal.ingredients:
@@ -291,10 +306,18 @@ def check_plan(
                     f'"{meal.title}" needs {ingredient} from the grocery list, but meals must use '
                     "only what's in the pantry"
                 )
-            elif not can_use_groceries:
+            elif not can_use_groceries and not (
+                meal.recipe_id and _is_stocked(ingredient, topup_stock)
+            ):
                 problems.append(
                     f'"{meal.title}" ({meal.when}) needs {ingredient} from the grocery list, '
                     "before the shopping trip"
                 )
+
+    # The shopping list too: nobody should be told to buy peanut butter for a peanut allergy.
+    for grocery in plan.extras:
+        clash = first_clash([grocery], restrictions)
+        if clash and _normalize(grocery) not in flagged:
+            problems.append(f"the grocery list has {grocery}, which {clash_verb(clash)} {clash}")
 
     return problems

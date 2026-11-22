@@ -247,8 +247,16 @@ export const mealPlan = {
   moreDays: 4,
   extras: ['soy sauce', 'oats'],
   groceryList: [
-    { name: 'soy sauce', helpsUse: [{ label: 'Spinach · 1 day', variant: 'urgent', daysLeft: 1 }] },
-    { name: 'oats', helpsUse: [{ label: 'Bananas · 4 days', variant: 'soon', daysLeft: 4 }] },
+    {
+      name: 'soy sauce',
+      helpsUse: [{ label: 'Spinach · 1 day', variant: 'urgent', daysLeft: 1 }],
+      beforeTrip: false,
+    },
+    {
+      name: 'oats',
+      helpsUse: [{ label: 'Bananas · 4 days', variant: 'soon', daysLeft: 4 }],
+      beforeTrip: false,
+    },
   ],
   shoppingOn: null,
   planWithGroceries: true,

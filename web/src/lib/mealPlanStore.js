@@ -158,8 +158,12 @@ export function keepAccepted(plan, accepted) {
       .flatMap((meal) => meal.ingredients ?? [])
       .filter(Boolean)
       .map((n) => n.toLowerCase())
+  // Alternatives that weren't chosen count as skipped, so their groceries go too.
+  const unchosen = (plan.meals ?? [])
+    .flatMap((meal) => meal.alternatives ?? [])
+    .filter((alternative) => !keptIds.has(alternative.id))
   const keptNeeds = ingredientsOf(accepted)
-  const skippedNeeds = ingredientsOf(skipped)
+  const skippedNeeds = ingredientsOf([...skipped, ...unchosen])
   const matches = (name, needs) => {
     const grocery = name.toLowerCase()
     return needs.some((need) => containsWords(need, grocery) || containsWords(grocery, need))
@@ -167,7 +171,28 @@ export function keepAccepted(plan, accepted) {
   const needed = (name) =>
     lacksIngredients || matches(name, keptNeeds) || !matches(name, skippedNeeds)
   const extras = (plan.extras ?? []).filter(needed)
-  const next = { ...plan, meals: accepted, extras, moreDays: 0 }
-  if (plan.groceryList) next.groceryList = plan.groceryList.filter((g) => needed(g.name))
+  const groceryList = plan.groceryList?.filter((g) => needed(g.name))
+  // An alternative chosen in the deck (a meal that wasn't in the plan) brings what it needs:
+  // the API only listed the groceries for the meals it planned.
+  const planned = new Set((plan.meals ?? []).map((meal) => meal.id))
+  for (const meal of accepted) {
+    if (planned.has(meal.id)) continue
+    // Before the shopping trip, what it needs is a top-up to buy first.
+    const beforeTrip = Boolean(plan.shoppingOn) && !meal.afterShopping
+    for (const name of meal.need ?? []) {
+      const listed = extras.map((n) => n.toLowerCase())
+      if (matches(name, listed)) continue
+      extras.push(name)
+      groceryList?.push({ name, helpsUse: meal.uses ?? [], beforeTrip })
+    }
+  }
+  const meals = accepted.map((meal) => {
+    const kept = { ...meal }
+    delete kept.alternatives // only needed while choosing
+    delete kept.alternativeFor
+    return kept
+  })
+  const next = { ...plan, meals, extras, moreDays: 0 }
+  if (groceryList) next.groceryList = groceryList
   return next
 }

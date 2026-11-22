@@ -646,3 +646,350 @@ describe('matching groceries to meals', () => {
     expect(keepAccepted(plan, [plan.meals[0]]).extras).toEqual([])
   })
 })
+
+describe('alternatives when a meal is skipped', () => {
+  const WITH_ALTERNATIVES = {
+    ...PLAN,
+    meals: [
+      meal('meal1', 'Green curry', ['spinach', 'coconut milk'], {
+        alternatives: [
+          meal('meal1-alt1', 'Spinach soup', ['spinach', 'leeks']),
+          meal('meal1-alt2', 'Spinach pie', ['spinach', 'feta']),
+        ],
+      }),
+      ...PLAN.meals.slice(1),
+    ],
+  }
+
+  it('puts another recipe for the same meal in place of a skipped one', async () => {
+    stubPlan(WITH_ALTERNATIVES)
+    const user = userEvent.setup()
+    renderMeals()
+    const deck = await openDeck()
+
+    await user.click(screen.getByRole('button', { name: 'Skip Green curry' }))
+
+    expect(await within(deck).findByRole('heading', { name: 'Spinach soup' })).toBeInTheDocument()
+    expect(within(deck).getByText('Instead of Green curry')).toBeInTheDocument()
+    expect(within(deck).getByText('1 of 3')).toBeInTheDocument() // still the first meal
+  })
+
+  it('offers the next alternative if that one is skipped too, then moves on', async () => {
+    stubPlan(WITH_ALTERNATIVES)
+    const user = userEvent.setup()
+    renderMeals()
+    const deck = await openDeck()
+
+    await user.click(screen.getByRole('button', { name: 'Skip Green curry' }))
+    await user.click(await screen.findByRole('button', { name: 'Skip Spinach soup' }))
+    await user.click(await screen.findByRole('button', { name: 'Skip Spinach pie' }))
+
+    expect(await within(deck).findByRole('heading', { name: 'Tomato pasta' })).toBeInTheDocument()
+    expect(within(deck).getByText('2 of 3')).toBeInTheDocument()
+  })
+
+  it('plans a chosen alternative and adds what it needs to the grocery list', async () => {
+    stubPlan(WITH_ALTERNATIVES)
+    const user = userEvent.setup()
+    renderMeals()
+    await openDeck()
+
+    await user.click(screen.getByRole('button', { name: 'Skip Green curry' }))
+    await user.click(await screen.findByRole('button', { name: 'Add Spinach soup' }))
+    await user.click(await screen.findByRole('button', { name: 'Skip Tomato pasta' }))
+    await user.click(await screen.findByRole('button', { name: 'Skip Banana pancakes' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const list = screen.getByRole('list', { name: "This week's meals" })
+    expect(within(list).getByText('Spinach soup')).toBeInTheDocument()
+    expect(within(list).queryByText('Green curry')).not.toBeInTheDocument()
+    const groceries = screen.getByRole('region', { name: 'Grocery list' })
+    // Coconut milk was only for the skipped curry; the soup needs leeks, for the spinach.
+    const rows = within(groceries)
+      .getAllByRole('listitem')
+      .map((row) => row.textContent)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatch(/^leeks/)
+    expect(rows[0]).toContain('Spinach')
+  })
+})
+
+describe('top-ups and alternatives the AI wrote', () => {
+  it('marks the groceries to buy before the trip', async () => {
+    stubPlan({
+      ...PLAN,
+      meals: [PLAN.meals[0]],
+      groceryList: [
+        { name: 'coconut milk', helpsUse: [], beforeTrip: true },
+        { name: 'basil', helpsUse: [], beforeTrip: false },
+      ],
+      extras: ['coconut milk', 'basil'],
+    })
+    const user = userEvent.setup()
+    renderMeals()
+    await openDeck()
+
+    await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+
+    const groceries = await screen.findByRole('region', { name: 'Grocery list' })
+    const rows = within(groceries).getAllByRole('listitem')
+    expect(within(rows[0]).getByText('Buy before the trip')).toBeInTheDocument()
+    expect(within(rows[1]).queryByText('Buy before the trip')).not.toBeInTheDocument()
+  })
+
+  it("drops the groceries of an alternative that wasn't chosen", async () => {
+    const { keepAccepted } = await import('../lib/mealPlanStore')
+    const plan = {
+      ...PLAN,
+      meals: [
+        meal('meal1', 'Omelette', ['eggs', 'chives'], {
+          alternatives: [meal('meal1-alt1', 'Saffron rice', ['rice', 'saffron'])],
+        }),
+      ],
+      extras: ['chives', 'saffron'],
+      groceryList: [
+        { name: 'chives', helpsUse: [] },
+        { name: 'saffron', helpsUse: [] },
+      ],
+    }
+
+    const kept = keepAccepted(plan, [plan.meals[0]])
+
+    expect(kept.extras).toEqual(['chives'])
+    expect(kept.meals[0].alternatives).toBeUndefined()
+  })
+})
+
+describe('finished cooking', () => {
+  const CURRY = meal('meal1', 'Green curry', ['Spinach', 'Coconut milk'], {
+    amounts: [
+      { name: 'Spinach', text: '200g', quantity: 200, unit: 'g' },
+      { name: 'Coconut milk', text: '1 can', quantity: 1, unit: 'count' },
+    ],
+  })
+  const PREVIEW = [
+    {
+      ingredient: 'Spinach',
+      itemId: 'p1',
+      itemName: 'Spinach, bagged',
+      action: 'subtract',
+      quantity: 200,
+      unit: 'g',
+      left: 100,
+      itemQuantity: 300,
+      itemUnit: 'g',
+    },
+    {
+      ingredient: 'Coconut milk',
+      itemId: 'p2',
+      itemName: 'Coconut milk',
+      action: 'ask',
+      quantity: null,
+      unit: null,
+      left: null,
+      itemQuantity: null, // its amount isn't tracked
+      itemUnit: null,
+    },
+  ]
+  // A tracked item the recipe gave no amount for: 600 g of pork.
+  const PORK = {
+    ingredient: 'Ground pork',
+    itemId: 'p3',
+    itemName: 'Ground pork',
+    action: 'ask',
+    quantity: null,
+    unit: null,
+    left: null,
+    itemQuantity: 600,
+    itemUnit: 'g',
+  }
+
+  /** A plan with just the curry, and a pantry that answers the cooking calls. */
+  function stubCooking(preview = PREVIEW) {
+    const fetchMock = vi.fn(async (url) => {
+      const path = String(url)
+      if (path.endsWith('/me/shopping')) return new Response(JSON.stringify(NO_TRIP))
+      if (path.endsWith('/plan')) return new Response(JSON.stringify({ ...PLAN, meals: [CURRY] }))
+      if (path.endsWith('/pantry/cook/preview')) return new Response(JSON.stringify(preview))
+      return new Response('[]')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  async function planTheCurry(user) {
+    renderMeals()
+    await openDeck()
+    await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Recipe for Green curry' }))
+  }
+
+  it("shows each ingredient's measure on the recipe page", async () => {
+    stubCooking()
+    const user = userEvent.setup()
+    await planTheCurry(user)
+
+    const list = screen.getByRole('list', { name: 'Ingredients' })
+    expect(within(list).getByText('200g')).toBeInTheDocument()
+    expect(within(list).getByText('1 can')).toBeInTheDocument()
+  })
+
+  it('asks before changing anything, and "Not yet" leaves the pantry alone', async () => {
+    const fetchMock = stubCooking()
+    const user = userEvent.setup()
+    await planTheCurry(user)
+
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    expect(
+      screen.getByRole('heading', { name: 'Did you finish cooking Green curry?' }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Not yet' }))
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/pantry/cook'))).toBe(false)
+  })
+
+  it('takes what was used out of the pantry, as ticked', async () => {
+    const fetchMock = stubCooking()
+    const user = userEvent.setup()
+    await planTheCurry(user)
+
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    await user.click(screen.getByRole('button', { name: 'Yes, I cooked it' }))
+
+    const changes = await screen.findByRole('list', { name: 'Pantry changes' })
+    // The recipe's amount is filled in, with what will be left.
+    expect(within(changes).getByLabelText('How much Spinach, bagged you used')).toHaveValue(200)
+    expect(within(changes).getByText('(100 g left)')).toBeInTheDocument()
+    expect(within(changes).getByText('Used it all up?')).toBeInTheDocument()
+    expect(within(changes).getByLabelText('Update Spinach, bagged')).toBeChecked()
+    const untracked = within(changes).getByLabelText('Update Coconut milk')
+    expect(untracked).not.toBeChecked() // the app doesn't guess
+    await user.click(untracked)
+    await user.click(screen.getByRole('button', { name: 'Update pantry' }))
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/pantry/cook'))).toBe(true),
+    )
+    const [, init] = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/pantry/cook'))
+    expect(JSON.parse(init.body).changes).toEqual([
+      { itemId: 'p1', quantity: 200 },
+      { itemId: 'p2', usedUp: true },
+    ])
+    // The cooked meal leaves the plan.
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Update your pantry' })).not.toBeInTheDocument(),
+    )
+    expect(screen.queryByText('Green curry')).not.toBeInTheDocument()
+    expect(screen.getByText('No meals picked yet.')).toBeInTheDocument()
+  })
+
+  async function openChanges(user) {
+    await planTheCurry(user)
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    await user.click(screen.getByRole('button', { name: 'Yes, I cooked it' }))
+    return screen.findByRole('list', { name: 'Pantry changes' })
+  }
+
+  async function sentChanges(fetchMock, user) {
+    await user.click(screen.getByRole('button', { name: 'Update pantry' }))
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/pantry/cook'))).toBe(true),
+    )
+    const [, init] = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/pantry/cook'))
+    return JSON.parse(init.body).changes
+  }
+
+  it('lets you type how much you used when the recipe had no amount', async () => {
+    const fetchMock = stubCooking([PORK])
+    const user = userEvent.setup()
+    const changes = await openChanges(user)
+
+    const pork = within(changes).getByLabelText('How much Ground pork you used')
+    expect(pork).toHaveValue(null) // nothing guessed
+    await user.type(pork, '300')
+
+    expect(within(changes).getByText('(300 g left)')).toBeInTheDocument()
+    expect(within(changes).getByLabelText('Update Ground pork')).toBeChecked()
+    expect(await sentChanges(fetchMock, user)).toEqual([{ itemId: 'p3', quantity: 300 }])
+  })
+
+  it('still lets you say you used it all up', async () => {
+    const fetchMock = stubCooking([PORK])
+    const user = userEvent.setup()
+    const changes = await openChanges(user)
+
+    await user.click(within(changes).getByRole('button', { name: 'Used it all up' }))
+
+    expect(within(changes).getByText('Use all 600 g')).toBeInTheDocument()
+    expect(await sentChanges(fetchMock, user)).toEqual([{ itemId: 'p3', usedUp: true }])
+  })
+
+  describe('with two meals planned', () => {
+    const PASTA = meal('meal2', 'Tomato pasta', ['Penne pasta', 'Basil'])
+
+    function stubTwoMeals() {
+      const fetchMock = vi.fn(async (url) => {
+        const path = String(url)
+        if (path.endsWith('/me/shopping')) return new Response(JSON.stringify(NO_TRIP))
+        if (path.endsWith('/plan')) {
+          return new Response(JSON.stringify({ ...PLAN, meals: [CURRY, PASTA] }))
+        }
+        if (path.endsWith('/pantry/cook/preview')) return new Response(JSON.stringify(PREVIEW))
+        return new Response('[]')
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      return fetchMock
+    }
+
+    async function planBoth(user) {
+      renderMeals()
+      await openDeck()
+      await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+      await user.click(await screen.findByRole('button', { name: 'Add Tomato pasta' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    }
+
+    async function reachPantryList(user, title) {
+      await user.click(screen.getByRole('button', { name: `Recipe for ${title}` }))
+      await user.click(screen.getByRole('button', { name: 'Done' }))
+      await user.click(screen.getByRole('button', { name: 'Yes, I cooked it' }))
+      await screen.findByRole('list', { name: 'Pantry changes' })
+    }
+
+    it('starts fresh for the next meal after one is cooked', async () => {
+      stubTwoMeals()
+      const user = userEvent.setup()
+      await planBoth(user)
+
+      await reachPantryList(user, 'Green curry')
+      await user.click(screen.getByRole('button', { name: 'Update pantry' }))
+      await waitFor(() => expect(screen.queryByText('Green curry')).not.toBeInTheDocument())
+      await user.click(screen.getByRole('button', { name: 'Recipe for Tomato pasta' }))
+      await user.click(screen.getByRole('button', { name: 'Done' }))
+
+      // The question for this meal, not the last meal's list with a stuck "Updating…".
+      expect(
+        screen.getByRole('heading', { name: 'Did you finish cooking Tomato pasta?' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Updating…' })).not.toBeInTheDocument()
+    })
+
+    it("doesn't carry a cancelled list over to the next meal", async () => {
+      const fetchMock = stubTwoMeals()
+      const user = userEvent.setup()
+      await planBoth(user)
+
+      await reachPantryList(user, 'Green curry')
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await user.click(screen.getByRole('button', { name: 'Recipe for Tomato pasta' }))
+      await user.click(screen.getByRole('button', { name: 'Done' }))
+
+      expect(
+        screen.getByRole('heading', { name: 'Did you finish cooking Tomato pasta?' }),
+      ).toBeInTheDocument()
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/pantry/cook'))).toBe(false)
+    })
+  })
+})

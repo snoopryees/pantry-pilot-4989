@@ -3,7 +3,14 @@
 import httpx
 import pytest
 
-from app.services import mealdb
+from app.services import mealdb, recipe_ranking
+
+
+@pytest.fixture(autouse=True)
+def no_jitter(monkeypatch):
+    """Scores get a little random jitter in real use; tests want the plain order."""
+    monkeypatch.setattr(recipe_ranking, "JITTER", 0)
+
 
 FILTER = {
     "spinach": {"meals": [{"idMeal": "1", "strMeal": "Spinach pie"}]},
@@ -201,13 +208,14 @@ def test_favourite_cuisines_are_searched_but_using_up_food_comes_first(with_thai
     assert ("filter.php", {"a": "Thai"}) in with_thai
 
 
-def test_a_favourite_cuisine_comes_first_among_recipes_that_use_the_pantry(with_thai):
-    # Pad see ew uses the rice noodles (1 item), the stir-fry uses 2, but Thai is a favourite.
+def test_using_up_more_food_beats_a_favourite_cuisine(with_thai):
+    # Pad see ew uses the rice noodles (1 item), the stir-fry uses 2. Thai is a favourite, but it
+    # only adds a little, so using up more food still wins.
     recipes = mealdb.find_recipes(
         ["Rice noodles", "Spinach, bagged", "Chicken thighs"], cuisines=["thai"]
     )
 
-    assert [r.title for r in recipes] == ["Pad see ew", "Chicken stir-fry", "Spinach pie"]
+    assert [r.title for r in recipes] == ["Chicken stir-fry", "Pad see ew", "Spinach pie"]
 
 
 def test_limit_none_returns_everything_found(with_thai):
@@ -296,3 +304,61 @@ def test_recipe_has_its_steps_and_page(monkeypatch, requests):
 
     assert rec.steps == ("Mix.", "Bake.")
     assert rec.url == "https://www.themealdb.com/meal/1"
+
+
+def test_every_urgent_item_is_searched_not_only_the_five_soonest(monkeypatch, requests):
+    searched: list[str] = []
+
+    def fake_get(path, params):
+        if path == "filter.php" and "i" in params:
+            searched.append(params["i"])
+        return {"meals": None}
+
+    monkeypatch.setattr(mealdb, "_get", fake_get)
+    mealdb.recipe_ids_for.cache_clear()
+    names = ["Apple", "Banana", "Carrot", "Dates", "Eggs", "Figs", "Grapes", "Honey"]
+
+    mealdb.find_recipes(names, days_left=[0, 0, 1, 1, 2, 2, 2, 30])
+    urgent_only = {q for q in searched if q in {n.lower() for n in names[:7]}}
+
+    assert len(urgent_only) == 7  # all seven urgent foods, not just five
+    assert "honey" not in searched  # fresh food past the urgent ones isn't searched
+
+
+def test_five_are_searched_when_fewer_are_urgent(monkeypatch, requests):
+    searched: list[str] = []
+
+    def fake_get(path, params):
+        if path == "filter.php" and "i" in params:
+            searched.append(params["i"])
+        return {"meals": None}
+
+    monkeypatch.setattr(mealdb, "_get", fake_get)
+    mealdb.recipe_ids_for.cache_clear()
+    names = ["Apple", "Banana", "Carrot", "Dates", "Eggs", "Figs", "Grapes"]
+
+    mealdb.find_recipes(names, days_left=[1, 10, 11, 12, 13, 14, 15])
+
+    assert {"apple", "banana", "carrot", "date", "egg"} <= set(searched)
+    assert "fig" not in searched and "grape" not in searched
+
+
+def test_categories_are_searched_too(monkeypatch, requests):
+    asked: list[dict] = []
+
+    def fake_get(path, params):
+        asked.append(params)
+        if path == "filter.php" and params.get("c") == "Breakfast":
+            return {"meals": [{"idMeal": "1"}]}
+        if path == "lookup.php":
+            return LOOKUP.get(params["i"], {"meals": None})
+        return {"meals": None}
+
+    monkeypatch.setattr(mealdb, "_get", fake_get)
+    mealdb.recipe_ids_for_category.cache_clear()
+
+    recipes = mealdb.find_recipes([], categories=["Breakfast"])
+
+    assert {"c": "Breakfast"} in asked
+    assert [r.id for r in recipes] == ["1"]
+    mealdb.recipe_ids_for_category.cache_clear()
