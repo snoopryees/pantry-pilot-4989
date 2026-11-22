@@ -6,6 +6,28 @@ COMP 4989 · Group 2 · [Figma wireframes](https://www.figma.com/design/peeNod0D
 
 ---
 
+## What's new
+
+**Nov 21–22**
+- **Meal planner, rebuilt around real recipes.** Recipes are picked in code: every item expiring within 2 days is searched on TheMealDB, each recipe gets a score (how urgent the pantry food it uses is, a small bonus for favourite cuisines, minus what you'd have to buy), and each meal slot gets the best recipe that fits it. The LLM only fills the slots no recipe covers. Recipe meals show TheMealDB's own ingredients, steps and photo.
+- **Breakfast and lunch from real recipes.** Breakfast slots use TheMealDB's Breakfast category, lunch takes sides and starters (where its soups live), and dinner takes main dishes.
+- **Alternatives.** Each meal comes with up to two other recipes for the same slot. Skipping a meal in the swipe deck puts the next one in its place.
+- **Small top-up before the shopping trip.** A recipe planned before the trip may need up to 2 missing items, listed first on the grocery list as "before the trip".
+- **"Did you finish cooking?"** Done on a planned meal's recipe opens a sheet that lists what the meal takes out of the pantry. You can change the amounts or tick "Used it all up". The meal then leaves the plan.
+- **Allergies and diets are never broken.** Meals, alternatives and grocery items that break a rule are dropped before you see them.
+- **More reliable LLM replies.** The planner uses each provider's JSON mode, and slightly broken JSON is repaired instead of failing the plan.
+- **Deployed on Railway** as three services (`api`, `web`, `notify`). See [Deploying to Railway](#deploying-to-railway).
+- **Receipts are read on a Hugging Face Space** when the API has no PyTorch, which is how the deployed app reads real receipts.
+- **Receipt reader `receipt_reader_count`** reads Walmart's printed "# ITEMS SOLD" count. Review receipt shows "N of M items read" when lines were missed.
+
+**Nov 19–20**
+- **Fix detector boxes on haul photos** (rename, mark wrong, draw a missed food, drag to fit), and share the fixed photos for training.
+- **One Scan screen** with a Receipt / Loose items switch, plus **Crop receipt** (drag four corners) before the photo is read.
+- **Receipts are read in the background.** A banner says when the receipt is ready, and a push notification is sent if you've left the app.
+- **Better receipt lines.** Produce PLUs are named from a list, pet food and footer lines are dropped, the weight of weighed items is saved as the amount, and best-before counts from the receipt's own date.
+
+---
+
 ## Contents
 1. [How it works](#how-it-works)
 2. [What's built and what's a stub](#whats-built-and-whats-a-stub)
@@ -59,17 +81,19 @@ flowchart LR
 ```
 
 **Ingestion (receipt → pantry):**
-1. The user takes a photo of the receipt on the **Scan** screen.
-2. The **Donut** model we train reads each line: UPC, name, weight and purchase date.
+1. The user takes a photo of the receipt on the **Scan** screen and drags four corners to crop it. The API reads it in the background while the user carries on, and a banner says when it's ready.
+2. The **Donut** model we fine-tuned reads each line: code, name, weight, plus the printed item count. It runs in the API when PyTorch is installed, otherwise on a Hugging Face Space.
 3. Card numbers and store IDs are stripped out before any LLM sees the text.
 4. Each UPC is looked up in **Open Food Facts**. If it isn't found, the LLM decodes the abbreviated name.
 5. **USDA FoodKeeper** shelf-life data turns the purchase date into an estimated best-before date. For fast-spoiling items, the app asks for the package date, which overrides the estimate.
 6. Loose produce and store-weighed meat have no UPC, so the **YOLO26** detector finds them with the camera instead. It runs on the phone (live boxes while you aim, then a still photo), and only the labels it found go to the API, which adds FoodKeeper best-before dates.
 
 **Planning (pantry → meals):**
-1. The **planner** (an LLM step) builds a 7-day plan that uses the soonest-expiring items first.
-2. The **critic** (plain Python rules, no LLM) checks that every ingredient is in the pantry or on the shopping list, that meals before the next shopping trip use only the pantry, and that no meal contains an allergen. If a check fails, the plan goes back to the planner.
-3. The user logs each item as *used* or *tossed* in the **Check-in** sheet. Those logs trigger a replan, and "tossed" logs shorten that household's future expiry estimates.
+1. **Recipes first, in code.** TheMealDB is searched for the food that expires soonest, each recipe is scored, and each meal slot in the user's schedule gets the best recipe that fits it.
+2. The **planner** (the only LLM step) fills the slots no recipe covers, using the soonest-expiring items first.
+3. The **critic** (plain Python rules, no LLM) checks that every ingredient is in the pantry or on the shopping list, that meals before the next shopping trip use only the pantry (plus a small top-up for recipe meals), and that no meal contains an allergen or breaks a diet. If a check fails, the plan goes back to the planner.
+4. The user swipes through the suggestions, keeping or skipping each (a skipped meal is replaced by an alternative). When a meal is cooked, the **Cook** sheet takes what it used out of the pantry.
+5. The user logs leftover items as *used* or *tossed* in the **Check-in** sheet. *(Planned: those logs trigger a replan, and "tossed" logs shorten that household's future expiry estimates.)*
 
 **The LLM router** tries Gemma 4 26B (through the Gemini API) first, then Groq, then a local Ollama model. Without API keys it only uses Ollama, so development and tests use no API quota.
 
@@ -77,7 +101,7 @@ flowchart LR
 
 ## What's built and what's a stub
 
-The screens, login, pantry and meal planner work. The receipt reader is still a placeholder, and the grocery detector runs but isn't trained on our groceries yet. Placeholders are marked `TODO` in the code.
+The screens, login, pantry, receipt scanning and meal planner work, and the app is deployed on Railway. The receipt reader is fine-tuned but needs more labelled receipts, and the grocery detector runs but isn't trained on our groceries yet. Placeholders are marked `TODO` in the code.
 
 | Piece | Status | Where |
 |---|---|---|
@@ -86,24 +110,25 @@ The screens, login, pantry and meal planner work. The receipt reader is still a 
 | Login (Supabase email + password) | ✅ Every `/app` screen needs a signed-in user, and the API checks the token on each request | `web/src/lib/auth.jsx`, `api/app/auth.py` |
 | Logos, app icons, UI icons | ✅ Exported from Figma | `web/public/brand/`, `web/public/icons/` |
 | PWA (installable, offline, update prompt) | ✅ Working | `web/vite.config.js` |
-| Best-before notifications | ✅ In the app, a prompt asks "Throw it away" or "It's still good" for past-date food. With "Notify me" on (Profile tab), a daily Web Push says how many items are past best-before, even with the app closed. The daily job runs on GitHub Actions once its secrets are set | `web/src/components/ExpiredFoodPrompt.jsx`, `web/src/components/NotifySetting.jsx`, `web/public/push-sw.js`, `api/app/notify.py`, `.github/workflows/notify.yml` |
+| Best-before notifications | ✅ In the app, a prompt asks "Throw it away" or "It's still good" for past-date food. With "Notify me" on (Profile tab), a daily Web Push says how many items are past best-before, even with the app closed. The daily job runs as Railway's `notify` cron, or on GitHub Actions once its secrets are set (use one, or each user gets two notifications) | `web/src/components/ExpiredFoodPrompt.jsx`, `web/src/components/NotifySetting.jsx`, `web/public/push-sw.js`, `api/app/notify.py`, `.github/workflows/notify.yml` |
 | Design tokens from Figma | ✅ Exact values from the Figma file | `web/src/index.css` |
 | API server, endpoints, CORS, config | ✅ Working | `api/app/main.py` |
 | Open Food Facts UPC lookup | ✅ Written, not yet called by `/receipts`. Reads Walmart US, Walmart Canada and full 13-digit codes (checked on real receipts); Costco item numbers aren't barcodes and need name decoding. Retries on rate limits and caches answers | `api/app/services/openfoodfacts.py` |
 | Privacy scrubber (card numbers, store IDs) | ✅ Written and tested | `api/app/services/privacy.py` |
-| LangGraph planner → critic loop | ✅ The LLM plans 7 days of dinners, soonest-expiring food first; the critic checks ingredients, allergens and diets against the real pantry and the user's saved preferences. Replanning after a check-in isn't built yet | `api/app/agents/` |
+| LangGraph planner → critic loop | ✅ Recipes are found, scored and given to meal slots in code; the LLM plans only the slots left over, soonest-expiring food first, with an alternative for each meal. The critic checks ingredients, allergens and diets against the real pantry and everyone's saved preferences. Replanning after a check-in isn't built yet | `api/app/agents/`, `api/app/services/recipe_ranking.py`, `api/app/services/recipe_assign.py` |
+| Meals screen: swipe deck, alternatives, cooking | ✅ Suggestions open as a swipe deck; skipping a meal brings up the next alternative. Kept meals become the plan (saved on the device) and roll forward each day. Done on a recipe asks "Did you finish cooking …?" and takes the amounts used out of the pantry (`POST /pantry/cook`) | `web/src/screens/MealPlan.jsx`, `web/src/components/SwipeDeck.jsx`, `web/src/components/CookSheet.jsx`, `web/src/lib/mealPlanStore.js`, `api/app/services/measures.py` |
 | Shopping trips and grocery list | ✅ A usual shopping day per user, every 1 to 4 weeks, kept up to date by receipts (early, late or missed trips; top-ups in between are ignored), with a picked date or "I went shopping" as overrides. Meals before the trip use only the pantry, and the grocery list for the trip is ranked by how soon the food it helps use expires | `api/app/services/shopping.py`, `api/app/routers/me.py`, `web/src/screens/MealPlan.jsx` |
 | Food preferences (first sign-in prompt + settings) | ✅ Allergies, diets and cuisines saved per user. Allergies and diets are hard rules for the critic, cuisines a hint for the planner | `api/app/routers/me.py`, `web/src/screens/Onboarding.jsx`, `web/src/screens/PersonEditor.jsx` |
 | Edit pantry food | ✅ Tap an item on the Pantry tab to change its best-before date or how much is left (grams, mL or a count). Use and Add change the amount by a set step (100 g, 250 mL, 1 by default); saving with none left takes it out as used | `web/src/components/EditItemSheet.jsx`, `web/src/lib/amount.js`, `api/app/routers/pantry.py` |
 | Profile tab and household members | ✅ A Profile tab lists you and the other people you cook for, each with their own allergies, diets and cuisines. Every meal plan keeps to everyone's allergies and diets, and leans toward everyone's cuisines. The tab also holds which meals to plan on which days (breakfast, lunch and dinner for each weekday; dinner every day by default), the shopping trip settings, "Notify me" and sign out. Changing someone's rules or the trip forgets the saved meal plan, so Meals asks for a new one | `web/src/screens/Profile.jsx`, `web/src/screens/PersonEditor.jsx`, `web/src/components/ShoppingTrip.jsx`, `web/src/components/MealSchedule.jsx`, `api/app/routers/me.py` |
-| LLM router (Gemma 4 → Groq → Ollama) | ✅ Used by the planner. Response caching and request batching aren't built yet | `api/app/llm/router.py` |
+| LLM router (Gemma 4 → Groq → Ollama) | ✅ Used by the planner and receipt name decoding, in each provider's JSON mode; slightly broken JSON is repaired. Response caching isn't built yet | `api/app/llm/router.py`, `api/app/llm/json_reply.py` |
 | FoodKeeper expiry estimates | ✅ Uses the USDA data, including freeze suggestions and after-thawing dates. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
-| `/receipts` | ✅ Reads the photo with the receipt reader, then Open Food Facts, LLM name decoding and FoodKeeper. Without the reader installed it returns a sample receipt that can't be saved | `api/app/routers/receipts.py` |
+| `/receipts` | ✅ Crops the photo along the user's four corners, reads it with the receipt reader (locally, or on the Hugging Face Space), then Open Food Facts, LLM name decoding and FoodKeeper. Runs in the background (`/receipts/scans`), with a banner and a "receipt ready" push. Without a reader it returns a sample receipt that can't be saved | `api/app/routers/receipts.py`, `api/app/services/receipt_pipeline.py`, `web/src/components/CropReceipt.jsx`, `web/src/lib/receiptScan.js` |
 | Pantry database and `/pantry` endpoints | ✅ Working on the team's Supabase Postgres (Alembic migrations, RLS on). Add, edit, freeze, thaw, refreeze and used/tossed logs. Home, Pantry and Check-in share one cached pantry | `api/app/db.py`, `api/app/routers/pantry.py`, `web/src/lib/usePantry.js` |
-| Donut receipt reader | 🟡 Baseline script only; fine-tuning not started | `ml/receipt_reader/` |
+| Donut receipt reader | 🟡 Fine-tuned on real and synthetic receipts (`receipt_reader_count` on the Drive). On 21 held-out real receipts it reads 147 of 153 items at 85% precision, all weights, and the item count on 19 of 20. Needs 30 to 50 more labelled Walmart receipts to show whether more training helps ([results](ml/receipt_reader/README.md#results-so-far)) | `ml/receipt_reader/`, `api/app/services/receipt_reader.py` |
 | YOLO grocery detector | 🟡 Runs live in the browser (ONNX Runtime Web, WebGPU or WebAssembly) on the Add loose items screen, with a photo upload fallback. Uses YOLO26n, whose end-to-end output needs no NMS step; an older YOLO11 export also works, with NMS done in the browser. Until ours is trained it's the pretrained COCO model (apple, banana, orange, broccoli, carrot). The training set is ready: 5 merged Roboflow datasets (about 22,300 photos, 48 produce classes, see [ml/README.md](ml/README.md#datasets)), and the app already knows all 48. Export with `ml/grocery_detector/export_web.py` | `ml/grocery_detector/`, `web/src/lib/detector.js`, `api/app/routers/hauls.py` |
 | Fixing detections, training photos | ✅ After a haul photo, tap a box to rename it (most likely foods first, then all of them) or mark it wrong, tap where a food was missed to draw a box, and drag boxes to fit. On Add to pantry the photo and its fixed boxes go to the `training_photos` table (on by default; a switch and "Delete my shared photos" on the Profile tab). `python -m app.export_training` writes them out as a YOLO dataset that Roboflow imports, and `--forget-sent` drops the uploaded photos from the database (the boxes stay). With `ROBOFLOW_API_KEY` in `api/.env`, the API sends each photo to the team's Roboflow project itself | `web/src/components/HaulPhotoEditor.jsx`, `api/app/routers/training.py`, `api/app/export_training.py`, `api/app/services/roboflow.py` |
-| Recipes (TheMealDB / RecipeNLG) | 🟡 TheMealDB recipe ideas go into the planner prompt (free test key). RecipeNLG not started | `api/app/services/mealdb.py` |
+| Recipes (TheMealDB / RecipeNLG) | 🟡 TheMealDB recipes fill most meal slots (free test key), with their own ingredients, amounts, steps and photo. RecipeNLG not started | `api/app/services/mealdb.py` |
 
 ---
 
@@ -152,10 +177,17 @@ pantry-pilot-4989/
 │   │   ├── db.py              pantry database: engine, session dependency, tables
 │   │   ├── auth.py            checks the Supabase login token on each request
 │   │   ├── seed.py            `python -m app.seed --user <email>` fills a pantry with demo items
-│   │   ├── routers/           HTTP endpoints: receipts.py, pantry.py, plan.py, me.py
-│   │   ├── agents/graph.py    LangGraph planning loop (planner → critic → maybe replan)
-│   │   ├── llm/router.py      get_llm(): picks Groq / Gemini / Ollama with fallback
-│   │   └── services/          openfoodfacts.py, receipt_codes.py, foodkeeper.py, privacy.py, mealdb.py
+│   │   ├── notify.py          daily best-before push (`python -m app.notify`)
+│   │   ├── export_training.py writes shared haul photos out as a YOLO dataset
+│   │   ├── routers/           HTTP endpoints: receipts.py, hauls.py, pantry.py, plan.py, me.py, training.py
+│   │   ├── agents/            graph.py (LangGraph loop: planner → critic → maybe replan),
+│   │   │                      critic_rules.py (ingredient, allergen and diet checks)
+│   │   ├── llm/               router.py (get_llm(): Gemini / Groq / Ollama with fallback),
+│   │   │                      json_reply.py (repairs slightly broken JSON)
+│   │   └── services/          receipts: receipt_reader.py, receipt_pipeline.py, receipt_codes.py,
+│   │                          openfoodfacts.py, name_decode.py, privacy.py · expiry: foodkeeper.py ·
+│   │                          meals: mealdb.py, recipe_ranking.py, recipe_assign.py, measures.py,
+│   │                          shopping.py · detector: haul.py, roboflow.py
 │   ├── migrations/            Alembic database migrations (`alembic upgrade head`)
 │   └── tests/                 pytest tests (each test gets its own empty in-memory database)
 │
@@ -309,6 +341,8 @@ The URLs are defined in [src/routes.jsx](web/src/routes.jsx). The **landing page
 |---|---|---|---|
 | `/` | `landing/Landing.jsx` | Landing page (desktop + mobile) | — |
 | `/app/welcome` | `screens/Splash.jsx` | 00 Splash (the installed app opens here) | no |
+| `/app/login` | `screens/Login.jsx` | — (sign in / create account) | no |
+| `/app/onboarding` | `screens/Onboarding.jsx` | — (first sign-in prompt: allergies → diet → cuisines) | no |
 | `/app` | `screens/Home.jsx` | 01 Home | yes |
 | `/app/scan` | `screens/ScanReceipt.jsx` | 02 Scan receipt | no |
 | `/app/scan/review` | `screens/ReviewReceipt.jsx` | 03 Review receipt | no |
@@ -316,8 +350,10 @@ The URLs are defined in [src/routes.jsx](web/src/routes.jsx). The **landing page
 | `/app/pantry` | `screens/Pantry.jsx` | 05 Pantry | yes |
 | `/app/meals` | `screens/MealPlan.jsx` | 06 Meal plan | yes |
 | `/app/meals/check-in` | `screens/CheckInSheet.jsx` | 07 Check-in (bottom sheet over the meal plan) | yes |
+| `/app/profile` | `screens/Profile.jsx` | — (you, household, meal schedule, shopping trip, settings) | yes |
+| `/app/profile/you`, `/app/profile/members/:memberId` | `screens/PersonEditor.jsx` | — (one person's allergies, diets, cuisines) | no |
 
-Routes with the tab bar are nested under `<App />`, which renders the page and then the `TabBar`. The check-in sheet is a child route of `/app/meals`, so the meal plan stays visible behind it.
+Routes with the tab bar are nested under `<App />`, which renders the page and then the `TabBar`. The check-in sheet is a child route of `/app/meals`, so the meal plan stays visible behind it. Scan receipt and Add loose items are one Scan screen: `ScanModeSwitch` flips between the two URLs. The old `/app/settings/preferences` redirects to `/app/profile/you`.
 
 ### Landing page
 [src/landing/Landing.jsx](web/src/landing/Landing.jsx) has one function per Figma section: `Nav`, `InstallBanner`, `Hero`, `Stats`, `HowItWorks`, `Install`, `Features`, `MeetCopilot`, `Cta`, `Faq` and `Footer`. It's mobile-first, and the `lg:` classes switch to the desktop layout (1024px and up).
@@ -353,6 +389,12 @@ Use the React components in [src/components/Brand.jsx](web/src/components/Brand.
 | `TabBar` | Bottom navigation (Home, Pantry, Scan, Meals) with the Figma icons. `active="pantry"` forces a tab on (used by mockups) |
 | `BottomSheet` | Slide-up modal with a dimmed background |
 | `UpdatePrompt` | "New version ready → Reload" toast, shown when a new build is deployed |
+| `SwipeDeck` | The Meals screen's keep/skip cards; a skipped meal shows its next alternative |
+| `MealDetails`, `CookSheet` | A meal's recipe page, and the "Did you finish cooking …?" sheet that updates the pantry |
+| `CropReceipt`, `ReceiptScanBanner` | Four-corner receipt crop, and the "receipt ready" banner while it's read in the background |
+| `HaulPhotoEditor`, `LabelSheet` | Fixing detector boxes on a haul photo, and renaming one |
+| `EditItemSheet` | Changing a pantry item's best-before date or amount |
+| `MealSchedule`, `ShoppingTrip`, `NotifySetting`, `TrainingSetting` | Profile tab settings |
 
 ### Styling with Tailwind
 Write styles as classes directly in the JSX, for example `className="rounded-card bg-surface p-4"`. There are no separate CSS files per component.
@@ -384,8 +426,8 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 
 ### Data: mock data and the API client
 - [src/data/mock.js](web/src/data/mock.js) has the fake pantry, receipt, detections and meal plan, with text copied from the wireframes. Mock dates are relative to today, so the chips always look right.
-- [src/api/client.js](web/src/api/client.js) has one function per endpoint: `api.health()`, `api.uploadReceipt(file)`, `api.getPantry()`, `api.addPantryItem(item)`, `api.addPantryItems(items)`, `api.updatePantryItem(id, changes)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`, `api.getShopping()`, `api.saveShopping(settings)`, `api.markShopped()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. The exception is `api.getPlan()`: made-up meals would look like a real plan, so it throws and the Meals screen shows an error with Try again. A mock receipt comes back with `sample: true`, and Review receipt won't save it, so fake items never reach a real pantry. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
-- Scan, Home, Pantry and Check-in call the API. The other screens import from `mock.js` directly. See [Connect a screen to the API](#connect-a-screen-to-the-api).
+- [src/api/client.js](web/src/api/client.js) has one function per endpoint, for example `api.startReceiptScan(file, corners)`, `api.getReceiptScan(id)`, `api.uploadReceipt(file, corners)`, `api.lookupHaul(detections)`, `api.getPantry()`, `api.addPantryItems(items)`, `api.updatePantryItem(id, changes)`, `api.freezePantryItem(id)`, `api.logPantryItem(id, outcome)`, `api.getPlan()`, `api.cookPreview(ingredients)`, `api.cook(changes)` and `api.getShopping()`. If a read or receipt upload fails, it returns the mock data instead, so the UI never breaks while the backend is unfinished. The exception is `api.getPlan()`: made-up meals would look like a real plan, so it throws and the Meals screen shows an error with Try again. A mock receipt comes back with `sample: true`, and Review receipt won't save it, so fake items never reach a real pantry. The pantry add, update and log calls throw on failure, so a failed save can't look like it worked.
+- Every app screen calls the API. `mock.js` is only the fallback and the landing page's demo data.
 - Home, Pantry and Meal plan take a `demo` prop that keeps the mock data, so the landing page mockups never show someone's real pantry. Pantry data is loaded by the `usePantry` hook in `src/lib/usePantry.js`.
 - In development, Vite forwards any request to `/api/...` to `http://localhost:8000/...` (see `server.proxy` in `vite.config.js`). The `/api` prefix is removed, so `/api/plan` reaches the API's `/plan`.
 
@@ -428,16 +470,21 @@ Everything except `/health` needs a signed-in user and only sees that user's foo
 | Method and path | What it does now | What it will do |
 |---|---|---|
 | `GET /health` | Returns `{"status": "ok"}` | Same |
-| `POST /receipts` | Takes an image (form field `image`), returns the receipt the reader read (or a sample receipt, `sample: true`, when the reader isn't installed). Each line has what the pantry needs (`name`, `storage`, `bestBefore`, `source`, `upc`) plus `review`: `"name"` when the code wasn't found, `"date"` when the item spoils fast | Run Donut → scrub → Open Food Facts → FoodKeeper |
+| `POST /receipts/scans` | Takes `image` (and optional `corners`, the crop) and answers at once (202) with a scan id; the receipt is read in the background. The photo is never stored | Same |
+| `GET /receipts/scans/{id}`, `GET /receipts/scans/latest` | The scan's status and, once read, its receipt (same shape as `POST /receipts`). `latest` is the newest one not yet saved or dismissed (204 if none), so the banner comes back after a reload | Same |
+| `POST /receipts/scans/{id}/resolve` | Saved or dismissed: stop showing it (204) | Same |
+| `POST /receipts` | The same read, synchronous (the app's fallback). Takes an image (form field `image`), returns the receipt the reader read (or a sample receipt, `sample: true`, when the reader isn't installed). Each line has what the pantry needs (`name`, `storage`, `bestBefore`, `source`, `upc`) plus `review`: `"name"` when the code wasn't found, `"date"` when the item spoils fast. `itemsPrinted` is the receipt's printed item count | Same |
 | `POST /hauls` | Takes `{detections: [{id, label, confidence}]}` from the in-browser detector (never the photo) and returns `{items}`: one pantry item per food (`name`, `storage`, `bestBefore`, `count`, `detectionIds`, `source: "detector"`). Labels that aren't food are left out | Same |
 | `GET /pantry` | Lists items still in the pantry, soonest best-before first | Same |
 | `POST /pantry` | Adds an item (`name` and `storage` are required). If you send `purchasedOn` without `bestBefore`, the date is estimated from FoodKeeper | Same, and `/receipts` will add items too |
 | `POST /pantry/bulk` | Adds a list of items (1 to 200) in one transaction, so a receipt is saved whole or not at all. Dates are estimated the same way as `POST /pantry` | Same |
 | `PATCH /pantry/{id}` | Changes only the fields you send. `quantity` and `unit` (`g`, `ml` or `count`) go together: send both, or both as `null` to stop tracking the amount | Same |
-| `POST /pantry/{id}/log` | Records `{"outcome": "used" \| "tossed" \| "kept"}`. Used and tossed items leave the list but stay in the database | Trigger replanning and shorten expiry estimates |
+| `POST /pantry/{id}/log` | Records `{"outcome": "used" \| "tossed" \| "kept" \| "still_good"}`. Used and tossed items leave the list but stay in the database; `still_good` moves the best-before to tomorrow | Trigger replanning and shorten expiry estimates |
+| `POST /pantry/cook/preview` | Takes a meal's `{ingredients: [{name, quantity, unit}]}` and lists what cooking it would take out of the pantry (soonest-expiring match first; staples skipped). Saves nothing | Same |
+| `POST /pantry/cook` | Applies the `{changes}` the user kept: takes amounts off, and items brought to nothing leave with a "used" check-in | Same |
 | `POST /pantry/{id}/freeze` | Moves an item to the freezer and restarts its best-before from today. `freezerDays` on each item says how long that would keep it, and is empty when freezing isn't a plain yes. A thawed item (`thawed: true`) can be refrozen while it's still within its after-thawing date. It keeps only the freezer time left from its first freeze, and its remaining fridge days are saved for the next thaw | Same |
 | `POST /pantry/{id}/thaw` | Moves a frozen item to the fridge. The first thaw gives FoodKeeper's after-thawing time from today. Later thaws give back the fridge days it had left when refrozen, so freeze/thaw cycles never stretch its dates | Same |
-| `GET /plan` | Plans meals from the user's pantry with the LLM, keeping to the allergies and diets of everyone in the household (the user and their members) and leaning toward their cuisines. It plans the meals in the user's meal schedule over the next 7 days (today only gets dinner), and each meal has `day` and `meal`. Meals before the next shopping trip use only the pantry, and `groceryList` (what to buy on the trip) is ranked by how soon the food each item helps use expires. 503 if no LLM provider can be reached | Same |
+| `GET /plan` | Plans meals from the user's pantry with the LLM, keeping to the allergies and diets of everyone in the household (the user and their members) and leaning toward their cuisines. It plans the meals in the user's meal schedule over the next 7 days (today only gets dinner), and each meal has `day`, `meal`, `amounts` and up to two `alternatives`; recipe meals also have TheMealDB's steps and photo. Meals before the next shopping trip use only the pantry, and `groceryList` (what to buy on the trip) is ranked by how soon the food each item helps use expires. 503 if no LLM provider can be reached | Same |
 | `GET /me/shopping` | `{shoppingWeekday, shoppingEveryWeeks, shoppingOn, planWithGroceries, nextTrip, tripStatus, lastTrip}`. The next trip is the user's usual weekday (0 is Monday), every 1 to 4 weeks. Food added from a receipt (UPC, PLU or detector items) counts as the trip when it's from no more than 3 days before the trip is due, so shopping early moves the schedule on; earlier receipts are top-ups and don't. If the usual day passes with no trip, `tripStatus` is `overdue` and the trip is assumed for tomorrow. Rules in [app/services/shopping.py](api/app/services/shopping.py) | Same |
 | `PUT /me/shopping` | Replaces `{shoppingWeekday, shoppingEveryWeeks, shoppingOn, planWithGroceries}`. `shoppingOn` overrides the usual day until it passes or a trip is recorded, can't be in the past, and `null` goes back to the usual day. With `planWithGroceries` off, every meal uses only the pantry | Same |
 | `POST /me/shopping/done` | "I went shopping": records a trip today (for when there's no receipt) and ends any override | Same |
@@ -451,6 +498,9 @@ Everything except `/health` needs a signed-in user and only sees that user's foo
 | `DELETE /me/members/{id}` | Removes a member (204) | Same |
 | `GET /me/meal-schedule` | `{days}`: which meals to plan each weekday, Monday first, each a list of `breakfast`, `lunch`, `dinner`. Dinner every day until it's saved | Same |
 | `PUT /me/meal-schedule` | Replaces `{days}` (7 lists). At least one meal is needed; repeats are dropped and meals sorted | Same |
+| `GET /training/settings`, `PUT /training/settings` | Whether this user shares haul photos for training (on by default) | Same |
+| `POST /training/photos` | A shrunk haul photo with the user's fixed boxes and the detector's own; re-encoded without EXIF (201) | Same |
+| `DELETE /training/photos` | "Delete my shared photos" | Same |
 
 **JSON naming:** Python uses `snake_case` (`best_before`) and the app gets `camelCase` (`bestBefore`). The `ApiModel` base class in [app/models.py](api/app/models.py) handles the conversion. **Keep `models.py` and `web/src/data/mock.js` in the same shape.**
 
@@ -459,9 +509,18 @@ Everything except `/health` needs a signed-in user and only sees that user's foo
 START → planner → critic ─┬─ no problems ───────────→ END
                           └─ problems (max 3 tries) → planner
 ```
-- `planner()`: ranks the pantry by days to expiry, adds TheMealDB recipe ideas (found once per plan in `run_planner`) and the user's cuisines to the prompt, and asks `get_llm()` for a JSON plan. Day counts and chip colours are filled in from the pantry, not the LLM. An unreadable reply goes round again with the reason.
-- `critic()`: runs `check_plan` in [app/agents/critic_rules.py](api/app/agents/critic_rules.py), which checks every meal's `ingredients` against the pantry and shopping list and looks for allergens and diet conflicts (`ALLERGENS`, `DIETS`) with plain Python rules. Any `problems` send the plan back. If they remain after the last try, the plan's `critic` text says it could not be confirmed.
-- `run_planner(pantry, restrictions, cuisines)` is what `/plan` calls. `restrictions` (allergies, custom allergies and diets, from `restrictions_for`) are hard rules for the critic. `cuisines` are only a hint: recipes that use pantry food always rank first, and favourite cuisines come first among those. Recipes that break an allergy or diet are dropped (`suitable_recipes`) before the LLM sees them.
+Before the graph runs, `run_planner` picks recipes in code:
+1. **Find.** `find_recipes` ([app/services/mealdb.py](api/app/services/mealdb.py), once per plan, cached, empty when offline) searches TheMealDB for every item expiring within 2 days (at least the 5 soonest, at most 10), plus favourite cuisines, plus the Breakfast category when breakfasts are planned. It takes a random few per item so plans vary.
+2. **Filter.** `suitable_recipes` drops recipes that break any household member's allergy or diet; `cover_urgent` keeps one recipe for each urgent food; `diversify` caps each TheMealDB category.
+3. **Score.** `score_recipe` ([app/services/recipe_ranking.py](api/app/services/recipe_ranking.py)): urgency of the pantry food it uses, a small cuisine bonus, minus the share you'd have to buy.
+4. **Assign.** `assign_recipes` ([app/services/recipe_assign.py](api/app/services/recipe_assign.py)) gives each (day, meal) slot from `plan_slots` the best recipe that fits: breakfast from the Breakfast category, lunch anything but breakfasts and desserts, dinner only main dishes. With groceries off a recipe must be fully covered by the pantry; before the trip it may miss `MAX_TOPUP` (2) items, after it `MAX_MISSING` (8), and `MAX_GROCERIES` (30) for the whole plan. Each recipe is used once, and `spare_recipes` gives each meal up to two alternatives.
+
+Then the graph:
+- `planner()`: asks `get_llm()` (JSON mode) only for the slots no recipe covers, telling it which meals recipes already fill, plus one `alternative` and ingredient `measures` per meal. With no slots left the LLM isn't called. `parse_json_object` repairs slightly broken JSON; an unreadable reply goes round again with the reason.
+- `critic()`: runs `check_plan` in [app/agents/critic_rules.py](api/app/agents/critic_rules.py), which checks every meal's ingredients against the pantry and shopping list (salt, pepper, sugar and water always count, unless marked as run out) and looks for allergens and diet conflicts (`ALLERGENS`, `DIETS`) with plain Python rules. Any `problems` send the plan back; an alternative that breaks a rule is just dropped. If problems remain after the last try, the plan's `critic` text says it could not be confirmed.
+- `to_meal_plan` builds the `MealPlan` in code, so day counts and chip colours always come from the pantry. A recipe meal keeps TheMealDB's own ingredients, steps and photo, and what it still needs goes on the grocery list.
+
+`run_planner(pantry, restrictions, cuisines)` is what `/plan` calls. It leaves out food past its best-before date. `restrictions` (allergies, custom allergies and diets, from `restrictions_for`) are hard rules; `cuisines` are only a hint.
 
 ### The LLM router ([app/llm/router.py](api/app/llm/router.py))
 `get_llm()` returns a chat model that tries **Gemini (Gemma 4 26B) → Groq → Ollama** in order and falls back to the next one on errors such as rate limits. A provider is skipped when its key in `.env` is empty, or for every cloud provider when `LLM_LOCAL_ONLY=true`. Use it like any LangChain model:
@@ -519,7 +578,7 @@ Full details are in [ml/README.md](ml/README.md) and [ml/receipt_reader/README.m
 4. Add a test in `api/tests/`.
 
 ### Connect a screen to the API
-Screens currently `import { pantryItems } from '../data/mock'`. To switch one to real data:
+All the app screens already use the API. For a new screen, start from mock data (`import { pantryItems } from '../data/mock'`) and then switch to real data:
 ```jsx
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
@@ -651,9 +710,8 @@ Tell the group chat when you're about to change something shared, such as `route
 
 Rough order, following the proposal:
 
-1. **Receipt pipeline.** Collect and label receipts, get the Donut baseline, fine-tune, then wire the model into `POST /receipts` together with `strip_sensitive` and `lookup_receipt_code`, and save the confirmed items to the pantry.
-2. **Planner.** The LLM planner, TheMealDB ideas and the critic work. Still to do: RecipeNLG and a supporter key for TheMealDB before any public release.
-3. **Connect the remaining screens to the API.** Home, Pantry, Check-in and Meal plan are done, so that leaves Review receipt and Add loose items (see [Connect a screen to the API](#connect-a-screen-to-the-api)).
-4. **Grocery detector.** Train YOLO26n on the merged dataset (`download_datasets.py` → `merge_datasets.py` → `train.py`), add our own haul photos (especially `meat_tray`, which no dataset has), and export it with `export_web.py`. A new class goes in `data.yaml`, `LABELS` in `api/app/services/haul.py` and `web/src/data/haulFoods.js`.
-5. **Evaluation.** Measure item precision and recall on held-out receipts, the share of expiring items each plan uses, and simulated waste with vs. without the agent.
-6. **Stretch goal:** a produce freshness classifier.
+1. **Receipt reader.** The pipeline is wired end to end. Next: label 30 to 50 more real Walmart Canada receipts (especially long ones), retrain, and keep the new weights only if they're clearly better ([plan](ml/receipt_reader/README.md#next-training)).
+2. **Planner.** Recipe-first planning, alternatives and cooking work. Still to do: replanning after a check-in, shorter estimates from "tossed" logs, RecipeNLG, and a supporter key for TheMealDB before any public release.
+3. **Grocery detector.** Train YOLO26n on the merged dataset (`download_datasets.py` → `merge_datasets.py` → `train.py`), add our own haul photos (especially `meat_tray`, which no dataset has), and export it with `export_web.py`. A new class goes in `data.yaml`, `LABELS` in `api/app/services/haul.py` and `web/src/data/haulFoods.js`.
+4. **Evaluation.** Item precision and recall on held-out receipts are measured (see the status table). Still to do: the share of expiring items each plan uses, and simulated waste with vs. without the agent.
+5. **Stretch goal:** a produce freshness classifier.
