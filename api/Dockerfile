@@ -3,7 +3,7 @@
 #   docker build -f api/Dockerfile -t pantry-api .
 #
 # No torch, so the receipt reader is off here and scans return the sample receipt (see README,
-# "Deploying to Railway"). Migrations run before each deploy (api/railway.json), not at start.
+# "Deploying to Railway"). Migrations run before each deploy (the service's pre-deploy command), not at start.
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -23,6 +23,7 @@ COPY api/ ./
 COPY ml/grocery_detector/data.yaml /app/ml/grocery_detector/data.yaml
 
 EXPOSE 8000
-# "::" listens on IPv6 and (on Linux) IPv4 too, so the web service can reach it over Railway's
-# private network, which uses IPv6.
-CMD ["sh", "-c", "exec uvicorn app.main:app --host :: --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips '*'"]
+# An empty host listens on every interface, IPv4 and IPv6: Railway's health check uses IPv4 and
+# its private network (the web service's /api proxy) uses IPv6. "::" alone would be IPv6-only,
+# because Python's asyncio sets IPV6_V6ONLY on it.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host '' --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips '*'"]

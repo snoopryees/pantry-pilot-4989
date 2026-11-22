@@ -557,18 +557,30 @@ The phone's `/api` requests go through the Vite dev server to the API on the lap
 
 ## Deploying to Railway
 
-One Railway project, three services, all from this GitHub repo. The database and logins stay on the team's Supabase project.
+One Railway project (`pantry-pilot`), three services, all from this GitHub repo on `main`. The database and logins stay on the team's Supabase project.
 
-| Service | Config file (Settings → Config-as-code) | What it runs |
-|---|---|---|
-| `api` | `/api/railway.json` | [api/Dockerfile](api/Dockerfile): FastAPI with uvicorn. `alembic upgrade head` runs before each deploy |
-| `web` | `/web/railway.json` | [web/Dockerfile](web/Dockerfile): the built PWA served by Caddy ([web/Caddyfile](web/Caddyfile)), which passes `/api/*` to `api` over Railway's private network, without the `/api` prefix, like the dev proxy |
-| `notify` | `/api/railway.notify.json` | the same API image, running `python -m app.notify` daily at 16:00 UTC (8 or 9 am in Vancouver) |
+| Service | What it runs |
+|---|---|
+| `api` | [api/Dockerfile](api/Dockerfile): FastAPI with uvicorn. `alembic upgrade head` runs before each deploy |
+| `web` | [web/Dockerfile](web/Dockerfile): the built PWA served by Caddy ([web/Caddyfile](web/Caddyfile)), which passes `/api/*` to `api` over Railway's private network, without the `/api` prefix, like the dev proxy |
+| `notify` | the same API image, running `python -m app.notify` daily at 16:00 UTC (8 or 9 am in Vancouver) |
 
-**Set up (once):**
-1. New project → Deploy from GitHub repo → `snoopryees/pantry-pilot-4989`. Rename the service `api`. Add two more services from the same repo, named `web` and `notify` (the names matter: `web` refers to `api` by name).
-2. In each service's Settings, set the config file path from the table. Leave **Root Directory empty**: the Dockerfiles build from the repo root, because the API also needs `ml/grocery_detector/data.yaml`.
-3. Variables (Railway passes a service's variables to its Docker build too, which is how the `VITE_` values reach the web build):
+**Set up (once; `pantry-pilot` is already set up like this):**
+1. Create the three services, named `api`, `web` and `notify` (the names matter: `web` refers to `api` by name), and connect each to `snoopryees/pantry-pilot-4989`, branch `main`. Connecting needs a Railway account whose GitHub can see the repo.
+2. **Root Directory must be empty (or `/`)** on all three: the Dockerfiles build from the repo root, because the API also needs `ml/grocery_detector/data.yaml`. Railway sometimes fills in `/api` when the repo is connected, and then the build fails with `"/ml/grocery_detector/data.yaml": not found`.
+3. Settings (Railway's config files can't be attached to new services, so these are set on each service):
+
+   | Setting | `api` | `web` | `notify` |
+   |---|---|---|---|
+   | Dockerfile path | `api/Dockerfile` | `web/Dockerfile` | `api/Dockerfile` |
+   | Pre-deploy command | `alembic upgrade head` | | |
+   | Start command | (the Dockerfile's) | (the Dockerfile's) | `python -m app.notify` |
+   | Cron schedule | | | `0 16 * * *` |
+   | Health check path | `/health` | `/` | |
+   | Restart policy | on failure, 5 tries | on failure, 5 tries | never |
+   | Watch paths | `api/**`, `ml/grocery_detector/data.yaml` | `web/**` | `api/**` |
+
+4. Variables (Railway passes a service's variables to its Docker build too, which is how the `VITE_` values reach the web build):
 
    | Service | Variables |
    |---|---|
@@ -576,10 +588,10 @@ One Railway project, three services, all from this GitHub repo. The database and
    | `web` | `API_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` (from `web/.env.example`), optionally `VITE_DETECTOR_MODEL` |
    | `notify` | `DATABASE_URL`, `SUPABASE_URL`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `NOTIFY_TIMEZONE` (or reference the api's, e.g. `${{api.DATABASE_URL}}`) |
 
-4. `web` → Settings → Networking → Generate Domain. Only `web` needs a public address: the app calls `/api` on its own domain, so `api` stays private and there's no CORS to set up.
-5. Supabase dashboard → Authentication → URL Configuration: add the `web` domain to the Site URL and Redirect URLs, so sign-up emails link back to it.
+5. `web` → Settings → Networking → Generate Domain. Only `web` needs a public address: the app calls `/api` on its own domain, so `api` stays private and there's no CORS to set up.
+6. Supabase dashboard → Authentication → URL Configuration: add the `web` domain to the Site URL and Redirect URLs, so sign-up emails link back to it.
 
-Every push to `main` redeploys the services whose files changed (`watchPatterns` in the config files).
+Every push to `main` redeploys the services whose files changed (their watch paths).
 
 **What works differently there:**
 - **HTTPS is real,** so phones open it without the certificate warning, the camera works, and the landing page's QR codes point at it.
