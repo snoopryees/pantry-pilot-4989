@@ -4,7 +4,7 @@
 import * as mock from '../data/mock'
 import { supabase } from '../lib/supabase'
 
-const BASE = import.meta.env.VITE_API_BASE ?? '/api'
+const BASE = import.meta.env.VITE_API_BASE || '/api'
 
 /** The API said the login is missing or expired. Never replaced with mock data. */
 export class AuthError extends Error {}

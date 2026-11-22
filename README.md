@@ -17,9 +17,10 @@ COMP 4989 · Group 2 · [Figma wireframes](https://www.figma.com/design/peeNod0D
 8. [ml/: the models we train](#ml-the-models-we-train)
 9. [How to do common tasks](#how-to-do-common-tasks)
 10. [Testing on your phone](#testing-on-your-phone)
-11. [Team workflow](#team-workflow)
-12. [Troubleshooting](#troubleshooting)
-13. [What's next](#whats-next)
+11. [Deploying to Railway](#deploying-to-railway)
+12. [Team workflow](#team-workflow)
+13. [Troubleshooting](#troubleshooting)
+14. [What's next](#whats-next)
 
 ---
 
@@ -551,6 +552,43 @@ Edit the `@theme` block in [web/src/index.css](web/src/index.css). Every class t
 4. To install it: iOS Safari → Share → **Add to Home Screen**. Android Chrome → ⋮ → **Install app**.
 
 The phone's `/api` requests go through the Vite dev server to the API on the laptop, so the API itself stays on `localhost`.
+
+---
+
+## Deploying to Railway
+
+One Railway project, three services, all from this GitHub repo. The database and logins stay on the team's Supabase project.
+
+| Service | Config file (Settings → Config-as-code) | What it runs |
+|---|---|---|
+| `api` | `/api/railway.json` | [api/Dockerfile](api/Dockerfile): FastAPI with uvicorn. `alembic upgrade head` runs before each deploy |
+| `web` | `/web/railway.json` | [web/Dockerfile](web/Dockerfile): the built PWA served by Caddy ([web/Caddyfile](web/Caddyfile)), which passes `/api/*` to `api` over Railway's private network, without the `/api` prefix, like the dev proxy |
+| `notify` | `/api/railway.notify.json` | the same API image, running `python -m app.notify` daily at 16:00 UTC (8 or 9 am in Vancouver) |
+
+**Set up (once):**
+1. New project → Deploy from GitHub repo → `snoopryees/pantry-pilot-4989`. Rename the service `api`. Add two more services from the same repo, named `web` and `notify` (the names matter: `web` refers to `api` by name).
+2. In each service's Settings, set the config file path from the table. Leave **Root Directory empty**: the Dockerfiles build from the repo root, because the API also needs `ml/grocery_detector/data.yaml`.
+3. Variables (Railway passes a service's variables to its Docker build too, which is how the `VITE_` values reach the web build):
+
+   | Service | Variables |
+   |---|---|
+   | `api` | `PORT=8000`, and everything you'd put in `api/.env`: `DATABASE_URL`, `SUPABASE_URL`, `GEMINI_API_KEY` and/or `GROQ_API_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, optionally `ROBOFLOW_API_KEY` |
+   | `web` | `API_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` (from `web/.env.example`), optionally `VITE_DETECTOR_MODEL` |
+   | `notify` | `DATABASE_URL`, `SUPABASE_URL`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `NOTIFY_TIMEZONE` (or reference the api's, e.g. `${{api.DATABASE_URL}}`) |
+
+4. `web` → Settings → Networking → Generate Domain. Only `web` needs a public address: the app calls `/api` on its own domain, so `api` stays private and there's no CORS to set up.
+5. Supabase dashboard → Authentication → URL Configuration: add the `web` domain to the Site URL and Redirect URLs, so sign-up emails link back to it.
+
+Every push to `main` redeploys the services whose files changed (`watchPatterns` in the config files).
+
+**What works differently there:**
+- **HTTPS is real,** so phones open it without the certificate warning, the camera works, and the landing page's QR codes point at it.
+- **Migrations run on deploy,** against the shared database, like `npm start` does. A broken migration fails the deploy and the old version keeps running.
+- **No receipt reader:** the image has no torch or model weights (gigabytes, and Railway has no GPU), so scans return the sample receipt, which Review receipt won't save. Running it elsewhere is a separate decision.
+- **No grocery detector unless it's hosted:** `web/public/models/` is gitignored, so it isn't in the build. Upload `grocery.onnx` and `grocery.labels.json` side by side somewhere public (a Hugging Face model repo works) and set `VITE_DETECTOR_MODEL` to the `.onnx` URL.
+- **No Ollama:** use the Gemini or Groq keys for meal plans.
+
+Check a build without Railway (needs Docker): `docker build -f api/Dockerfile .` and `docker build -f web/Dockerfile .` from the repo root.
 
 ---
 

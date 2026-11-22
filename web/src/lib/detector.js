@@ -8,7 +8,7 @@
 import { FOOD_LABELS } from '../data/haulFoods'
 import { decode, INPUT_SIZE, letterbox, PAD_GREY, toInput } from './yolo'
 
-const MODEL_URL = import.meta.env.VITE_DETECTOR_MODEL ?? '/models/grocery.onnx'
+const MODEL_URL = import.meta.env.VITE_DETECTOR_MODEL || '/models/grocery.onnx'
 const LABELS_URL = MODEL_URL.replace(/\.onnx$/, '.labels.json')
 const MIN_CONFIDENCE = 0.35
 // Below MIN_CONFIDENCE but above this, a find is kept as a hint: not shown, but when the user
