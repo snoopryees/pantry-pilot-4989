@@ -47,6 +47,28 @@
 
   /* Bottom tab bar (Figma: 84px including its bottom padding) */
   --spacing-tabbar: 84px;
+
+  /* Splash: the logo bobs and a bar sweeps while the app starts */
+  --animate-bob: bob 1.8s ease-in-out infinite;
+  --animate-loading-bar: loading-bar 1.4s ease-in-out infinite;
+
+  @keyframes bob {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-8px);
+    }
+  }
+  @keyframes loading-bar {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(250%);
+    }
+  }
 }
 
 /*

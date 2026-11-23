@@ -38,6 +38,38 @@ describe('login', () => {
     expect(router.state.location.pathname).toBe(path)
   })
 
+  it('the splash screen loads, then sends a signed-out visitor to the login screen', async () => {
+    signOutForTest()
+    const router = renderAt('/app/welcome')
+
+    expect(screen.getByRole('progressbar', { name: 'Starting Pantry Pilot' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Sign in' }, { timeout: 3000 }),
+    ).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/app/login')
+  })
+
+  it('the splash screen loads the pantry, then opens Home for a signed-in user', async () => {
+    const fetchMock = stubFetch(200, { onboarded: true, preferences: {} })
+    const router = renderAt('/app/welcome')
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Your pantry' }, { timeout: 3000 }),
+    ).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/app')
+    const urls = fetchMock.mock.calls.map(([url]) => String(url))
+    expect(urls.some((url) => url.endsWith('/me'))).toBe(true)
+  })
+
+  it('the splash screen sends a first sign-in to onboarding', async () => {
+    stubFetch(200, { onboarded: false, preferences: {} })
+    const router = renderAt('/app/welcome')
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/onboarding'), {
+      timeout: 3000,
+    })
+  })
+
   it('signs in and returns to the page the visitor wanted', async () => {
     stubFetch(200)
     signOutForTest()
