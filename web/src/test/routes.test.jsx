@@ -43,6 +43,7 @@ describe('app routes', () => {
     ['/app/scan', 'Scan receipt'],
     ['/app/scan/review', 'Review receipt'],
     ['/app/scan/loose', 'Add loose items'],
+    ['/app/scan/barcode', 'Add by barcode'],
     ['/app/pantry', 'Pantry'],
     ['/app/meals', 'This week'],
     ['/app/onboarding', 'Any food allergies?'],

@@ -154,9 +154,30 @@ export const api = {
   getPantry: () =>
     withMock(() => request('/pantry').then((items) => items.map(toPantryItem)), mock.pantryItems),
 
+  /**
+   * A scanned barcode's product for the add-one-item form (see mock.productLookup). An unknown
+   * product resolves with `found: false`. No mock fallback: a sample product wouldn't be the one
+   * scanned, so a failure shows Try again instead.
+   */
+  lookupProduct: (code) =>
+    request(`/products/${encodeURIComponent(code)}`).then((product) => ({
+      ...product,
+      bestBefore: localDate(product.bestBefore),
+      estimates: Object.fromEntries(
+        Object.entries(product.estimates).map(([storage, date]) => [storage, localDate(date)]),
+      ),
+    })),
+
   // Writes have no mock fallback: a failed save must not look like it worked.
   addPantryItem: (item) =>
-    request('/pantry', { method: 'POST', body: JSON.stringify(item) }).then(toPantryItem),
+    request('/pantry', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...item,
+        bestBefore: isoDate(item.bestBefore),
+        purchasedOn: isoDate(item.purchasedOn),
+      }),
+    }).then(toPantryItem),
 
   /** Add several items in one go (a whole receipt). All are saved, or none are. */
   addPantryItems: (items) =>

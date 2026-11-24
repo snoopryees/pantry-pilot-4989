@@ -172,6 +172,27 @@ export const haulResult = {
 }
 
 /**
+ * GET /products/{code}: a scanned barcode's product for the add-one-item form (Scan → Barcode).
+ * `code` is the barcode as looked up (a UPC-A padded to 13 digits). `found` is false when Open
+ * Food Facts doesn't know it, or didn't answer (`unavailable`, so the form offers Try again):
+ * `name` is then empty and the user types it. `quantity` and `unit`
+ * are the package size (g or ml) when known. `estimates` is the best-before date for each storage,
+ * so the form can switch; `bestBefore` is the one for `storage`. Dates are Dates after the client.
+ */
+export const productLookup = {
+  code: '0068700122002',
+  found: true,
+  unavailable: false,
+  name: '3.25% homogenized milk',
+  brand: 'Dairyland',
+  quantity: 2000,
+  unit: 'ml',
+  storage: 'fridge',
+  bestBefore: addDays(7),
+  estimates: { fridge: addDays(7), freezer: addDays(90), pantry: addDays(1) },
+}
+
+/**
  * GET /plan. `day` 0 is today and `meal` is 'breakfast', 'lunch' or 'dinner'. `groceryList` is ranked by how soon the food each item helps use
  * expires, and `extras` holds the same names. `shoppingOn` is a Date (or null) after the client.
  */
