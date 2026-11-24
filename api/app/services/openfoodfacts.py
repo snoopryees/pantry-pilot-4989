@@ -19,7 +19,11 @@ from app.services.receipt_codes import ReceiptFormat, parse_receipt_code
 log = logging.getLogger(__name__)
 
 OFF_URL = "https://world.openfoodfacts.org/api/v2/product/{code}.json"
-FIELDS = "code,product_name,brands,quantity,categories_tags"
+FIELDS = (
+    "code,product_name,product_name_en,product_name_fr,generic_name,brands,quantity,categories_tags"
+)
+# Some products have no product_name but do have one in English or French, or a generic name.
+NAME_FIELDS = ("product_name", "product_name_en", "product_name_fr", "generic_name")
 
 MAX_RETRIES = 3
 MAX_WAIT_SECONDS = 10.0  # longest single wait for a rate limit; a longer Retry-After is capped
@@ -31,6 +35,14 @@ _sleep = asyncio.sleep  # tests swap this out so retries don't really wait
 
 class RateLimitedError(Exception):
     """Open Food Facts kept refusing with 429. The code may well exist, so try again later."""
+
+
+def product_name(product: dict | None) -> str:
+    """The product's name, from the first of NAME_FIELDS that has one, or ""."""
+    for field in NAME_FIELDS:
+        if name := ((product or {}).get(field) or "").strip():
+            return name
+    return ""
 
 
 def clear_cache() -> None:

@@ -183,6 +183,30 @@ class ReceiptScan(ApiModel):
     error: str = ""
 
 
+class StorageEstimates(ApiModel):
+    """The estimated best-before date in each place it could be kept, so the form can switch."""
+
+    fridge: date
+    freezer: date
+    pantry: date
+
+
+class ProductLookup(ApiModel):
+    """A scanned barcode's product, for the add-one-item form. `found` is False when Open Food
+    Facts doesn't know the code, or didn't answer (`unavailable`): the user types the name."""
+
+    code: str  # the barcode as looked up (UPC-A padded to 13 digits)
+    found: bool
+    unavailable: bool = False  # Open Food Facts didn't answer: worth trying again
+    name: str = ""
+    brand: str = ""
+    quantity: float | None = None  # the package size, in g or ml
+    unit: Unit | None = None
+    storage: Storage = "pantry"
+    best_before: date
+    estimates: StorageEstimates
+
+
 class HaulDetection(ApiModel):
     """One thing the in-browser grocery detector found in a haul photo. Its box stays in the
     browser; only the label is needed here."""

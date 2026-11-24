@@ -25,7 +25,7 @@ from app.models import ReceiptLine, ReceiptResult, Source, Storage, Unit
 from app.services import product_cache
 from app.services.foodkeeper import estimate_best_before
 from app.services.name_decode import decode_names
-from app.services.openfoodfacts import lookup_upc
+from app.services.openfoodfacts import lookup_upc, product_name
 from app.services.receipt_codes import ReceiptCode, code_format, parse_receipt_code
 from app.services.receipt_reader import ReadLine
 
@@ -38,7 +38,11 @@ FEE = re.compile(r"\b(DEPOSIT|CRF|ENVIRO|E-?TOY|FEE|DONATION)\b", re.I)
 JUNK_PRICE = 0.25  # an unreadable line this cheap is a deposit or fee, not food
 FULL_CODE_DIGITS = 12  # UPC-A as Walmart prints it
 LOOKUPS_AT_ONCE = 8
+# Each round of lookups has its own time budget, and barcodes Open Food Facts didn't answer for
+# (an error page, too slow) are asked once more. Receipts are read in the background, so the
+# extra seconds don't keep anyone waiting.
 LOOKUP_BUDGET_SECONDS = 8.0
+LOOKUP_TRIES = 2
 # A printed date older than this is a misread (or an old receipt): count from today instead.
 OLDEST_RECEIPT = timedelta(days=60)
 PLU_PATH = Path(__file__).resolve().parents[2] / "data" / "plu.json"
@@ -118,15 +122,9 @@ def purchase_date(printed: date | None, today: date) -> date:
 _UNANSWERED = object()  # a lookup that failed or ran out of time: not an answer to keep
 
 
-async def _products(
-    codes: list[ReceiptCode | None], factory: sessionmaker[Session] | None = None
-) -> list[dict | None]:
-    """Each line's Open Food Facts product, or None. With a session factory, answers saved in
-    the database (product_cache) are used first and new ones are saved."""
-    barcodes = list(dict.fromkeys(c.value for c in codes if c and c.kind == "barcode"))
-    known = product_cache.load(factory, barcodes) if factory else {}
-    missing = [barcode for barcode in barcodes if barcode not in known]
-
+async def _fetch(barcodes: list[str], budget: float) -> dict[str, dict | None]:
+    """One round of Open Food Facts lookups, a few at a time, within `budget` seconds. Only the
+    barcodes that got an answer are in the result."""
     settings = get_settings()
     limit = asyncio.Semaphore(LOOKUPS_AT_ONCE)
     async with httpx.AsyncClient(
@@ -141,23 +139,49 @@ async def _products(
                     log.warning("Open Food Facts lookup failed for %s: %r", barcode, err)
                     return _UNANSWERED
 
-        # One time budget for the whole receipt: Open Food Facts can take 25 s a lookup on a bad
-        # day, and a product it doesn't answer for in time is still named by decode_names.
-        tasks = {barcode: asyncio.create_task(one(barcode)) for barcode in missing}
-        if tasks:
-            _, late = await asyncio.wait(tasks.values(), timeout=LOOKUP_BUDGET_SECONDS)
-            for task in late:
-                task.cancel()
-            if late:
-                log.warning("Open Food Facts: %d lookups ran out of time", len(late))
-            fetched = {
-                barcode: task.result()
-                for barcode, task in tasks.items()
-                if task not in late and task.result() is not _UNANSWERED
-            }
-            if factory:
-                product_cache.save(factory, fetched)
-            known |= fetched
+        tasks = {barcode: asyncio.create_task(one(barcode)) for barcode in barcodes}
+        _, late = await asyncio.wait(tasks.values(), timeout=budget)
+        for task in late:
+            task.cancel()
+        if late:
+            log.warning("Open Food Facts: %d lookups ran out of time", len(late))
+        return {
+            barcode: task.result()
+            for barcode, task in tasks.items()
+            if task not in late and task.result() is not _UNANSWERED
+        }
+
+
+async def fetch_answers(
+    barcodes: list[str],
+    factory: sessionmaker[Session] | None = None,
+    budget: float | None = None,
+    tries: int | None = None,
+) -> dict[str, dict | None]:
+    """Open Food Facts' answers for these barcodes: a product, or None when it doesn't have it.
+    A barcode that got no answer (an error page, out of time) is asked again, up to `tries`
+    rounds of `budget` seconds each (LOOKUP_TRIES, LOOKUP_BUDGET_SECONDS), then left out.
+    With a session factory, answers saved in the database (product_cache) are used first and
+    new ones are saved."""
+    barcodes = list(dict.fromkeys(barcodes))
+    known = product_cache.load(factory, barcodes) if factory else {}
+    for _ in range(tries or LOOKUP_TRIES):
+        missing = [barcode for barcode in barcodes if barcode not in known]
+        if not missing:
+            break
+        fetched = await _fetch(missing, budget or LOOKUP_BUDGET_SECONDS)
+        if factory:
+            product_cache.save(factory, fetched)
+        known |= fetched
+    return known
+
+
+async def lookup_products(
+    codes: list[ReceiptCode | None], factory: sessionmaker[Session] | None = None
+) -> list[dict | None]:
+    """Each line's Open Food Facts product, or None (not on Open Food Facts, or no answer)."""
+    barcodes = [c.value for c in codes if c and c.kind == "barcode"]
+    known = await fetch_answers(barcodes, factory)
     return [known.get(c.value) if c and c.kind == "barcode" else None for c in codes]
 
 
@@ -171,7 +195,7 @@ def _plausible(line: ReadLine, product: dict) -> bool:
     digits, or when the product's name shares a word with the receipt's."""
     if len(re.sub(r"\D", "", line.code)) == FULL_CODE_DIGITS:
         return True
-    if _words(line.name) & _words(product.get("product_name") or ""):
+    if _words(line.name) & _words(product_name(product)):
         return True
     log.info("ignoring Open Food Facts match %r for %r: code misread?", product, line.name)
     return False
@@ -181,10 +205,10 @@ def _describe(line: ReadLine, product: dict | None) -> str:
     """What the LLM names a line from: the receipt's own name, plus Open Food Facts' product
     name and brand when there is one. Either alone misleads: "Batonnets (Becel)" alone came back
     as breadsticks, "BECEL STICKS" makes it margarine."""
-    if not product or not product.get("product_name"):
+    if not product or not product_name(product):
         return line.name
     brand = f" ({product['brands'].split(',')[0].strip()})" if product.get("brands") else ""
-    return f"{line.name} — {product['product_name']}{brand}"
+    return f"{line.name} — {product_name(product)}{brand}"
 
 
 def _categorised(product: dict | None, word: str) -> bool:
@@ -221,7 +245,7 @@ async def build_receipt(
     codes = [parse_receipt_code(line.code, fmt) if line.code else None for line in items]
     products = [
         product if product and _plausible(line, product) else None
-        for line, product in zip(items, await _products(codes, factory), strict=True)
+        for line, product in zip(items, await lookup_products(codes, factory), strict=True)
     ]
     decoded = await decode_names(
         [_describe(line, p) for line, p in zip(items, products, strict=True)]
@@ -247,7 +271,7 @@ async def build_receipt(
         if produce:
             name, storage = produce  # a known PLU names itself; no guessing
         elif product:
-            name = guess.name if guess else product.get("product_name") or line.name
+            name = guess.name if guess else product_name(product) or line.name
         elif guess:
             name = guess.name
             if source != "plu":  # produce names are plain already; the rest is a guess

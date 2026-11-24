@@ -338,21 +338,40 @@ def test_open_food_facts_answers_are_kept_between_receipts(asked, monkeypatch, s
     assert "Homogenized milk" in [line.name for line in again.matched + again.needs_review]
 
 
-def test_a_lookup_that_failed_is_asked_again_next_time(asked, monkeypatch, session_factory):
+def test_a_lookup_that_failed_is_tried_again_in_the_same_receipt(
+    asked, monkeypatch, session_factory
+):
     calls: list[str] = []
 
     async def flaky(upc, client=None):
         calls.append(upc)
         if len(calls) == 1:
-            raise TimeoutError
+            raise ValueError("Expecting value")  # an HTML error page instead of JSON
         return PRODUCTS.get(upc)
 
     monkeypatch.setattr(receipt_pipeline, "lookup_upc", flaky)
     lines = [ReadLine("DL HOMO MILK", "068700122000", "3.04")]
+    first = asyncio.run(build_receipt(lines, TODAY, session_factory))
+    assert len(calls) == 2  # failed, then asked again
+    assert asked == [["DL HOMO MILK — 3.25% homogenized milk"]]  # the product was found
     asyncio.run(build_receipt(lines, TODAY, session_factory))
-    second = asyncio.run(build_receipt(lines, TODAY, session_factory))
-    assert len(calls) == 2
-    assert [line.name for line in second.matched + second.needs_review] == ["Homogenized milk"]
+    assert len(calls) == 2  # and kept for the next receipt
+    assert [line.name for line in first.matched + first.needs_review] == ["Homogenized milk"]
+
+
+def test_a_lookup_that_never_answers_is_asked_again_next_time(asked, monkeypatch, session_factory):
+    calls: list[str] = []
+
+    async def down(upc, client=None):
+        calls.append(upc)
+        raise TimeoutError
+
+    monkeypatch.setattr(receipt_pipeline, "lookup_upc", down)
+    lines = [ReadLine("DL HOMO MILK", "068700122000", "3.04")]
+    asyncio.run(build_receipt(lines, TODAY, session_factory))
+    assert len(calls) == 2  # two tries, and no answer is saved
+    asyncio.run(build_receipt(lines, TODAY, session_factory))
+    assert len(calls) == 4
 
 
 def test_a_saved_answer_goes_stale(session_factory):
