@@ -29,6 +29,8 @@ jobs:
     steps:
       - name: Check the secrets are set
         id: ready
+        # Before checkout there's no api/ folder yet, so this step can't use the default.
+        working-directory: .
         run: |
           if [ -n "$DATABASE_URL" ] && [ -n "$VAPID_PRIVATE_KEY" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
