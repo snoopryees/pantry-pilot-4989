@@ -44,7 +44,7 @@ DATASETS = [
 
 # The team's own project: haul photos we labelled, and the ones the app shares (ROBOFLOW_PROJECT
 # in api/.env uploads to the same project). None as the workspace = the API key's own workspace.
-OWN_PROJECT = "pantry-pilot-grocery-detector"
+OWN_PROJECT = "pantry-pilot-groceries"
 ALL = [*DATASETS, (None, OWN_PROJECT)]
 
 # Roboflow's YOLOv8 export: train/, valid/, test/ (each images/ + labels/) and a data.yaml.

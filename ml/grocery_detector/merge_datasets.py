@@ -46,7 +46,7 @@ SPLITS = (("train", 70), ("val", 90), ("test", 100))  # cumulative percent
 FEW_BOXES = 150  # warn when a class has fewer boxes than this to learn from
 
 # Our own Roboflow project (OWN_PROJECT in download_datasets.py): its Test split is held out.
-HOLDOUT_SOURCES = {"pantry-pilot-grocery-detector"}
+HOLDOUT_SOURCES = {"pantry-pilot-groceries"}
 HOLDOUT = "haul_test"
 
 # Other names sources use for our classes (after lower-casing and turning spaces/dashes into _).

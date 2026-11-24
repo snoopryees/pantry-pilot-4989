@@ -18,7 +18,7 @@ pip install -r requirements.txt  # GPU: install torch from pytorch.org first
 The detector is **YOLO26n** (Ultralytics 8.4+). The app only reads YOLO26 models: it uses YOLO26's end-to-end output, which gives the final boxes directly, so the browser skips the NMS clean-up step. A YOLO11 or YOLOv8 model is refused by `export_web.py`, and the app won't load one.
 
 ### Train
-1. **Download the Roboflow datasets.** Put the API key of the team's Roboflow workspace (the one with `pantry-pilot-grocery-detector`: that workspace → Settings → API Keys) in `ml/.env` as `ROBOFLOW_API_KEY=...` (gitignored), then:
+1. **Download the Roboflow datasets.** Put the API key of the team's Roboflow workspace (the one with `pantry-pilot-groceries`: that workspace → Settings → API Keys) in `ml/.env` as `ROBOFLOW_API_KEY=...` (gitignored), then:
    ```bash
    python grocery_detector/download_datasets.py
    ```
@@ -28,7 +28,7 @@ The detector is **YOLO26n** (Ultralytics 8.4+). The app only reads YOLO26 models
    python grocery_detector/coco_subset.py --dry-run   # counts only
    python grocery_detector/coco_subset.py             # ~3,800 photos
    ```
-2. **Add our own haul photos** (they matter most) to the Roboflow project `pantry-pilot-grocery-detector`. Photos the app shares land there too (`ROBOFLOW_PROJECT` in `api/.env`), in the "Pantry Pilot app" batch.
+2. **Add our own haul photos** (they matter most) to the Roboflow project `pantry-pilot-groceries`. Photos the app shares land there too (`ROBOFLOW_PROJECT` in `api/.env`), in the "Pantry Pilot app" batch.
    - Box every food that's one of our classes, using the exact names in `data.yaml` (`banana`, `meat_tray`…): one box per bunch for bananas and grapes, per piece for other produce, per tray for meat. Leave packaged goods unboxed (they come in through receipts).
    - Put about a quarter of the photos in the **Test** split. `merge_datasets.py` holds those out of training as `haul_test`, the only test set that looks like what the app sees.
    - Then **Versions → Generate**, with no augmentations (Ultralytics adds its own) and resize set to "fit", never "stretch". Only photos in a version are downloaded.
