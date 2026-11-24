@@ -1,6 +1,6 @@
 """Merge several YOLO datasets (Roboflow Universe exports, our own haul photos) into one.
 
-    python grocery_detector/merge_datasets.py --inspect   # list each source's classes, write nothing
+    python grocery_detector/merge_datasets.py --inspect   # list every source's classes only
     python grocery_detector/merge_datasets.py             # rebuild ml/data/grocery/
 
 Every folder in ml/data/sources/ with a data.yaml is a source: download_datasets.py puts the
@@ -16,8 +16,15 @@ or Label Studio in YOLO format). Each source numbers its classes its own way, so
 4. Drops exact duplicate photos, which Universe datasets often share.
 5. Splits everything 70/20/10 into train/val/test by a hash of each photo, ignoring the sources'
    own splits, so the same photo can never be in both train and val.
+6. Holds out our own real haul photos: the Test split of each source in HOLDOUT_SOURCES goes to
+   haul_test instead, which training never sees, with haul_test.yaml to score a model on it:
+       yolo val model=<best.pt> data=data/grocery/haul_test.yaml
+   The other split scores only show how well the model does on photos like the datasets'; this
+   one shows how it does on photos like the app's. A copy of a held-out photo in another source
+   is dropped, so it can't leak into training.
 
-The output (ml/data/grocery/images|labels/train|val|test) is rebuilt from scratch on every run.
+The output (ml/data/grocery/images|labels/train|val|test|haul_test) is rebuilt from scratch on
+every run.
 """
 
 import argparse
@@ -37,6 +44,10 @@ DATA_YAML = Path(__file__).resolve().parent / "data.yaml"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 SPLITS = (("train", 70), ("val", 90), ("test", 100))  # cumulative percent
 FEW_BOXES = 150  # warn when a class has fewer boxes than this to learn from
+
+# Our own Roboflow project (OWN_PROJECT in download_datasets.py): its Test split is held out.
+HOLDOUT_SOURCES = {"pantry-pilot-grocery-detector"}
+HOLDOUT = "haul_test"
 
 # Other names sources use for our classes (after lower-casing and turning spaces/dashes into _).
 # Plurals ("tomatoes", "carrots") are handled without listing them.
@@ -280,61 +291,89 @@ def merge(sources_dir: Path, out_dir: Path, data_yaml: Path, write: bool) -> int
         )
 
     if write:
+        (out_dir / "haul_test.yaml").unlink(missing_ok=True)
         for sub in ("images", "labels"):
             shutil.rmtree(out_dir / sub, ignore_errors=True)
-            for split, _ in SPLITS:
+            for split in (*(s for s, _ in SPLITS), HOLDOUT):
                 (out_dir / sub / split).mkdir(parents=True, exist_ok=True)
 
     seen: set[str] = set()
     boxes = defaultdict(Counter)  # split -> target class -> boxes
     images_per_split = Counter()
     unknown = defaultdict(set)  # source class -> sources that have it
-    reports = []
+    reports = {}
 
+    # Every photo, held-out ones first: a copy of one elsewhere is then the duplicate that's
+    # dropped, so a held-out photo can't also be trained on.
+    photos = []
     for source in sources:
-        report = SourceReport(source.name)
-        reports.append(report)
+        reports[source.name] = SourceReport(source.name)
         names = load_names(source / "data.yaml")
-        images = sorted(p for p in source.rglob("*") if p.suffix.lower() in IMAGE_EXTS)
-        for image in images:
-            report.images += 1
-            labels = read_labels(label_path(image), names, report)
-            report.classes.update(name for name, _ in labels)
+        for image in sorted(p for p in source.rglob("*") if p.suffix.lower() in IMAGE_EXTS):
+            held_out = source.name in HOLDOUT_SOURCES and is_test_split(image, source)
+            photos.append((not held_out, source, names, image))
+    photos.sort(key=lambda p: p[0])  # stable: otherwise in source order
 
-            kept, has_unknown = [], False
-            for name, box in labels:
-                target = canonical(name, set(index))
-                if target is not None:
-                    kept.append((index[target], box))
-                elif not is_dropped(name):
-                    has_unknown = True
-                    unknown[name].add(source.name)
-            if has_unknown:
-                report.skipped_unknown += 1
-                continue
+    for trained, source, names, image in photos:
+        report = reports[source.name]
+        report.images += 1
+        labels = read_labels(label_path(image), names, report)
+        report.classes.update(name for name, _ in labels)
 
-            data = image.read_bytes()
-            digest = hashlib.sha1(data).hexdigest()
-            if digest in seen:
-                report.duplicates += 1
-                continue
-            seen.add(digest)
-            report.kept += 1
+        kept, has_unknown = [], False
+        for name, box in labels:
+            target = canonical(name, set(index))
+            if target is not None:
+                kept.append((index[target], box))
+            elif not is_dropped(name):
+                has_unknown = True
+                unknown[name].add(source.name)
+        if has_unknown:
+            report.skipped_unknown += 1
+            continue
 
-            split = split_for(digest)
-            images_per_split[split] += 1
-            for cls, _ in kept:
-                boxes[split][targets[cls]] += 1
-            if write:
-                stem = f"{source.name}_{digest[:12]}"
-                (out_dir / "images" / split / f"{stem}{image.suffix.lower()}").write_bytes(data)
-                lines = [f"{cls} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}" for cls, (cx, cy, w, h) in kept]
-                (out_dir / "labels" / split / f"{stem}.txt").write_text(
-                    "\n".join(lines) + ("\n" if lines else ""), encoding="utf-8"
-                )
+        data = image.read_bytes()
+        digest = hashlib.sha1(data).hexdigest()
+        if digest in seen:
+            report.duplicates += 1
+            continue
+        seen.add(digest)
+        report.kept += 1
 
-    print_report(reports, targets, boxes, images_per_split, unknown, write, out_dir)
+        split = split_for(digest) if trained else HOLDOUT
+        images_per_split[split] += 1
+        for cls, _ in kept:
+            boxes[split][targets[cls]] += 1
+        if write:
+            stem = f"{source.name}_{digest[:12]}"
+            (out_dir / "images" / split / f"{stem}{image.suffix.lower()}").write_bytes(data)
+            lines = [f"{cls} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}" for cls, (cx, cy, w, h) in kept]
+            (out_dir / "labels" / split / f"{stem}.txt").write_text(
+                "\n".join(lines) + ("\n" if lines else ""), encoding="utf-8"
+            )
+
+    if write and images_per_split[HOLDOUT]:
+        write_holdout_yaml(out_dir, targets)
+    print_report(list(reports.values()), targets, boxes, images_per_split, unknown, write, out_dir)
     return 0
+
+
+def is_test_split(image: Path, source: Path) -> bool:
+    """Whether a photo is in the source's Test split (Roboflow exports test/images/...)."""
+    return image.relative_to(source).parts[0] == "test"
+
+
+def write_holdout_yaml(out_dir: Path, targets: list[str]) -> None:
+    # No `path:`, so Ultralytics reads the folders relative to this file, wherever the dataset
+    # was unzipped. It wants train and val keys; both point at the held-out photos.
+    names = "\n".join(f"  {i}: {name}" for i, name in enumerate(targets))
+    (out_dir / "haul_test.yaml").write_text(
+        "# Our own haul photos, held out of training (the Test split of our Roboflow project).\n"
+        "# Made by merge_datasets.py. Score a model on them, from ml/:\n"
+        "#   yolo val model=<best.pt> data=data/grocery/haul_test.yaml\n"
+        f"train: images/{HOLDOUT}\nval: images/{HOLDOUT}\n\nnames:\n{names}\n",
+        encoding="utf-8",
+    )
 
 
 def print_report(reports, targets, boxes, images_per_split, unknown, write, out_dir) -> None:
@@ -357,15 +396,26 @@ def print_report(reports, targets, boxes, images_per_split, unknown, write, out_
             )
             print(f"  {name!s:28} {count:6} boxes  {where}")
 
+    splits = [s for s, _ in SPLITS] + ([HOLDOUT] if images_per_split[HOLDOUT] else [])
     print("\n=== Merged dataset ===")
-    print("images: " + ", ".join(f"{s} {images_per_split[s]}" for s, _ in SPLITS))
-    print(f"\n  {'class':16} {'train':>7} {'val':>7} {'test':>7}")
+    print("images: " + ", ".join(f"{s} {images_per_split[s]}" for s in splits))
+    print("\n  " + f"{'class':16}" + "".join(f" {s:>9}" for s in splits))
     for name in targets:
-        counts = [boxes[s][name] for s, _ in SPLITS]
-        flag = "  <- no boxes at all" if not sum(counts) else ""
-        if 0 < sum(counts) < FEW_BOXES:
-            flag = f"  <- only {sum(counts)} boxes, add more photos"
-        print(f"  {name:16} {counts[0]:7} {counts[1]:7} {counts[2]:7}{flag}")
+        counts = [boxes[s][name] for s in splits]
+        trained = sum(counts[: len(SPLITS)])  # held-out boxes don't teach the model anything
+        flag = "  <- no boxes at all" if not trained else ""
+        if 0 < trained < FEW_BOXES:
+            flag = f"  <- only {trained} boxes, add more photos"
+        print(f"  {name:16}" + "".join(f" {c:9}" for c in counts) + flag)
+
+    own = [r.name for r in reports if r.name in HOLDOUT_SOURCES]
+    if own and not images_per_split[HOLDOUT]:
+        print(
+            f"\nNo held-out haul photos: {', '.join(own)} has none in its Test split. In "
+            "Roboflow, put about a quarter of the photos in Test, then generate a new version."
+        )
+    elif images_per_split[HOLDOUT]:
+        print(f"\n{images_per_split[HOLDOUT]} haul photos held out of training ({HOLDOUT}).")
 
     if unknown:
         print("\n=== Classes not in data.yaml (their photos were skipped) ===")

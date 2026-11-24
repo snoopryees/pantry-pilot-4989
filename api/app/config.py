@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     # Roboflow: with a key, each shared haul photo also goes straight to this project with its
     # boxes (app/services/roboflow.py). Without one, photos only go to the training_photos table.
     roboflow_api_key: str = ""
-    roboflow_project: str = "pantry-pilot-groceries"
+    roboflow_project: str = "pantry-pilot-grocery-detector"
 
     @property
     def push_enabled(self) -> bool:
