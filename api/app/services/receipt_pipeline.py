@@ -35,6 +35,9 @@ SPOILS_FAST = "Spoils fast. Add the package date?"
 SPOILS_WITHIN = timedelta(days=3)
 # Bottle deposits, recycling and environmental fees: priced lines that aren't things you bought.
 FEE = re.compile(r"\b(DEPOSIT|CRF|ENVIRO|E-?TOY|FEE|DONATION)\b", re.I)
+# Tax lines the reader let through, also with "GST/HST" glued into one word ("GSTZHST"). The
+# reader drops them itself (try_cord_v2.NOT_ITEM), but a Space published before that fix doesn't.
+TAX = re.compile(r"\b[GPHQ]ST(?:\W?[A-Z]?[GPHQ]ST)?\b", re.I)
 JUNK_PRICE = 0.25  # an unreadable line this cheap is a deposit or fee, not food
 FULL_CODE_DIGITS = 12  # UPC-A as Walmart prints it
 LOOKUPS_AT_ONCE = 8
@@ -233,7 +236,11 @@ async def build_receipt(
     `purchased_on` is the date read off the receipt; best-before dates count from it.
     `items_printed` is the item count printed on it, to compare with the lines read."""
     bought = purchase_date(purchased_on, today)
-    items = [line for line in lines if (line.name or line.code) and not FEE.search(line.name)]
+    items = [
+        line
+        for line in lines
+        if (line.name or line.code) and not FEE.search(line.name) and not TAX.search(line.name)
+    ]
     # The reader returns item lines only, not the header that names the store, so the codes decide
     # the format: in Walmart Canada's newer form every 12-digit code ends in 0.
     printed = [line.code for line in items if line.code]
@@ -311,6 +318,7 @@ async def build_receipt(
     return ReceiptResult(
         store="Walmart" if fmt == "walmart_ca" else "",
         purchased_on=bought,
+        date_read=purchased_on is not None and bought == purchased_on,
         items_read=len(items),
         items_printed=items_printed,
         needs_review=needs_review,

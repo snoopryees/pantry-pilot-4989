@@ -121,6 +121,16 @@ def test_payment_lines_are_tidied_away(reader):
     assert reader.tidy_lines([PMOZZ, *junk]) == [PMOZZ]
 
 
+@pytest.mark.parametrize("tax", ["GST/HST", "GSTZHST", "GSTHST", "PST", "HST 5%"])
+def test_tax_lines_are_tidied_away_even_when_glued_together(reader, tax):
+    assert reader.tidy_lines([PMOZZ, line(tax, "1.83")]) == [PMOZZ]
+
+
+def test_a_name_that_only_starts_like_a_tax_stays(reader):
+    pasta = line("PSTA SAUCE 055742357100", "2.97")
+    assert reader.tidy_lines([pasta]) == [pasta]
+
+
 def test_neighbours_at_the_same_price_are_different_lines(reader):
     assert not reader._same_line(PMOZZ, CHEESE)  # most of the code matches, the name doesn't
     assert reader._same_line(PERSIMMON, line("PERSTMMON VA 2044270000000", "4.88"))  # misread

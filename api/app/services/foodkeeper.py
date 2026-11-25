@@ -186,12 +186,17 @@ def _score(product: _Product, query: frozenset[str], implied: frozenset[str]) ->
         return None
 
     known = query | implied
+    unmet = (_QUALIFIERS & (product.subtitle | name_words)) - known
+    # Found only through a keyword, and it's a different kind of food: "Barbecue chips" matched
+    # the homemade muffin through its "chocolate chip" keyword and got 5 days.
+    if not names and unmet:
+        return None
     return (
         30 * len(explained)
         + (20 if names else 0)
         + 5 * len((product.subtitle & known) - _GENERIC_KEYWORDS)
         - (0 if product.examples else len(product.subtitle - known))
-        - 40 * len((_QUALIFIERS & (product.subtitle | name_words)) - known)
+        - 40 * len(unmet)
     )
 
 

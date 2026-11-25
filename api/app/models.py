@@ -162,6 +162,9 @@ class ReceiptLine(ApiModel):
 class ReceiptResult(ApiModel):
     store: str
     purchased_on: date | None = None
+    # Whether purchased_on was read off the receipt. False: the reader didn't find the date, so
+    # it's the scan day, and Review receipt asks the user to check it.
+    date_read: bool = False
     items_read: int  # item lines read, fees and deposits left out (as the printed count does)
     # The item count printed on the receipt (Walmart's "# ITEMS SOLD"), when it was read.
     items_printed: int | None = None

@@ -171,3 +171,15 @@ def test_adding_an_item_keeps_a_date_the_user_gave():
     }
 
     assert client.post("/pantry", json=body).json()["bestBefore"] == "2026-11-30"
+
+
+@pytest.mark.parametrize("name", ["Wavy lightly salted chips", "Barbecue chips"])
+def test_chips_are_not_a_homemade_muffin(name):
+    # From the demo run-through: both bags matched the homemade (chocolate chip) muffin, 5 days.
+    life = lookup_shelf_life(name, "pantry")
+    assert life is None or "Muffin" not in life.product
+    assert estimate_best_before(BOUGHT, "pantry", name=name) - BOUGHT >= timedelta(days=30)
+
+
+def test_potato_chips_still_match_by_name():
+    assert lookup_shelf_life("Potato chips", "pantry").product == "Potato chips"

@@ -23,7 +23,9 @@ log = logging.getLogger(__name__)
 PROMPT = """These are item names from a Canadian Walmart receipt, shortened by the till.
 For each one, give the plain grocery item a shopper would recognise, in English, without the
 brand or size (e.g. "GV WHEAT BRD" -> "whole wheat bread", "VIENNA SAUS" -> "vienna sausages",
-"PK BELLIES" -> "pork belly"). Some lines also give the product's name and brand after a dash
+"PK BELLIES" -> "pork belly"). Keep the till's word order where it decides the food: "MILK CHOC"
+is milk chocolate, a candy kept in the pantry, not chocolate milk, a drink; "Chocolat (Storck)" is
+a Merci chocolate bar. Some lines also give the product's name and brand after a dash
 ("BECEL STICKS — Batonnets (Becel)" -> "margarine"); use both, as the product name may be French
 or vague. Keep "canned" in the name of anything sold in a can ("PF CORN BF" -> "canned corned
 beef"). Say where it's kept at home before opening: "fridge", "freezer" or "pantry". Cans and

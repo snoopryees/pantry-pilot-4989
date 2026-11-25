@@ -85,8 +85,10 @@ CODE = re.compile(r"\d{8,}")
 # Words from receipt headers, totals and the card-payment block, never from an item name.
 NOT_ITEM = re.compile(
     r"\b(AID|TC#?|TERMINAL|APPROVED|APPROVAL|INTERAC|VISA|MASTERCARD|MCARD|DEBIT|CREDIT|"
-    r"CHEQUING|TEND|SUBTOTAL|TOTAL|GST|PST|HST|RRN|AUTH|ACCOUNT|SOLD|REGULATIONS|CHANGE DUE|"
-    r"PIN|VERIFIED|PURCHASE|RECORD|THANK|MGR|REPRINT)\b",
+    r"CHEQUING|TEND|SUBTOTAL|TOTAL|RRN|AUTH|ACCOUNT|SOLD|REGULATIONS|CHANGE DUE|"
+    r"PIN|VERIFIED|PURCHASE|RECORD|THANK|MGR|REPRINT|"
+    # Tax lines, also when the model glues "GST/HST" into one word ("GSTZHST", "GSTHST").
+    r"[GPHQ]ST(?:\W?[A-Z]?[GPHQ]ST)?)\b",
     re.IGNORECASE,
 )
 # The purchase date in the footer: Walmart Canada prints MM/DD/YY ("11/11/26 09:08:20").

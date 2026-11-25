@@ -138,15 +138,30 @@ def test_a_misread_deposit_is_dropped_but_an_unknown_food_line_stays(asked):
     assert [line.name for line in receipt.needs_review + receipt.matched] == ["MB FLVR SML"]
 
 
+def test_a_tax_line_the_reader_let_through_is_dropped(asked):
+    # From a real read: the model glued "GST/HST" into one word, with a number it took for a code.
+    receipt = build(
+        [
+            ReadLine("GSTZHST", "100000000000", "1.83"),
+            ReadLine("MB FLVR SML", "871802002160", "2.97"),
+        ]
+    )
+    assert [line.name for line in receipt.needs_review + receipt.matched] == ["MB FLVR SML"]
+
+
 def test_the_receipt_date_is_the_purchase_date(asked):
     lines = [ReadLine("CHKN THIGHS", "627735999990", "8.12")]
     bought = date(2026, 11, 11)
     receipt = asyncio.run(build_receipt(lines, TODAY, purchased_on=bought))
     (line,) = receipt.needs_review + receipt.matched
     assert receipt.purchased_on == bought
+    assert receipt.date_read
     # Best-before counts from the day it was bought, not the day it was scanned.
-    from_scan_day = asyncio.run(build_receipt(lines, TODAY)).needs_review[0]
+    unread = asyncio.run(build_receipt(lines, TODAY))
+    from_scan_day = unread.needs_review[0]
     assert line.best_before == from_scan_day.best_before - (TODAY - bought)
+    # No date read: it's the scan day, and the app is told so it can ask.
+    assert (unread.purchased_on, unread.date_read) == (TODAY, False)
 
 
 @pytest.mark.parametrize("printed", [date(2026, 11, 25), date(2026, 8, 1), None])
