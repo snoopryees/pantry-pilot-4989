@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.db import ItemLogRow, PantryItemRow
 from app.main import app
 from app.routers.pantry import MAX_BULK_ITEMS
-from app.seed import DEMO_ITEMS, seed
+from app.seed import DEMO_ITEMS, reset, seed
 from app.services.foodkeeper import estimate_best_before
 from tests.conftest import TEST_USER, sign_in_as
 
@@ -321,6 +321,15 @@ def test_seed_fills_an_empty_pantry_once(session_factory):
     assert names()[0] == "Spinach, bagged"
 
 
+def test_seed_notes_are_dated_from_today(session_factory):
+    # A fixed "bought Oct 18" on spinach with 1 day left looked wrong in a November demo.
+    with session_factory() as session:
+        seed(session, TEST_USER)
+    spinach = client.get("/pantry").json()[0]
+    four_days_ago = date.today() - timedelta(days=4)
+    assert spinach["note"] == f"bought {four_days_ago:%b} {four_days_ago.day}"
+
+
 # --- Amounts (quantity + unit) ---
 
 
@@ -376,3 +385,12 @@ def test_amount_needs_a_known_unit_and_cant_be_negative():
             client.post("/pantry", json={"name": "X", "storage": "fridge", **body}).status_code
             == 422
         ), body
+
+
+def test_reset_empties_a_pantry_so_the_demo_can_start_again(session_factory):
+    add(name="Potato chips")
+    with session_factory() as session:
+        assert reset(session, TEST_USER) == 1
+        assert seed(session, TEST_USER) == len(DEMO_ITEMS)
+    assert "Potato chips" not in names()
+    assert len(names()) == len(DEMO_ITEMS)

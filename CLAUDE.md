@@ -23,7 +23,7 @@ In `api/` (venv at `api/.venv`; on Windows use `.venv/Scripts/python -m <tool>` 
 - `pytest`. One test: `pytest tests/test_pantry.py::test_name`
 - `ruff check .` (`--fix`), `ruff format .` (line length 100, py311)
 - `alembic upgrade head` (run after every pull) / `alembic revision --autogenerate -m "..."` (after changing a table in `app/db.py`; read the generated file before upgrading). Must run from `api/`, where `alembic.ini` is.
-- `python -m app.seed --user <email>`: adds demo items to that user's empty pantry (looks the email up in Supabase's `auth.users`, so the user must have signed up)
+- `python -m app.seed --user <email>`: adds demo items to that user's empty pantry (looks the email up in Supabase's `auth.users`, so the user must have signed up). `--reset` first marks every item in it removed and resolves waiting receipt scans, so a rehearsed demo account starts again from the 8 demo items
 
 Env files (gitignored): `api/.env` from `api/.env.example` (fill in the database password in `DATABASE_URL`, no brackets) and `web/.env.local` from `web/.env.example` (complete as committed). Restart the servers after changing them.
 
