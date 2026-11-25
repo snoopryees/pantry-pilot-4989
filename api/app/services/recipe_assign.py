@@ -16,7 +16,7 @@ A recipe fits a slot when
 
 from collections.abc import Collection, Sequence
 
-from app.agents.critic_rules import in_pantry
+from app.agents.critic_rules import in_pantry, staples_in
 from app.services.mealdb import Recipe
 
 # Real recipes need a few things most pantries lack (spices, stock, herbs): with a typical pantry
@@ -52,6 +52,15 @@ def missing_items(
         for ingredient in dict.fromkeys(recipe.ingredients)
         if not in_pantry(ingredient, pantry_names, out_of_staples)
     ]
+
+
+def uses_pantry_food(recipe: Recipe, pantry_names: Sequence[str]) -> bool:
+    """Whether the recipe uses anything from the pantry besides staples, so its card shows at
+    least one "uses" chip. (The demo's alternatives included pasta salads that used nothing.)"""
+    return any(
+        staples_in(ingredient) is None and in_pantry(ingredient, pantry_names)
+        for ingredient in recipe.ingredients
+    )
 
 
 def _missing_if_usable(
@@ -90,7 +99,9 @@ def assign_recipes(
     order, so the earliest meals get the best recipes (the ones using the food that expires first).
 
     `groceries_from_day` is the first day a meal may use groceries (None: never). Each recipe is
-    used once. A slot nothing fits is left out: the LLM plans it.
+    used once, and only one that uses some pantry food (a favourite-cuisine Fettuccine Alfredo
+    that used none was planned for a demo). A slot nothing fits is left out: the LLM plans it
+    from the pantry.
     """
     assigned: dict[tuple[int, str], Recipe] = {}
     used: set[str] = set()
@@ -98,6 +109,8 @@ def assign_recipes(
     for day, meal in slots:
         for recipe in recipes:
             if recipe.id in used or not fits_meal(recipe, meal):
+                continue
+            if not uses_pantry_food(recipe, pantry_names):
                 continue
             missing = _missing_if_usable(
                 recipe,
@@ -148,6 +161,8 @@ def spare_recipes(
                 break
             if recipe.id in taken or not fits_meal(recipe, meal):
                 continue
+            if not uses_pantry_food(recipe, pantry_names):
+                continue  # a swap for a skipped meal should still use some of your food
             usable = _missing_if_usable(
                 recipe,
                 day,

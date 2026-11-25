@@ -186,6 +186,23 @@ def _use_chip(item: dict, today: date) -> MealUse:
     return MealUse(label=label, variant=chip_variant(days), days_left=days)
 
 
+def _use_chips(items: list[dict], today: date) -> list[MealUse]:
+    """One chip per food: two pantry rows with the same short name ("Spinach, bagged" from last
+    week and "Spinach" from today's receipt, or two bags of the same thing) show once, with the
+    soonest date, since that's the one the meal should use up first."""
+
+    def soonest(item: dict) -> tuple[bool, int]:
+        days = days_left(item, today)
+        return (days is None, days or 0)
+
+    kept: dict[str, dict] = {}
+    for item in items:
+        key = _short_name(item["name"]).lower()
+        if key not in kept or soonest(item) < soonest(kept[key]):
+            kept[key] = item
+    return [_use_chip(item, today) for item in kept.values()]
+
+
 def _days_label(days: int) -> str:
     """Same wording as expiryLabel in web/src/lib/expiry.js."""
     if days < 0:
@@ -395,7 +412,7 @@ def grocery_list(
         items = rank_by_expiry(items, today)
         dated = [d for i in items if (d := days_left(i, today)) is not None]
         key = (not topup, not dated, min(dated) if dated else 0, order)
-        chips = [_use_chip(item, today) for item in items]
+        chips = _use_chips(items, today)
         ranked.append(
             (key, GroceryItem(name=grocery.item.strip(), helps_use=chips, before_trip=topup))
         )
@@ -537,13 +554,16 @@ def _build_meal(
                     name=ingredient.capitalize(), text=text, quantity=quantity, unit=unit
                 )
             )
-        used = [
-            item
-            for item in pantry
-            if any(
-                staples_in(ing) is None and in_pantry(ing, [item["name"]]) for ing in ingredients
-            )
-        ]
+        # For each ingredient, the soonest-expiring pantry item that is that food, as the Cook
+        # sheet takes it: "Milk" shows Milk 2% (4 days), not also a chocolate milk (5 days).
+        used = []
+        soonest_first = rank_by_expiry(pantry, today)
+        for ing in ingredients:
+            if staples_in(ing) is not None:
+                continue
+            item = next((it for it in soonest_first if in_pantry(ing, [it["name"]])), None)
+            if item is not None and all(item["id"] != it["id"] for it in used):
+                used.append(item)
     else:
         ingredients = draft_meal.ingredients
         used = [it for name in draft_meal.uses if (it := _find_item(name, pantry))]
@@ -566,7 +586,7 @@ def _build_meal(
         when=meal_label(day, today, meal),
         meal=meal,
         title=draft_meal.title,
-        uses=[_use_chip(item, today) for item in used],
+        uses=_use_chips(used, today),
         ingredients=ingredients,
         day=day,
         after_shopping=shopping_day is not None and day >= shopping_day,

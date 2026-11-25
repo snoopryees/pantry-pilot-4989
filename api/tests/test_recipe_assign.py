@@ -142,6 +142,26 @@ def test_spares_follow_the_meal_type_and_the_shopping_trip():
     assert spares == {}
 
 
+def test_a_recipe_that_uses_no_pantry_food_is_left_for_the_llm():
+    # Second run-through: a favourite-cuisine Fettuccine Alfredo used nothing in the pantry.
+    alfredo = recipe("a", "fettuccine", "heavy cream", "parmesan", category="Pasta")
+    rice = recipe("b", "rice", "soy sauce")
+
+    assert assign_recipes(dinners(2), [alfredo, rice], PANTRY, 0) == {(0, "dinner"): rice}
+
+
+def test_a_spare_uses_some_pantry_food():
+    # From the demo run-through: a skipped meal was swapped for a pasta salad that used nothing.
+    planned = recipe("a", "rice")
+    nothing = recipe("b", "farfalle", "salt", "tuna", category="Pasta")
+    spinach = recipe("c", "spinach", "salt", "farfalle", category="Pasta")
+    assigned = {(0, "dinner"): planned}
+
+    spares = spare_recipes(dinners(1), [planned, nothing, spinach], assigned, PANTRY, 0)
+
+    assert [r.id for r in spares[(0, "dinner")]] == ["c"]
+
+
 def test_slots_the_llm_plans_get_no_spares():
     recipes = [recipe("a", "rice"), recipe("b", "rice")]
 

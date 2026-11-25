@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from app.agents.critic_rules import staples_in
-from app.services.foodtext import words
+from app.services.foodtext import FoodName, food_name, same_food
 
 # What a pantry food is worth when a recipe uses it, by days until its best-before date. The
 # 2-day and 4-day lines are the same as the urgent and soon chips in web/src/lib/expiry.js.
@@ -67,10 +67,14 @@ def urgency_weight(days_left: int | None) -> float:
 
 @dataclass(frozen=True)
 class PantryFood:
-    """A pantry item as the ranking sees it: its name's words and what using it up is worth."""
+    """A pantry item as the ranking sees it: its name and what using it up is worth."""
 
-    words: frozenset[str]
+    name: FoodName
     weight: float
+
+    @property
+    def words(self) -> frozenset[str]:
+        return self.name.words
 
 
 def pantry_foods(names: Sequence[str], days_left: Sequence[int | None] | None) -> list[PantryFood]:
@@ -78,14 +82,15 @@ def pantry_foods(names: Sequence[str], days_left: Sequence[int | None] | None) -
     foods = []
     for i, name in enumerate(names):
         weight = FRESH_WEIGHT if days_left is None else urgency_weight(days_left[i])
-        foods.append(PantryFood(frozenset(words(name)), weight))
+        foods.append(PantryFood(food_name(name), weight))
     return foods
 
 
-def _covers(food: frozenset[str], ingredient: frozenset[str]) -> bool:
-    """Whether a pantry item and a recipe ingredient are the same food: one name's words contain
-    the other's. "Chicken thighs" covers "chicken", but not "chicken stock"."""
-    return bool(food) and bool(ingredient) and (food <= ingredient or ingredient <= food)
+def _covers(food: FoodName, ingredient: FoodName) -> bool:
+    """Whether a pantry item and a recipe ingredient are the same food, either way round
+    (foodtext.same_food). "Chicken thighs" covers "chicken", but not "chicken stock", and potato
+    chips don't cover potatoes."""
+    return same_food(food, ingredient)
 
 
 def score_recipe(
@@ -97,19 +102,19 @@ def score_recipe(
 ) -> float:
     """How good a match this recipe is for the pantry. Higher is better."""
     needed = [
-        frozenset(words(ingredient))
+        food_name(ingredient)
         for ingredient in ingredients
         if staples_in(ingredient) is None  # salt, pepper, sugar and water never need buying
     ]
     used = sum(
         food.weight
         for food in foods
-        if any(_covers(food.words, ingredient) for ingredient in needed)
+        if any(_covers(food.name, ingredient) for ingredient in needed)
     )
     missing = [
         ingredient
         for ingredient in needed
-        if not any(_covers(food.words, ingredient) for food in foods)
+        if not any(_covers(food.name, ingredient) for food in foods)
     ]
     missing_share = len(missing) / len(needed) if needed else 0.0
     bonus = CUISINE_BONUS if area.lower() in liked_areas else 0.0
@@ -137,7 +142,7 @@ def diversify(
 
 
 def _uses(ingredients: Sequence[str], food: PantryFood) -> bool:
-    return any(_covers(food.words, frozenset(words(ingredient))) for ingredient in ingredients)
+    return any(_covers(food.name, food_name(ingredient)) for ingredient in ingredients)
 
 
 def cover_urgent(recipes: Sequence, limit: int, foods: Sequence[PantryFood]) -> list:

@@ -8,7 +8,7 @@ neither is matched as a literal word, so it only catches ingredients named that 
 from collections.abc import Collection
 
 from app.models import MealPlan, Preferences
-from app.services.foodtext import words
+from app.services.foodtext import FoodName, covers, food_name, words
 
 _TREE_NUTS = {
     "almond",
@@ -213,9 +213,11 @@ def staples_in(ingredient: str) -> set[str] | None:
     return found or None
 
 
-def _is_stocked(ingredient: str, stock: list[set[str]]) -> bool:
-    needed = set(_normalize(ingredient).split())
-    return bool(needed) and any(needed <= available for available in stock)
+def _is_stocked(ingredient: str, stock: list[FoodName]) -> bool:
+    """Whether something in `stock` is the food this ingredient asks for (foodtext.covers), so
+    potato chips don't count as potatoes."""
+    needed = food_name(ingredient)
+    return any(covers(item, needed) for item in stock)
 
 
 def in_pantry(
@@ -226,7 +228,7 @@ def in_pantry(
     staples = staples_in(ingredient)
     if staples is not None:
         return not staples & set(out_of_staples)
-    return _is_stocked(ingredient, [set(_normalize(name).split()) for name in pantry_names])
+    return _is_stocked(ingredient, [food_name(name) for name in pantry_names])
 
 
 def restrictions_for(preferences: Preferences) -> list[str]:
@@ -267,10 +269,10 @@ def check_plan(
     meal may use the grocery list. Staples (salt, pepper, sugar, water) count as in the pantry,
     except those in `out_of_staples`, which must come from the grocery list like anything else.
     """
-    pantry_stock = [set(_normalize(name).split()) for name in pantry_names]
-    grocery_stock = [set(_normalize(name).split()) for name in plan.extras]
+    pantry_stock = [food_name(name) for name in pantry_names]
+    grocery_stock = [food_name(name) for name in plan.extras]
     # Small top-ups a recipe meal may buy before the trip (GroceryItem.before_trip).
-    topup_stock = [set(_normalize(g.name).split()) for g in plan.grocery_list if g.before_trip]
+    topup_stock = [food_name(g.name) for g in plan.grocery_list if g.before_trip]
     problems: list[str] = []
     flagged: set[str] = set()  # foods already reported in a meal, so a grocery isn't said twice
 

@@ -81,6 +81,74 @@ def test_chips_say_today_and_past_date_like_the_web_app(monkeypatch):
     assert graph._use_chip(milk, TODAY).label == "Milk · Past date"
 
 
+def test_two_pantry_rows_of_one_food_show_one_chip_with_the_soonest_date(monkeypatch):
+    # The demo pantry had bagged spinach from before and more spinach from the receipt.
+    plan = {
+        **GOOD_PLAN,
+        "meals": [{**GOOD_PLAN["meals"][0], "uses": ["Spinach", "Spinach, bagged"]}],
+    }
+    use_fake_llm(monkeypatch, json.dumps(plan))
+    add("Spinach", 4)
+    add("Spinach, bagged", 1)
+
+    body = client.get("/plan").json()
+
+    assert [u["label"] for u in body["meals"][0]["uses"]] == ["Spinach · 1 day"]
+    assert body["summary"] == "Uses 2 of the 2 items expiring this week"  # both still count
+
+
+def test_each_ingredient_shows_only_its_soonest_pantry_item():
+    # Second run-through: Fašírky's "Milk" showed Milk 2% and a chocolate milk.
+    recipe = Recipe(id="1", title="Fašírky", ingredients=["Milk", "Onion"], measures=["", ""])
+    pantry = [
+        {"id": "a", "name": "Chocolate milk", "best_before": TODAY + timedelta(days=5)},
+        {"id": "b", "name": "Milk 2%, 4 L", "best_before": TODAY + timedelta(days=4)},
+        {"id": "c", "name": "Onion", "best_before": TODAY + timedelta(days=30)},
+    ]
+    meal, used = graph._build_meal(
+        "m1",
+        graph.DraftMeal(title=recipe.title, recipe_id="1"),
+        recipe,
+        (0, "dinner"),
+        pantry,
+        [item["name"] for item in pantry],
+        TODAY,
+        None,
+        set(),
+    )
+
+    assert [item["id"] for item in used] == ["b", "c"]
+    assert [chip.label for chip in meal.uses] == ["Milk 2% · 4 days", "Onion · 30 days"]
+
+
+def test_a_recipe_does_not_use_up_a_snack_named_after_its_food():
+    recipe = Recipe(
+        id="1", title="Potato Gratin", ingredients=["Potatoes", "Milk"], measures=["1kg", "300ml"]
+    )
+    pantry = [
+        {"id": "a", "name": "Potato chips", "best_before": TODAY + timedelta(days=60)},
+        {"id": "b", "name": "Potato chips", "best_before": TODAY + timedelta(days=60)},
+        {"id": "c", "name": "Merci milk chocolate", "best_before": TODAY + timedelta(days=200)},
+        {"id": "d", "name": "Russet potatoes", "best_before": TODAY + timedelta(days=30)},
+    ]
+    names = [item["name"] for item in pantry]
+    meal, used = graph._build_meal(
+        "m1",
+        graph.DraftMeal(title=recipe.title, recipe_id="1"),
+        recipe,
+        (0, "dinner"),
+        pantry,
+        names,
+        TODAY,
+        None,
+        set(),
+    )
+
+    assert [item["id"] for item in used] == ["d"]
+    assert meal.have == ["Potatoes"]
+    assert meal.need == ["Milk"]
+
+
 def test_food_past_its_date_is_left_out_of_the_plan(monkeypatch):
     # The user hasn't said it's still good ("It's still good" moves the date to tomorrow).
     prompts = recording_llm(monkeypatch, GOOD_PLAN)
@@ -294,7 +362,9 @@ def recording_llm(monkeypatch, reply: dict) -> list[str]:
 
 PAD_THAI = Recipe(id="10", title="Pad Thai", ingredients=("noodles", "peanuts", "egg"), area="Thai")
 GREEK_SALAD = Recipe(id="11", title="Greek salad", ingredients=("feta", "tomato"), area="Greek")
-CURRY = Recipe(id="12", title="Green curry", ingredients=("chicken", "coconut milk"), area="Thai")
+CURRY = Recipe(
+    id="12", title="Green curry", ingredients=("chicken", "coconut milk", "spinach"), area="Thai"
+)
 
 
 def test_recipes_that_break_an_allergy_are_never_planned(monkeypatch):
