@@ -179,6 +179,8 @@ function ReviewLines({ receipt, scanId }) {
   // The date printed on the receipt when the reader found it; otherwise the scan day.
   const [purchasedOn, setPurchasedOn] = useState(receipt.purchasedOn)
   const [today] = useState(() => isoDate(new Date()))
+  // The reader didn't find the date, so it's the scan day: say so until the user picks one.
+  const dateGuessed = !receipt.dateRead && !receipt.sample && purchasedOn === receipt.purchasedOn
 
   const reviewIds = new Set(receipt.needsReview.map((line) => line.id))
   const toAdd = lines.filter((line) => !line.removed && !needsName(line))
@@ -277,7 +279,11 @@ function ReviewLines({ receipt, scanId }) {
         <label className="mb-4 flex items-center justify-between gap-3 rounded-card bg-surface px-4 py-3 text-sm">
           <span>
             <span className="block font-semibold">Bought on</span>
-            <span className="text-ink-muted">Best-before estimates count from this day.</span>
+            <span className="text-ink-muted">
+              {dateGuessed
+                ? "We couldn't read the date on the receipt, so it's set to today. Change it if you shopped earlier."
+                : 'Best-before estimates count from this day.'}
+            </span>
           </span>
           <input
             type="date"

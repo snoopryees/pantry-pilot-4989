@@ -40,6 +40,7 @@ export default function MealPlan({ demo = false }) {
     demo || plan ? null : loadSuggestions(userKey),
   )
   const [status, setStatus] = useState(plan || suggestions ? 'ready' : 'loading') // loading | ready | error
+  const [busy, setBusy] = useState(false) // the error was the planner's LLM (503), not the network
   const [details, setDetails] = useState(null) // the meal whose recipe sheet is open
   const [cooking, setCooking] = useState(null) // the meal in the finished-cooking check
   const [shopping, setShopping] = useState(demo ? demoShopping : null)
@@ -76,7 +77,11 @@ export default function MealPlan({ demo = false }) {
     api
       .getPlan()
       .then((result) => active && showResult(result))
-      .catch(() => active && setStatus('error'))
+      .catch((err) => {
+        if (!active) return
+        setBusy(err?.status === 503)
+        setStatus('error')
+      })
     return () => {
       active = false
     }
@@ -86,7 +91,8 @@ export default function MealPlan({ demo = false }) {
     setStatus('loading')
     try {
       showResult(await api.getPlan())
-    } catch {
+    } catch (err) {
+      setBusy(err?.status === 503)
       setStatus('error')
     }
   }
@@ -133,7 +139,7 @@ export default function MealPlan({ demo = false }) {
 
       <div className="mt-4">
         {status === 'loading' && <Planning />}
-        {status === 'error' && <PlanError onRetry={suggest} />}
+        {status === 'error' && <PlanError busy={busy} onRetry={suggest} />}
 
         {status === 'ready' && plan && (
           <PlanBody
@@ -266,11 +272,17 @@ function Planning() {
   )
 }
 
-function PlanError({ onRetry }) {
+/** `busy`: the API answered but its LLM couldn't be reached (503). Otherwise the request itself
+ * failed (no connection, or the API was restarting), which a retry usually fixes at once. */
+function PlanError({ busy, onRetry }) {
   return (
     <div role="status" className="flex flex-col gap-3 rounded-card bg-urgent-bg p-4">
       <p className="font-semibold text-urgent-fg">Couldn&apos;t make a meal plan right now.</p>
-      <p className="text-sm text-ink-muted">The meal planner is busy. Try again in a minute.</p>
+      <p className="text-sm text-ink-muted">
+        {busy
+          ? 'The meal planner is busy. Try again in a minute.'
+          : "Couldn't reach Pantry Pilot. Check your connection, then try again."}
+      </p>
       <Button variant="secondary" onClick={onRetry}>
         Try again
       </Button>

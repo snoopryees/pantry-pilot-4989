@@ -52,11 +52,15 @@ const savedItem = (body, i) => ({
 const scanning = { id: 'scan-1', status: 'reading', receipt: null, error: '' }
 
 /** Answers the receipt scan, the bulk save (unless it should fail) and pantry reads. */
-function stubApi({ failSave = false, scan = 'ready' } = {}) {
+function stubApi({ failSave = false, scan = 'ready', staleLatest = false } = {}) {
   const fetchMock = vi.fn(async (url, options) => {
     // Background scans: the upload answers "reading", the first poll has the result.
     if (url.endsWith('/receipts/scans')) return Response.json(scanning, { status: 202 })
-    if (url.endsWith('/receipts/scans/latest')) return new Response(null, { status: 204 })
+    if (url.endsWith('/receipts/scans/latest')) {
+      // `staleLatest`: the API answers before it has heard the scan was resolved.
+      if (staleLatest) return Response.json({ ...scanning, status: 'ready', receipt: apiReceipt })
+      return new Response(null, { status: 204 })
+    }
     if (url.endsWith('/resolve')) return new Response(null, { status: 204 })
     if (url.endsWith('/receipts/scans/scan-1')) {
       if (scan === 'failed')
@@ -336,6 +340,36 @@ describe('Dates', () => {
     render(<RouterProvider router={router} />)
   }
 
+  it("says when the receipt's date wasn't read, until a date is picked", async () => {
+    openReview([line('r1', 'Milk', { bestBefore: addDays(7) })]) // the screen gets Dates
+    const guessed = await screen.findByText(/couldn't read the date on the receipt/)
+    expect(guessed).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/Bought on/), {
+      target: { value: isoDate(addDays(-3)) },
+    })
+    expect(screen.queryByText(/couldn't read the date/)).not.toBeInTheDocument()
+    expect(screen.getByText('Best-before estimates count from this day.')).toBeInTheDocument()
+  })
+
+  it('does not question a date read off the receipt', async () => {
+    const receipt = {
+      store: 'Walmart',
+      purchasedOn: addDays(-2),
+      dateRead: true,
+      itemsRead: 1,
+      needsReview: [],
+      matched: [line('r1', 'Milk')],
+    }
+    const router = createMemoryRouter(routes, {
+      initialEntries: [{ pathname: '/app/scan/review', state: { receipt } }],
+    })
+    render(<RouterProvider router={router} />)
+    expect(
+      await screen.findByText('Best-before estimates count from this day.'),
+    ).toBeInTheDocument()
+  })
+
   it('takes the package date for food that spoils fast, and saves it', async () => {
     const user = userEvent.setup()
     const fetchMock = stubApi()
@@ -477,5 +511,20 @@ describe('Reading in the background', () => {
     render(<RouterProvider router={router} />)
     expect(await screen.findByText('Milk 2%, 4 L')).toBeInTheDocument()
     expect(screen.queryByText('This is a sample receipt')).not.toBeInTheDocument()
+  })
+
+  it('does not bring the banner back after saving a receipt opened from a notification', async () => {
+    // Seen in the demo run-through: Pantry asked for the latest scan before the API had saved
+    // the resolve, got the receipt just added, and showed "receipt ready" again.
+    const user = userEvent.setup()
+    stubApi({ staleLatest: true })
+    const router = createMemoryRouter(routes, {
+      initialEntries: ['/app/scan/review?scan=scan-1'],
+    })
+    render(<RouterProvider router={router} />)
+    await user.click(await screen.findByRole('button', { name: 'Add 2 items to pantry' }))
+    await screen.findByRole('heading', { name: 'Pantry' })
+    await new Promise((resolve) => setTimeout(resolve, 50)) // let the latest-scan request answer
+    expect(screen.queryByText('Costco receipt ready')).not.toBeInTheDocument()
   })
 })

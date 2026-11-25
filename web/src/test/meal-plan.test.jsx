@@ -299,10 +299,24 @@ describe('meal plan screen', () => {
     renderMeals()
 
     expect(await screen.findByText("Couldn't make a meal plan right now.")).toBeInTheDocument()
+    expect(screen.getByText('The meal planner is busy. Try again in a minute.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
 
     expect(await openDeck()).toBeInTheDocument()
     expect(planCalls(fetchMock)).toBe(2)
+  })
+
+  it("doesn't call the planner busy when the API couldn't be reached", async () => {
+    // The dev proxy answers 500 while the API restarts; the planner itself was fine.
+    stubPlan(500, PLAN)
+    renderMeals()
+
+    expect(
+      await screen.findByText(
+        "Couldn't reach Pantry Pilot. Check your connection, then try again.",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/planner is busy/)).not.toBeInTheDocument()
   })
 
   describe('recipe details', () => {

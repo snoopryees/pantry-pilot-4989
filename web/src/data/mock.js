@@ -112,6 +112,7 @@ const receiptLine = (id, name, storage, days, extra = {}) => ({
 export const receiptResult = {
   store: 'Walmart',
   purchasedOn: addDays(0),
+  dateRead: false,
   itemsRead: 12,
   itemsPrinted: null,
   needsReview: [

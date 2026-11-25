@@ -28,7 +28,11 @@ async function request(path, options = {}) {
     await supabase?.auth.signOut({ scope: 'local' })
     throw new AuthError('Your login expired. Sign in again.')
   }
-  if (!res.ok) throw new Error(`${options.method ?? 'GET'} ${path} failed: ${res.status}`)
+  if (!res.ok) {
+    const error = new Error(`${options.method ?? 'GET'} ${path} failed: ${res.status}`)
+    error.status = res.status // e.g. 503: the API is up but its LLM can't be reached
+    throw error
+  }
   return res.status === 204 ? null : res.json()
 }
 

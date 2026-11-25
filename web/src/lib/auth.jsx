@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Navigate, Outlet, useLocation } from 'react-router'
+import { Navigate, Outlet, ScrollRestoration, useLocation } from 'react-router'
 import Button from '../components/Button'
 import { AuthContext, useAuth } from './authContext'
 import { supabase } from './supabase'
 import { setPantryOwner } from './usePantry'
+
+/** The check-in sheet opens over Meals at its own URL, so Meals keeps one scroll position. */
+const scrollKey = (location) =>
+  location.pathname.startsWith('/app/meals') ? '/app/meals' : location.key
 
 /** Root route element: tracks the Supabase session for every screen below it. */
 export function AuthProvider() {
@@ -29,6 +33,9 @@ export function AuthProvider() {
   return (
     <AuthContext.Provider value={state}>
       <Outlet />
+      {/* A new screen opens at its top, not at the last screen's scroll (Add to pantry used to
+          land at the bottom of Pantry); Back returns to where you were. */}
+      <ScrollRestoration getKey={scrollKey} />
     </AuthContext.Provider>
   )
 }

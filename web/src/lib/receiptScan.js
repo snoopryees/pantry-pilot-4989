@@ -15,6 +15,10 @@ let current = null // { id, status: 'reading' | 'ready' | 'failed', receipt, err
 let timer = null
 let failures = 0
 let restored = false
+// Scans saved or dismissed on this device. The API is told too, but a "latest scan" request sent
+// before it heard (Review receipt opened from a push, then straight to Pantry) can still bring
+// the scan back, so it's ignored here.
+const resolved = new Set()
 const listeners = new Set()
 
 function emit() {
@@ -42,6 +46,7 @@ async function poll() {
 
 /** Track this scan (a new one replaces any other) and poll it while it's being read. */
 export function setScan(scan) {
+  if (resolved.has(scan?.id)) return
   current = scan
   emit()
   schedule()
@@ -57,6 +62,7 @@ export function clearScan() {
 /** Saved to the pantry or dismissed: stop showing it, here and on the user's other devices. */
 export async function resolveScan(id = current?.id) {
   if (!id) return
+  resolved.add(id)
   if (current?.id === id) clearScan()
   await api.resolveReceiptScan(id).catch(() => {})
 }
@@ -67,7 +73,7 @@ async function restore() {
   restored = true
   try {
     const scan = await api.latestReceiptScan()
-    if (scan?.id && !current) setScan(scan)
+    if (scan?.id && !current && !resolved.has(scan.id)) setScan(scan)
   } catch {
     // No API, or signed out: nothing to bring back.
   }
@@ -94,5 +100,6 @@ export function forgetReceiptScan() {
 /** Tests: start clean and poll quickly. */
 export function resetReceiptScanForTest(ms = 2500) {
   forgetReceiptScan()
+  resolved.clear()
   pollMs = ms
 }
