@@ -179,3 +179,120 @@ def test_a_recipe_meal_after_its_food_runs_out_lists_it_to_buy(monkeypatch):
     assert meal.need == ["Chicken thighs"]  # the pantry's runs out after day 1
     assert [u.label.split(" · ")[0] for u in meal.uses] == ["Rice"]
     assert "Chicken thighs" in plan.extras
+
+
+# --- The LLM's meals: buy it fresh rather than send the plan back ---
+
+
+class LateChickenLLM:
+    """Always plans chicken for day 3, though the pantry's runs out after day 1."""
+
+    def __init__(self):
+        self.prompts: list[str] = []
+
+    def invoke(self, prompt):
+        self.prompts.append(prompt)
+        reply = {
+            "meals": [
+                {
+                    "day": 3,
+                    "meal": "dinner",
+                    "title": "Chicken rice",
+                    "ingredients": ["chicken thighs", "rice"],
+                    "uses": ["Rice"],
+                }
+            ],
+            "groceries": [],
+        }
+        return AIMessage(content=json.dumps(reply))
+
+
+def day_3_dinner() -> list[list[str]]:
+    days = [[] for _ in range(7)]
+    days[(TODAY + timedelta(days=3)).weekday()] = ["dinner"]
+    return days
+
+
+def test_food_gone_off_by_then_is_bought_fresh_when_groceries_are_allowed(monkeypatch):
+    llm = LateChickenLLM()
+    monkeypatch.setattr(graph, "get_llm", lambda: llm)
+    pantry = [item("1", "Chicken thighs", 1), item("2", "Rice", None)]
+
+    plan = graph.run_planner(pantry, schedule=day_3_dinner())  # no trip: groceries any day
+
+    assert len(llm.prompts) == 1  # not sent back three times
+    assert plan.critic.startswith("Checked")
+    assert "chicken thighs" in [name.lower() for name in plan.extras]
+    assert plan.meals[0].need == ["chicken thighs"]
+
+
+def test_before_the_trip_it_is_still_sent_back(monkeypatch):
+    llm = LateChickenLLM()
+    monkeypatch.setattr(graph, "get_llm", lambda: llm)
+    pantry = [item("1", "Chicken thighs", 1), item("2", "Rice", None)]
+
+    plan = graph.run_planner(pantry, schedule=day_3_dinner(), shopping_on=TODAY + timedelta(days=5))
+
+    assert len(llm.prompts) == graph.MAX_REVISIONS
+    assert "past its best-before date by then" in plan.critic
+
+
+def test_the_prompt_gives_each_items_last_day():
+    pantry = [
+        item("1", "Spinach", 0),
+        item("2", "Milk", 1),
+        item("3", "Eggs", 4),
+        item("4", "Rice", None),
+    ]
+
+    prompt = graph.build_prompt(graph.rank_by_expiry(pantry, TODAY), [], [], TODAY)
+
+    assert "- Spinach (fridge, 0 days left: day 0 only)" in prompt
+    assert "- Milk (fridge, 1 day left: use by day 1)" in prompt
+    assert "- Eggs (fridge, 4 days left: use by day 4)" in prompt
+    assert "- Rice (fridge, no date)" in prompt
+
+
+def test_each_day_in_the_prompt_names_the_food_gone_by_then():
+    pantry = [item("1", "Spinach", 0), item("2", "Milk", 2), item("3", "Rice", None)]
+    slots = [(0, "dinner"), (1, "dinner"), (3, "dinner")]
+
+    prompt = graph.build_prompt(graph.rank_by_expiry(pantry, TODAY), [], [], TODAY, slots=slots)
+
+    assert "- day 0 (tonight): dinner\n" in prompt
+    assert "dinner (gone by then, don't use: Spinach)" in prompt  # day 1
+    assert "dinner (gone by then, don't use: Spinach, Milk)" in prompt  # day 3
+
+
+def draft(day: int, title: str, *ingredients: str) -> graph.DraftMeal:
+    return graph.DraftMeal(day=day, meal="dinner", title=title, ingredients=list(ingredients))
+
+
+def test_meals_are_moved_so_the_food_that_runs_out_first_is_cooked_first():
+    pantry = [item("1", "Spinach", 0), item("2", "Chicken thighs", 2), item("3", "Rice", None)]
+    meals = [
+        draft(0, "Rice bowl", "rice"),
+        draft(1, "Chicken rice", "chicken thighs", "rice"),
+        draft(2, "Spinach omelette", "spinach"),
+    ]
+
+    moved = graph.reorder_by_expiry(meals, pantry, TODAY)
+
+    assert {m.title: m.day for m in moved} == {
+        "Spinach omelette": 0,  # spinach is gone after today
+        "Chicken rice": 1,
+        "Rice bowl": 2,  # rice keeps
+    }
+
+
+def test_a_breakfast_never_moves_to_a_dinner():
+    pantry = [item("1", "Milk", 0)]
+    breakfast = graph.DraftMeal(day=1, meal="breakfast", title="Porridge", ingredients=["milk"])
+    dinner = graph.DraftMeal(day=0, meal="dinner", title="Toast", ingredients=["bread"])
+
+    moved = graph.reorder_by_expiry([breakfast, dinner], pantry, TODAY)
+
+    assert [(m.title, m.meal, m.day) for m in moved] == [
+        ("Porridge", "breakfast", 1),
+        ("Toast", "dinner", 0),
+    ]

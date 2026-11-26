@@ -252,16 +252,62 @@ def _how_many(count: int) -> str:
     return "this 1 meal" if count == 1 else f"these {count} meals"
 
 
-def _slot_lines(slots: list[tuple[int, str]], today: date) -> str:
-    """'- day 0 (tonight): dinner' and '- day 1 (Wed): breakfast, lunch, dinner'."""
+def _slot_lines(slots: list[tuple[int, str]], today: date, pantry: list[dict] | None = None) -> str:
+    """'- day 0 (tonight): dinner' and '- day 3 (Sat): breakfast, lunch, dinner (gone by then:
+    Spinach, Milk)'. Naming what has run out on each day keeps the LLM from planning it there:
+    told only "2 days left", it planned day-1 spinach for day 6 and the critic sent back every
+    draft of a pantry-only week."""
     by_day: dict[int, list[str]] = {}
     for day, meal in slots:
         by_day.setdefault(day, []).append(meal)
     lines = []
     for day, meals in by_day.items():
         name = "tonight" if day == 0 else (today + timedelta(days=day)).strftime("%a")
-        lines.append(f"- day {day} ({name}): {', '.join(meals)}")
+        line = f"- day {day} ({name}): {', '.join(meals)}"
+        gone = [
+            item["name"]
+            for item in pantry or []
+            if (left := days_left(item, today)) is not None and left < day
+        ]
+        if gone:
+            line += f" (gone by then, don't use: {', '.join(gone)})"
+        lines.append(line)
     return "\n".join(lines)
+
+
+def _last_good_day(meal: DraftMeal, pantry: list[dict], today: date) -> float:
+    """The last day this meal's pantry food is all still good: the fewest days left of anything
+    in it (infinity when nothing it uses has a date)."""
+    days = [
+        left
+        for item in pantry
+        if (left := days_left(item, today)) is not None
+        and any(staples_in(x) is None and in_pantry(x, [item["name"]]) for x in meal.ingredients)
+    ]
+    return min(days) if days else float("inf")
+
+
+def reorder_by_expiry(meals: list[DraftMeal], pantry: list[dict], today: date) -> list[DraftMeal]:
+    """The LLM's meals moved among their own days so the food that runs out first is cooked
+    first: for each kind of meal (breakfast, lunch, dinner), the meal whose food expires soonest
+    takes the earliest of those slots, and so on (earliest deadline first). The LLM often plans
+    day-1 spinach for day 6 even when told not to; this fixes that in code instead of sending
+    the whole plan back, and leaves a plan that can't work any order for the critic to catch.
+    Meals keep their slot kind, so a breakfast never moves to dinner.
+    """
+    by_kind: dict[str, list[DraftMeal]] = {}
+    for meal in meals:
+        if meal.day is not None and meal.meal:
+            by_kind.setdefault(meal.meal, []).append(meal)
+    moved: dict[int, DraftMeal] = {}
+    for kind_meals in by_kind.values():
+        days = sorted(meal.day for meal in kind_meals)
+        soonest_first = sorted(
+            kind_meals, key=lambda meal: (_last_good_day(meal, pantry, today), meal.day)
+        )
+        for day, meal in zip(days, soonest_first, strict=True):
+            moved[id(meal)] = meal.model_copy(update={"day": day}) if meal.day != day else meal
+    return [moved.get(id(meal), meal) for meal in meals]
 
 
 def _find_item(name: str, pantry: list[dict]) -> dict | None:
@@ -287,13 +333,18 @@ def build_prompt(
     lines = []
     for item in ranked[:MAX_PROMPT_ITEMS]:
         days = days_left(item, today)
-        when = "no date" if days is None else f"{days} days left"
+        if days is None:
+            when = "no date"
+        elif days == 0:
+            when = "0 days left: day 0 only"
+        else:
+            when = f"{days} day{'s' if days != 1 else ''} left: use by day {days}"
         lines.append(f"- {item['name']} ({item['storage']}, {when})")
     pantry_list = "\n".join(lines)
 
     prompt = f"""You are a meal planner that helps a household waste less food.
 Plan exactly {_how_many(len(slots))} over the next {PLAN_DAYS} days, one for each meal listed:
-{_slot_lines(slots, today)}
+{_slot_lines(slots, today, ranked[:MAX_PROMPT_ITEMS])}
 Use the items with the fewest days left first.
 
 Pantry, soonest-expiring first:
@@ -614,11 +665,15 @@ def _list_recipe_needs(
     shopping_day: int | None,
     plan_with_groceries: bool,
 ) -> tuple[DraftPlan, set[str]]:
-    """Put what a recipe meal still needs on the grocery list, in code, so the list matches the
-    recipe that is shown, and return the names to buy before the trip (lowercase). A recipe meal
-    before the shopping trip may need a small top-up (recipe_assign.MAX_TOPUP), which is marked to
-    buy before the trip. With groceries off nothing is listed, so the critic sends back a meal
-    that needs anything. Staples are handled apart.
+    """Put what a meal still needs on the grocery list, in code, so the list matches the meal that
+    is shown, and return the names to buy before the trip (lowercase). A recipe meal before the
+    shopping trip may need a small top-up (recipe_assign.MAX_TOPUP), which is marked to buy before
+    the trip. A meal the LLM wrote, from the trip on, gets the pantry food it uses that's past
+    its best-before by that day bought fresh, like a recipe meal, rather than the critic sending
+    the whole plan back for it (that made a plan take 3 minutes). Anything else an LLM meal needs
+    must be on the LLM's own grocery list, so the critic still catches one it forgot. Before the
+    trip an LLM meal gets nothing listed: it must use only what's still good then. With groceries
+    off nothing is listed. Staples are handled apart.
     """
     first = groceries_from_day(shopping_day, plan_with_groceries)
     if first is None:
@@ -628,15 +683,20 @@ def _list_recipe_needs(
     }
     added: list[DraftGrocery] = []
     topups: set[str] = set()
+    every_name = [item["name"] for item in pantry]
     for meal in meals:
-        if not meal.recipe_id:
-            continue
+        if not meal.recipe_id and meal.day < first:
+            continue  # an LLM meal before the trip may only use what's in the pantry then
         # The pantry food this meal uses up, so the grocery is ranked by how soon that expires.
         labels = {use.label.split(" \u00b7 ")[0] for use in meal.uses}
         helps = [item["name"] for item in pantry if _short_name(item["name"]) in labels]
         for ingredient in meal.need:
             if staples_in(ingredient) is not None or ingredient.lower() in listed:
                 continue
+            if not meal.recipe_id and not in_pantry(ingredient, every_name):
+                continue  # not pantry food gone off: the LLM's own grocery list must have it
+            if in_pantry(ingredient, sorted(listed)):
+                continue  # already on the list under a slightly different name ("baby spinach")
             listed.add(ingredient.lower())
             added.append(DraftGrocery(item=ingredient, uses=helps))
             if meal.day < first:
@@ -769,6 +829,8 @@ def planner(state: PlanState) -> PlanState:
         if meal.day is None and llm_slots and position < len(llm_slots):
             changes |= {"day": llm_slots[position][0], "meal": llm_slots[position][1]}
         meals.append(meal.model_copy(update=changes))
+    # Food that runs out first goes in the earliest of the LLM's slots (see reorder_by_expiry).
+    meals = reorder_by_expiry(meals, pantry, today)
     # The recipe meals go first, so they keep their slots.
     draft = draft.model_copy(update={"meals": [*fixed, *meals]})
     return {"plan": plan_from(draft), "revisions": revisions, "reply_error": None}
