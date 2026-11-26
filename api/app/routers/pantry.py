@@ -18,6 +18,7 @@ from app.models import (
     PantryItemCreate,
     PantryItemUpdate,
 )
+from app.services.amounts import amount_from_name
 from app.services.foodkeeper import estimate_best_before, thawed_days
 
 router = APIRouter(prefix="/pantry", tags=["pantry"])
@@ -55,12 +56,15 @@ def list_pantry(session: SessionDep, user_id: UserDep) -> list[PantryItemRow]:
 
 
 def _new_item(body: PantryItemCreate, user_id: str) -> PantryItemRow:
-    """A row for a new item. With a purchase date but no best-before, the date is estimated."""
+    """A row for a new item. With a purchase date but no best-before, the date is estimated.
+    With no amount, one written in the name is used ("Large eggs, 12" starts with 12)."""
     values = body.model_dump()
     if values["best_before"] is None and values["purchased_on"] is not None:
         values["best_before"] = estimate_best_before(
             values["purchased_on"], values["storage"], name=values["name"]
         )
+    if values["quantity"] is None and (amount := amount_from_name(values["name"])):
+        values["quantity"], values["unit"] = amount
     return PantryItemRow(**values, user_id=user_id)
 
 
