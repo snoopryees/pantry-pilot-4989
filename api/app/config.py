@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
     llm_local_only: bool = False
+    # Looks at a haul photo the grocery detector found nothing in (services/haul_vision.py).
+    # Gemini models that read images and draw boxes, tried in order (a busy model answers 503);
+    # uses GEMINI_API_KEY.
+    haul_vision_models: str = "gemini-flash-lite-latest,gemini-3.5-flash-lite,gemini-flash-latest"
 
     # https://<project-ref>.supabase.co. Without it every request that needs a user gets a 503.
     supabase_url: str = ""

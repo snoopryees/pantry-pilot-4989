@@ -44,8 +44,16 @@ const apiHaul = {
   items: [item('l1', 'Bananas', 1, ['d1']), item('l2', 'Tomatoes', 2, ['d2', 'd3'])],
 }
 
-function stubApi({ failLookup = false, share = false } = {}) {
+/** What Gemini finds when the detector found nothing (POST /hauls/identify). */
+const geminiFound = [
+  { id: 'g1', label: 'banana', confidence: 0.5, box: { x: 0.1, y: 0.2, w: 0.3, h: 0.4 } },
+]
+
+function stubApi({ failLookup = false, share = false, gemini = [] } = {}) {
   const fetchMock = vi.fn(async (url, options) => {
+    if (url.endsWith('/hauls/identify')) {
+      return gemini ? Response.json({ detections: gemini }) : new Response('{}', { status: 503 })
+    }
     if (url.endsWith('/training/settings')) return Response.json({ share, photoCount: 0 })
     if (url.endsWith('/training/photos')) return Response.json({ id: 'p1' }, { status: 201 })
     if (url.endsWith('/hauls')) {
@@ -143,31 +151,98 @@ describe('Add loose items', () => {
         source: 'detector',
         purchasedOn: TODAY,
         note: '2 from haul photo',
+        quantity: 2,
+        unit: 'count',
       },
     ])
   })
 
-  it('says so when nothing was found, without calling the API', async () => {
-    detector.detectFile.mockImplementation(async (file) => ({ photo: file, detections: [] }))
+  it('detector results never go to Gemini', async () => {
     const fetchMock = stubApi()
     await uploadPhoto(userEvent.setup())
 
-    expect(await screen.findByText(/didn't spot any loose items/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Add 0 items to pantry' })).toBeDisabled()
-    expect(bodyOf(fetchMock, '/hauls')).toBeUndefined()
+    expect(await screen.findByText('Found 2 items without a UPC')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/hauls/identify'))).toBe(false)
   })
 
-  it('explains when the detector model is not set up', async () => {
-    detector.detectFile.mockImplementation(async (file) => ({
-      photo: file,
-      detections: [],
-      error: new detector.DetectorUnavailable('no model'),
-    }))
-    stubApi()
-    await uploadPhoto(userEvent.setup())
+  describe('when the detector finds nothing', () => {
+    beforeEach(() => {
+      detector.detectFile.mockImplementation(async (file) => ({ photo: file, detections: [] }))
+    })
 
-    expect(await screen.findByRole('alert')).toHaveTextContent("detector isn't set up")
-    expect(screen.getByRole('button', { name: 'Add 0 items to pantry' })).toBeDisabled()
+    it('asks Gemini and shows what it found to check', async () => {
+      const fetchMock = stubApi({ gemini: geminiFound })
+      await uploadPhoto(userEvent.setup())
+
+      expect(await screen.findByText('Found 2 items without a UPC')).toBeInTheDocument()
+      expect(screen.getByText(/Gemini suggested these/)).toBeInTheDocument()
+      const call = fetchMock.mock.calls.find(([url]) => url.endsWith('/hauls/identify'))
+      expect(call[1].body.get('image')).toBeInstanceOf(File)
+      // Gemini's boxes are looked up like the detector's, and named without a score.
+      expect(labelsSent(fetchMock)).toEqual(['banana'])
+      expect(screen.queryByText('banana 0.50')).not.toBeInTheDocument()
+    })
+
+    it('shares what Gemini found for training, as foods the detector missed', async () => {
+      const user = userEvent.setup()
+      const fetchMock = stubApi({ share: true, gemini: geminiFound })
+      await uploadPhoto(user)
+      await screen.findByText('Found 2 items without a UPC')
+
+      await user.click(screen.getByRole('button', { name: 'Add 2 items to pantry' }))
+
+      await screen.findByRole('heading', { name: 'Pantry' })
+      await waitFor(() => expect(trainingForm(fetchMock)).toBeDefined())
+      const form = trainingForm(fetchMock)
+      expect(JSON.parse(form.get('labels'))).toEqual([
+        { label: 'banana', x: 0.1, y: 0.2, w: expect.closeTo(0.3), h: expect.closeTo(0.4) },
+      ])
+      // The detector's own list is empty: these are exactly the photos it needs to learn from.
+      expect(JSON.parse(form.get('detected'))).toEqual([])
+    })
+
+    it('says so when Gemini finds nothing either', async () => {
+      const fetchMock = stubApi({ gemini: [] })
+      await uploadPhoto(userEvent.setup())
+
+      expect(await screen.findByText(/didn't spot any loose items/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Add 0 items to pantry' })).toBeDisabled()
+      expect(bodyOf(fetchMock, '/hauls')).toBeUndefined()
+    })
+
+    it('says so when Gemini is not available', async () => {
+      stubApi({ gemini: null })
+      await uploadPhoto(userEvent.setup())
+
+      expect(await screen.findByText(/didn't spot any loose items/)).toBeInTheDocument()
+      expect(screen.queryByText(/Gemini suggested/)).not.toBeInTheDocument()
+    })
+
+    it('asks Gemini when the detector is not set up, and explains if that fails too', async () => {
+      detector.detectFile.mockImplementation(async (file) => ({
+        photo: file,
+        detections: [],
+        error: new detector.DetectorUnavailable('no model'),
+      }))
+      stubApi({ gemini: null })
+      await uploadPhoto(userEvent.setup())
+
+      expect(await screen.findByRole('alert')).toHaveTextContent("detector isn't set up")
+      expect(screen.getByRole('button', { name: 'Add 0 items to pantry' })).toBeDisabled()
+    })
+
+    it('uses what Gemini found when the detector is not set up', async () => {
+      detector.detectFile.mockImplementation(async (file) => ({
+        photo: file,
+        detections: [],
+        error: new detector.DetectorUnavailable('no model'),
+      }))
+      stubApi({ gemini: geminiFound })
+      await uploadPhoto(userEvent.setup())
+
+      expect(await screen.findByText('Found 2 items without a UPC')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
   })
 
   it('offers Try again when the best-before lookup fails', async () => {

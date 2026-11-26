@@ -240,6 +240,28 @@ class HaulResult(ApiModel):
     items: list[HaulItem]
 
 
+class HaulBox(ApiModel):
+    """Where a food is in the photo, as fractions of its width and height (top-left corner)."""
+
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+class HaulVisionDetection(ApiModel):
+    """One food Gemini found in a haul photo, shaped like the browser detector's detections."""
+
+    id: str
+    label: str
+    confidence: float
+    box: HaulBox
+
+
+class HaulVisionResult(ApiModel):
+    detections: list[HaulVisionDetection]
+
+
 Fraction = Annotated[float, Field(ge=0, le=1)]
 Size = Annotated[float, Field(gt=0, le=1)]
 

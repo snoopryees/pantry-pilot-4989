@@ -2,7 +2,9 @@
 
 Receipts print short, upper-case names. When a code finds no product (weighed in-store items,
 products missing from Open Food Facts), the name is all there is. One LLM call decodes a whole
-receipt's names: a plain item name, where it's kept, and whether it's food at all.
+receipt's names: a plain item name, where it's kept, whether it's food at all, and how much of
+it a shopper usually buys (the pantry's "how much is left" when the receipt and Open Food Facts
+don't say).
 
 Only the names go to the LLM, never codes or prices, and each goes through strip_sensitive first.
 A name the LLM can't decode, or any failure, comes back as None: the Review receipt screen then
@@ -15,7 +17,7 @@ from pydantic import BaseModel, ValidationError, field_validator
 
 from app.llm.json_reply import parse_json_object
 from app.llm.router import get_llm
-from app.models import Storage
+from app.models import Storage, Unit
 from app.services.privacy import strip_sensitive
 
 log = logging.getLogger(__name__)
@@ -36,15 +38,31 @@ false for anything that isn't food or drink for people: pet food and treats aren
 not food still gets a plain name ("shopping bag", "toothpaste"). If you can't tell what a name
 is, set "name" to null and "food" to true rather than guessing.
 
+Also give how much of it one line usually is in a Canadian grocery store, as "q" (a number) and
+"u": "g" for solid food, "ml" for drinks and liquids, "count" for things counted one by one.
+Use the size in the name when there is one ("MILK 2% 4L" -> 4000 ml). Otherwise use the usual
+package: "GV WHEAT BRD" -> 675 g, "LG EGGS 12" -> 12 count, "LAYS BBQ" -> 235 g. Produce sold
+by the piece is one piece ("CANTALOUPE" -> 1 count); produce sold by weight whose weight isn't
+on the line is the usual amount bought ("BANANAS" -> 1000 g). Set "q" and "u" to null when you
+can't tell.
+
 {names}
 
-Reply with only compact JSON: {{"items":[{{"n":1,"name":"...","storage":"pantry","food":true}}]}}"""
+Reply with only compact JSON:
+{{"items":[{{"n":1,"name":"...","storage":"pantry","food":true,"q":675,"u":"g"}}]}}"""
+
+
+# The most a guessed amount can be: past these it's a misread, not a package (a 50 kg sack of
+# rice is the biggest thing a grocery store sells by the line).
+_MOST: dict[str, float] = {"g": 50_000, "ml": 50_000, "count": 200}
 
 
 class DecodedName(BaseModel):
     name: str
     storage: Storage
     food: bool
+    # How much one line usually is, guessed from the name: (675, "g"). None when not known.
+    amount: tuple[float, Unit] | None = None
 
 
 class _Reply(BaseModel):
@@ -52,6 +70,30 @@ class _Reply(BaseModel):
     name: str | None = None
     storage: Storage = "pantry"
     food: bool = True
+    q: float | None = None
+    u: str | None = None
+
+    @property
+    def amount(self) -> tuple[float, Unit] | None:
+        """The guessed amount, or None when it's missing, in another unit or not believable."""
+        unit = (self.u or "").strip().lower()
+        if self.q is None or unit not in _MOST or not 0 < self.q <= _MOST[unit]:
+            return None
+        return (round(self.q), unit) if self.q >= 1 else None
+
+    @field_validator("q", mode="before")
+    @classmethod
+    def _unreadable_amount(cls, value):
+        # A bad amount ("about 2", a list) loses the amount, never the name with it.
+        try:
+            return None if value is None else float(value)
+        except (TypeError, ValueError):
+            return None
+
+    @field_validator("u", mode="before")
+    @classmethod
+    def _unit_text(cls, value):
+        return value if isinstance(value, str) else None
 
     @field_validator("storage", mode="before")
     @classmethod
@@ -96,7 +138,9 @@ async def decode_names(names: list[str]) -> list[DecodedName | None]:
             r = decoded.get(i)
             found = r and r.name and r.name.strip()
             if found:
-                _cache[name] = DecodedName(name=r.name.strip(), storage=r.storage, food=r.food)
+                _cache[name] = DecodedName(
+                    name=r.name.strip(), storage=r.storage, food=r.food, amount=r.amount
+                )
             else:
                 # Not named: the user names it on Review. "Not food" without a name doesn't
                 # count, because gpt-oss answers "food": false for food it can't place (NDO MED

@@ -17,18 +17,19 @@ from sqlalchemy.orm import Session
 
 from app.db import PantryItemRow, ReceiptScanRow, SessionLocal
 
-# name, storage, days until best-before, note, source, upc. In a note, {-N} is the date N days
-# ago and {+N} the date N days ahead, so the notes match the dates whenever the pantry is seeded
-# (a fixed "bought Oct 18" on spinach with 1 day left looked wrong a month later).
+# name, storage, days until best-before, note, source, upc, (how much is left, unit). In a note,
+# {-N} is the date N days ago and {+N} the date N days ahead, so the notes match the dates whenever
+# the pantry is seeded (a fixed "bought Oct 18" on spinach with 1 day left looked wrong a month
+# later).
 DEMO_ITEMS = [
-    ("Spinach, bagged", "fridge", 1, "bought {-4}", "upc", "0681131234567"),
-    ("Chicken thighs", "fridge", 2, "package date {+2}", "manual", None),
-    ("Milk 2%, 4 L", "fridge", 4, "opened {-3}", "upc", "0055872004004"),
-    ("Tomatoes", "pantry", 5, "from haul photo", "detector", None),
-    ("Bananas", "pantry", 4, "PLU 4011", "plu", None),
-    ("Greek yogurt", "fridge", 6, "bought {-3}", "upc", "0068700011122"),
-    ("Frozen peas", "freezer", 180, "bought {-3}", "upc", "0059000012345"),
-    ("Penne pasta", "pantry", 365, "bought {-3}", "upc", "0064200116435"),
+    ("Spinach, bagged", "fridge", 1, "bought {-4}", "upc", "0681131234567", (312, "g")),
+    ("Chicken thighs", "fridge", 2, "package date {+2}", "manual", None, (1200, "g")),
+    ("Milk 2%, 4 L", "fridge", 4, "opened {-3}", "upc", "0055872004004", (3000, "ml")),
+    ("Tomatoes", "pantry", 5, "from haul photo", "detector", None, (4, "count")),
+    ("Bananas", "pantry", 4, "PLU 4011", "plu", None, (6, "count")),
+    ("Greek yogurt", "fridge", 6, "bought {-3}", "upc", "0068700011122", (750, "g")),
+    ("Frozen peas", "freezer", 180, "bought {-3}", "upc", "0059000012345", (750, "g")),
+    ("Penne pasta", "pantry", 365, "bought {-3}", "upc", "0064200116435", (900, "g")),
 ]
 _DAYS_FROM_TODAY = re.compile(r"\{([+-]\d+)\}")
 
@@ -66,8 +67,10 @@ def seed(session: Session, user_id: str) -> int:
             note=_note(note, today),
             source=source,
             upc=upc,
+            quantity=amount[0],
+            unit=amount[1],
         )
-        for name, storage, days, note, source, upc in DEMO_ITEMS
+        for name, storage, days, note, source, upc, amount in DEMO_ITEMS
     )
     session.commit()
     return len(DEMO_ITEMS)

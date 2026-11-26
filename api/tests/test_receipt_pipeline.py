@@ -32,12 +32,15 @@ def asked(monkeypatch) -> list[list[str]]:
     """Fake Open Food Facts and the decoder; returns the names each decode call was given."""
     calls: list[list[str]] = []
 
-    def food(name: str, storage: str = "pantry") -> DecodedName:
-        return DecodedName(name=name, storage=storage, food=True)
+    def food(name: str, storage: str = "pantry", amount=None) -> DecodedName:
+        return DecodedName(name=name, storage=storage, food=True, amount=amount)
 
     plain = {
         "DL HOMO MILK — 3.25% homogenized milk": food("homogenized milk", "fridge"),
         "GV WHEAT BRD — 100% Whole Wheat Bread": food("whole wheat bread"),
+        "GV WHEAT BRD — Whole Wheat Bread": food("whole wheat bread", amount=(600, "g")),
+        "POTATO RUSSE": food("russet potatoes", amount=(2270, "g")),
+        "CANTALOUPE": food("cantaloupe", "fridge", amount=(1, "count")),
         "CHKN THIGHS — Chicken thighs": food("chicken thighs", "fridge"),
         "VIENNA SAUS": food("vienna sausages"),
         "BANANAS": food("bananas"),
@@ -204,7 +207,21 @@ def test_a_weighed_line_gives_the_amount_bought(asked):
     potatoes = by_name(receipt)["Russet potatoes"]
     assert (potatoes.quantity, potatoes.unit) == (1005, "g")
     bread = by_name(receipt)["Whole wheat bread"]
-    assert (bread.quantity, bread.unit) == (None, None)  # not weighed: not tracked
+    assert (bread.quantity, bread.unit) == (None, None)  # not weighed, and no size or guess
+
+
+def test_the_guessed_amount_fills_in_when_nothing_else_says(asked):
+    receipt = build(
+        [
+            ReadLine("CANTALOUPE", "000000040490", "3.97"),  # a PLU sold by the piece
+            ReadLine("POTATO RUSSE", "000000040720", "2.15", "1.005 kg", "2.14"),
+        ]
+    )
+    melon = by_name(receipt)["Cantaloupe"]
+    assert (melon.quantity, melon.unit) == (1, "count")
+    # The printed weight beats the guess.
+    potatoes = by_name(receipt)["Russet potatoes"]
+    assert (potatoes.quantity, potatoes.unit) == (1005, "g")
 
 
 @pytest.mark.parametrize(
@@ -249,6 +266,7 @@ def test_a_packaged_product_gets_its_size_as_the_amount(asked, monkeypatch):
 
     monkeypatch.setattr(receipt_pipeline, "lookup_upc", lookup)
     (bread,) = build([ReadLine("GV WHEAT BRD", "627735266060", "2.48")]).matched
+    # Open Food Facts' size beats the decoder's guess (600 g).
     assert (bread.quantity, bread.unit) == (675, "g")
 
 
