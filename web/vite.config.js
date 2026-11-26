@@ -78,7 +78,9 @@ export default defineConfig(({ mode }) => ({
   server: {
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        // 127.0.0.1, not localhost: Windows tries IPv6 (::1) first for localhost, so another
+        // server on [::]:8000 would answer instead of the API, which listens on 127.0.0.1.
+        target: 'http://127.0.0.1:8000',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
@@ -87,7 +89,9 @@ export default defineConfig(({ mode }) => ({
   preview: {
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        // 127.0.0.1, not localhost: Windows tries IPv6 (::1) first for localhost, so another
+        // server on [::]:8000 would answer instead of the API, which listens on 127.0.0.1.
+        target: 'http://127.0.0.1:8000',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
