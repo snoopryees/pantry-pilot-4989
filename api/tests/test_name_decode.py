@@ -111,3 +111,27 @@ def test_repeated_names_are_asked_once(monkeypatch):
 
 def test_no_names_means_no_llm_call():
     assert decode([]) == []  # the autouse no_real_llm fixture would raise if it were called
+
+
+def test_reads_the_usual_amount_for_each_name(monkeypatch):
+    use(
+        monkeypatch,
+        '{"items":['
+        '{"n":1,"name":"whole wheat bread","storage":"pantry","q":675,"u":"g"},'
+        '{"n":2,"name":"milk","storage":"fridge","q":"4000","u":"ML"},'
+        '{"n":3,"name":"eggs","storage":"fridge","q":12,"u":"count"},'
+        '{"n":4,"name":"chips","storage":"pantry","q":"a bag","u":"g"},'
+        '{"n":5,"name":"rice","storage":"pantry","q":900000,"u":"g"},'
+        '{"n":6,"name":"cheese","storage":"fridge","q":400,"u":"lb"},'
+        '{"n":7,"name":"salt","storage":"pantry"}]}',
+    )
+    amounts = [d.amount for d in decode(["BRD", "MILK 4L", "EGGS", "CHIPS", "RICE", "CHS", "SALT"])]
+    assert amounts == [
+        (675, "g"),
+        (4000, "ml"),
+        (12, "count"),
+        None,  # not a number: the name is still kept
+        None,  # 900 kg is a misread, not a package
+        None,  # not a unit the pantry tracks
+        None,  # not given
+    ]

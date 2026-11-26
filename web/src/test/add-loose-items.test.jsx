@@ -151,6 +151,8 @@ describe('Add loose items', () => {
         source: 'detector',
         purchasedOn: TODAY,
         note: '2 from haul photo',
+        quantity: 2,
+        unit: 'count',
       },
     ])
   })

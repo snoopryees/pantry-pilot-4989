@@ -335,6 +335,9 @@ export default function AddLooseItems() {
           bestBefore: item.bestBefore,
           source: 'detector',
           purchasedOn: new Date(),
+          // One box is one piece, so the photo's count starts "how much is left".
+          quantity: item.count,
+          unit: 'count',
           note: item.count > 1 ? `${item.count} from haul photo` : 'from haul photo',
         })),
       )

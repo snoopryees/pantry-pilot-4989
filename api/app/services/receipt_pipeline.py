@@ -297,10 +297,14 @@ async def build_receipt(
         best_before = estimate_best_before(bought, storage, name=name, categories=categories)
         if review is None and best_before - today <= SPOILS_WITHIN:
             review, note = "date", SPOILS_FAST
-        # The weight printed on a weighed line, else the package size of a known product.
+        # The weight printed on a weighed line, else the package size of a known product, else
+        # the LLM's usual amount for the name (Open Food Facts has no size for about half of
+        # the products it knows), so "how much is left" starts filled in.
         grams = weighed_grams(line)
         size = (product or {}).get("quantity")
         amount = (grams, "g") if grams is not None else package_amount(size)
+        if amount is None and guess is not None:
+            amount = guess.amount
         receipt_line = ReceiptLine(
             id=f"r{i}",
             name=name[:1].upper() + name[1:],
