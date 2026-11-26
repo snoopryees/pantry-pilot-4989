@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemma-4-26b-a4b-it"
+    gemini_model: str = "gemini-3.5-flash"
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
     ollama_base_url: str = "http://localhost:11434"

@@ -89,7 +89,7 @@ Settings live in `api/.env`, and [.env.example](.env.example) is the template. I
 
 | Variable | What it's for | Change it when |
 |---|---|---|
-| `GEMINI_API_KEY` | First-choice LLM, Gemma 4 26B by default. [Get a free key](https://aistudio.google.com/apikey) | You're working on the meal planner |
+| `GEMINI_API_KEY` | First-choice LLM, Gemini 3.5 Flash by default. [Get a free key](https://aistudio.google.com/apikey) | You're working on the meal planner |
 | `GROQ_API_KEY` | Second-choice LLM. [Get a free key](https://console.groq.com/keys) | You're working on the meal planner |
 | `GEMINI_MODEL`, `GROQ_MODEL` | Which model each provider uses | You want to try a different model |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | The local LLM, used last | Ollama runs somewhere unusual, or you pulled a different model |

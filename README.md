@@ -67,7 +67,7 @@ flowchart LR
     P["GET /pantry"]
     M["GET /plan"]
     G["LangGraph agent<br/>planner → critic"]
-    LLM["LLM router<br/>Gemma 4 → Groq → Ollama"]
+    LLM["LLM router<br/>Gemini 3.5 Flash → Groq → Ollama"]
     S["Services<br/>Open Food Facts · FoodKeeper · privacy"]
   end
 
@@ -101,7 +101,7 @@ flowchart LR
 4. The user swipes through the suggestions, keeping or skipping each (a skipped meal is replaced by an alternative). When a meal is cooked, the **Cook** sheet takes what it used out of the pantry.
 5. The user logs leftover items as *used* or *tossed* in the **Check-in** sheet. *(Planned: those logs trigger a replan, and "tossed" logs shorten that household's future expiry estimates.)*
 
-**The LLM router** tries Gemma 4 26B (through the Gemini API) first, then Groq, then a local Ollama model. Without API keys it only uses Ollama, so development and tests use no API quota.
+**The LLM router** tries Gemini 3.5 Flash (through the Gemini API) first, then Groq, then a local Ollama model. Without API keys it only uses Ollama, so development and tests use no API quota.
 
 ---
 
@@ -127,7 +127,7 @@ The screens, login, pantry, receipt scanning and meal planner work, and the app 
 | Food preferences (first sign-in prompt + settings) | ✅ Allergies, diets and cuisines saved per user. Allergies and diets are hard rules for the critic, cuisines a hint for the planner | `api/app/routers/me.py`, `web/src/screens/Onboarding.jsx`, `web/src/screens/PersonEditor.jsx` |
 | Edit pantry food | ✅ Tap an item on the Pantry tab to change its best-before date or how much is left (grams, mL or a count). Use and Add change the amount by a set step (100 g, 250 mL, 1 by default); saving with none left takes it out as used | `web/src/components/EditItemSheet.jsx`, `web/src/lib/amount.js`, `api/app/routers/pantry.py` |
 | Profile tab and household members | ✅ A Profile tab lists you and the other people you cook for, each with their own allergies, diets and cuisines. Every meal plan keeps to everyone's allergies and diets, and leans toward everyone's cuisines. The tab also holds which meals to plan on which days (breakfast, lunch and dinner for each weekday; dinner every day by default), the shopping trip settings, "Notify me" and sign out. Changing someone's rules or the trip forgets the saved meal plan, so Meals asks for a new one | `web/src/screens/Profile.jsx`, `web/src/screens/PersonEditor.jsx`, `web/src/components/ShoppingTrip.jsx`, `web/src/components/MealSchedule.jsx`, `api/app/routers/me.py` |
-| LLM router (Gemma 4 → Groq → Ollama) | ✅ Used by the planner and receipt name decoding, in each provider's JSON mode; slightly broken JSON is repaired. Response caching isn't built yet | `api/app/llm/router.py`, `api/app/llm/json_reply.py` |
+| LLM router (Gemini 3.5 Flash → Groq → Ollama) | ✅ Used by the planner and receipt name decoding, in each provider's JSON mode; slightly broken JSON is repaired. Response caching isn't built yet | `api/app/llm/router.py`, `api/app/llm/json_reply.py` |
 | FoodKeeper expiry estimates | ✅ Uses the USDA data, including freeze suggestions and after-thawing dates. Learning from "tossed" logs isn't built yet | `api/app/services/foodkeeper.py`, `api/data/foodkeeper.json` |
 | `/receipts` | ✅ Crops the photo along the user's four corners, reads it with the receipt reader (locally, or on the Hugging Face Space), then Open Food Facts, LLM name decoding and FoodKeeper. Runs in the background (`/receipts/scans`), with a banner and a "receipt ready" push. Without a reader it returns a sample receipt that can't be saved | `api/app/routers/receipts.py`, `api/app/services/receipt_pipeline.py`, `web/src/components/CropReceipt.jsx`, `web/src/lib/receiptScan.js` |
 | Pantry database and `/pantry` endpoints | ✅ Working on the team's Supabase Postgres (Alembic migrations, RLS on). Add, edit, freeze, thaw, refreeze and used/tossed logs. Home, Pantry and Check-in share one cached pantry | `api/app/db.py`, `api/app/routers/pantry.py`, `web/src/lib/usePantry.js` |
@@ -530,7 +530,7 @@ Then the graph:
 `run_planner(pantry, restrictions, cuisines)` is what `/plan` calls. It leaves out food past its best-before date. `restrictions` (allergies, custom allergies and diets, from `restrictions_for`) are hard rules; `cuisines` are only a hint.
 
 ### The LLM router ([app/llm/router.py](api/app/llm/router.py))
-`get_llm()` returns a chat model that tries **Gemini (Gemma 4 26B) → Groq → Ollama** in order and falls back to the next one on errors such as rate limits. A provider is skipped when its key in `.env` is empty, or for every cloud provider when `LLM_LOCAL_ONLY=true`. Use it like any LangChain model:
+`get_llm()` returns a chat model that tries **Gemini (Gemini 3.5 Flash) → Groq → Ollama** in order and falls back to the next one on errors such as rate limits. A provider is skipped when its key in `.env` is empty, or for every cloud provider when `LLM_LOCAL_ONLY=true`. Use it like any LangChain model:
 ```python
 from app.llm.router import get_llm
 reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
@@ -547,7 +547,7 @@ reply = get_llm().invoke("Decode this receipt abbreviation: GV WHL MLK 4L")
 ### Settings (`api/.env`)
 | Variable | Meaning |
 |---|---|
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Google AI Studio key and model, Gemma 4 26B by default (first choice) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Google AI Studio key and model, Gemini 3.5 Flash by default (first choice). `gemma-4-26b-a4b-it` also works |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Groq key and model (second choice) |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Local Ollama (last resort, always available) |
 | `LLM_LOCAL_ONLY` | `true` = never call cloud providers |

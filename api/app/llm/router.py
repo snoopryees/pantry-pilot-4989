@@ -1,4 +1,4 @@
-"""LLM router: Gemini (Gemma 4 26B by default) first, then Groq, then local Ollama.
+"""LLM router: Gemini (Gemini 3.5 Flash by default) first, then Groq, then local Ollama.
 
 Cloud providers are skipped when their key is missing or LLM_LOCAL_ONLY=true, so development and
 tests use no API quota. Every caller asks for a JSON object (the meal planner, receipt name
@@ -15,7 +15,7 @@ from app.config import get_settings
 # left without a limit because a cold model can legitimately take a while to load.
 CLOUD_TIMEOUT = 40
 
-# Output tokens a cloud reply may use. Gemma 4 and gpt-oss spend part of this on hidden reasoning,
+# Output tokens a cloud reply may use. Gemini and gpt-oss spend part of this on hidden reasoning,
 # and a week's plan is a few thousand characters of JSON, so the providers' defaults cut it off
 # mid-reply (finish_reason "length") and the planner sees unfinished JSON.
 MAX_OUTPUT_TOKENS = 8192
@@ -71,7 +71,7 @@ def get_llm(fast: bool = False) -> BaseChatModel:
     """Return a chat model that falls back down the provider list on errors (e.g. rate limits).
 
     fast=True tries Groq first: quicker for short jobs a user is waiting on (receipt name
-    decoding), where Gemma 4's reasoning adds seconds without helping.
+    decoding), where Gemini's reasoning adds seconds without helping.
 
     TODO: add response caching and request batching (proposal: free-tier rate limits).
     """

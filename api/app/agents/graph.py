@@ -738,7 +738,7 @@ def planner(state: PlanState) -> PlanState:
     log.info("planner attempt %d: LLM replied in %.1fs", revisions, _since(started))
 
     try:
-        # .text joins the text blocks and skips Gemma's reasoning ("thinking") blocks.
+        # .text joins the text blocks and skips any reasoning ("thinking") blocks.
         draft = DraftPlan.model_validate(parse_json_object(reply.text))
     except (ValueError, ValidationError) as err:
         # Bad JSON or the wrong shape: hand back what we have so the critic sends it round again,
