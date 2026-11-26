@@ -142,8 +142,9 @@ export default function AddLooseItems() {
   const uploadInput = useRef(null)
   const [hasCamera] = useState(cameraSupported)
   const [checking, setChecking] = useState(false)
-  // { photo (object URL), blob, detections (the detector's own), error } once a photo is
-  // taken; null while on the camera.
+  // { photo (object URL), blob, detections (the detector's own), error, gemini } once a photo
+  // is taken; null while on the camera. gemini is how the fallback went when the detector found
+  // nothing: 'asking', 'found', 'none' or 'failed' (null when it wasn't needed).
   const [shot, setShot] = useState(null)
   // The boxes after the user's fixes: { id, label (null until a drawn box gets one), confidence,
   // alternatives, fixed (the user chose the label), box }.
@@ -202,7 +203,16 @@ export default function AddLooseItems() {
       alternatives: d.alternatives ?? [],
       fixed: false,
     }))
-    setShot({ photo: URL.createObjectURL(photo), blob: photo, detections, hints, error })
+    // Nothing found on the phone (or no detector on it): Gemini has a look instead.
+    const ask = detections.length === 0 && (!error || error instanceof DetectorUnavailable)
+    setShot({
+      photo: URL.createObjectURL(photo),
+      blob: photo,
+      detections,
+      hints,
+      error,
+      gemini: ask ? 'asking' : null,
+    })
     // A small copy of the photo's pixels, for estimating a box where the user taps.
     pixels.current = null
     photoPixels(photo).then((read) => {
@@ -215,8 +225,27 @@ export default function AddLooseItems() {
     setRemoved(new Set())
     setFailed(false)
     setChecking(false)
-    if (error) setItems([])
+    if (ask) askGemini(photo)
+    else if (error) setItems([])
     else lookUp(start)
+  }
+
+  /** The fallback: the photo goes to Gemini, and its boxes start the editor like the detector's. */
+  async function askGemini(photo) {
+    setItems(null)
+    setLookupFailed(false)
+    try {
+      const found = await api.identifyHaul(photo)
+      if (shown.current !== photo) return // retaken meanwhile
+      const start = found.map((d) => ({ ...d, fixed: false, suggested: true }))
+      setBoxes(start)
+      setShot((current) => ({ ...current, gemini: found.length > 0 ? 'found' : 'none' }))
+      lookUp(start)
+    } catch {
+      if (shown.current !== photo) return
+      setShot((current) => ({ ...current, gemini: 'failed' }))
+      setItems([])
+    }
   }
 
   // Fixing what the detector found. Names change the pantry rows, so they're looked up again;
@@ -331,6 +360,10 @@ export default function AddLooseItems() {
 
   let body
   if (shot) {
+    const asking = shot.gemini === 'asking'
+    // The detector's problem only matters when Gemini didn't find anything either.
+    const detectorError = shot.error && shot.gemini !== 'found'
+
     body = (
       <>
         <HaulPhotoEditor
@@ -364,7 +397,19 @@ export default function AddLooseItems() {
           </p>
         )}
 
-        {shot.error && (
+        {asking && (
+          <p role="status" className="mt-4 text-sm text-ink-muted">
+            The detector didn&apos;t spot any food, so Gemini is looking at the photo…
+          </p>
+        )}
+
+        {shot.gemini === 'found' && (
+          <p role="note" className="mt-4 text-sm text-ink-muted">
+            Gemini suggested these. Check each name before you add them.
+          </p>
+        )}
+
+        {detectorError && !asking && (
           <p role="alert" className="mt-4 text-sm text-ink-muted">
             {shot.error instanceof DetectorUnavailable
               ? "The grocery detector isn't set up on this device yet, so nothing was found."
@@ -375,19 +420,19 @@ export default function AddLooseItems() {
         {lookupFailed && (
           <div role="alert" className="mt-4 flex flex-col gap-2 text-sm text-urgent-fg">
             <p>We couldn&apos;t look up best-before dates. Check your connection.</p>
-            <Button variant="secondary" onClick={() => lookUp(shot.detections)}>
+            <Button variant="secondary" onClick={() => lookUp(boxes)}>
               Try again
             </Button>
           </div>
         )}
 
-        {!shot.error && !lookupFailed && items === null && (
+        {!detectorError && !asking && !lookupFailed && items === null && (
           <p role="status" className="mt-4 text-sm text-ink-muted">
             Looking up best-before dates…
           </p>
         )}
 
-        {!shot.error && items?.length === 0 && (
+        {!detectorError && !asking && items?.length === 0 && (
           <p className="mt-4 text-sm text-ink-muted">
             We didn&apos;t spot any loose items. Try a photo from straight above, in good light,
             with the food spread out.

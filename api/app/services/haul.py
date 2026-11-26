@@ -1,8 +1,9 @@
 """Haul photos: what the grocery detector found -> loose items (produce, weighed meat).
 
-The detector runs in the browser (web/src/lib/detector.js), so the photo never leaves the phone.
+The detector runs in the browser (web/src/lib/detector.js), so the photo stays on the phone.
 The web app sends only the labels it found, and this turns them into pantry names, storage and
-FoodKeeper best-before estimates.
+FoodKeeper best-before estimates. When the detector finds nothing, the photo goes to Gemini
+instead (haul_vision.py), and its labels come back here the same way.
 """
 
 from collections.abc import Iterable
