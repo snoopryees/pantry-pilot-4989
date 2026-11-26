@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { detect } from './detector'
+import { smoothDetections } from './smoothDetections'
 
 const FRAME_MS = 125 // at most 8 detections a second, so phones don't heat up
 const HIDDEN_MS = 500 // how often to check whether the tab is visible again
@@ -9,11 +10,13 @@ export const cameraSupported = () => Boolean(navigator.mediaDevices?.getUserMedi
 /**
  * The back camera (any camera on a laptop) in a <video>, while `active`.
  * status: 'starting' | 'live' | 'denied' (the user blocked it) | 'error' (no camera, in use, …)
+ * size: the video's { w, h } in pixels once it's live, else null.
  * Starting again after 'denied' or 'error' needs a remount (a new `key`).
  */
 export function useCamera(active) {
   const videoRef = useRef(null)
   const [status, setStatus] = useState('starting')
+  const [size, setSize] = useState(null)
 
   useEffect(() => {
     if (!active) return
@@ -32,7 +35,11 @@ export function useCamera(active) {
         const video = videoRef.current
         video.srcObject = stream
         await video.play()
-        if (!signal.aborted) setStatus('live')
+        if (signal.aborted) return
+        if (video.videoWidth && video.videoHeight) {
+          setSize({ w: video.videoWidth, h: video.videoHeight })
+        }
+        setStatus('live')
       })
       .catch((err) => {
         if (!signal.aborted) setStatus(err?.name === 'NotAllowedError' ? 'denied' : 'error')
@@ -40,14 +47,17 @@ export function useCamera(active) {
     return () => {
       closed.abort()
       setStatus('starting')
+      setSize(null)
     }
   }, [active])
 
-  return { videoRef, status }
+  return { videoRef, status, size }
 }
 
 /**
  * Run the detector on the video over and over while `running`, pausing while the tab is hidden.
+ * It looks at the square in the middle of the frame (the screen shows it as a guide), and
+ * smooths the boxes from frame to frame so they don't flicker (smoothDetections).
  * detector: 'loading' | 'ready' | 'unavailable' (no model, or it can't run on this device)
  */
 export function useLiveDetections(videoRef, running) {
@@ -69,9 +79,9 @@ export function useLiveDetections(videoRef, running) {
           continue
         }
         try {
-          const found = await detect(video)
+          const found = await detect(video, { square: true })
           if (signal.aborted) return
-          setDetections(found)
+          setDetections((shown) => smoothDetections(shown, found))
           setDetector('ready')
         } catch {
           if (!signal.aborted) setDetector('unavailable')

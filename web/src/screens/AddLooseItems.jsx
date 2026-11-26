@@ -14,6 +14,7 @@ import { estimateBox, photoPixels } from '../lib/estimateBox'
 import { foodName } from '../lib/foodCandidates'
 import { shareTrainingPhoto } from '../lib/trainingPhoto'
 import { setPantryItems } from '../lib/usePantry'
+import { squareRegion } from '../lib/yolo'
 
 const pct = (fraction) => `${fraction * 100}%`
 const plural = (n, one, many) => (n === 1 ? one : many)
@@ -76,9 +77,28 @@ const DETECTOR_BADGE = {
   unavailable: "Detector isn't set up. You can still take a photo.",
 }
 
+/**
+ * The square in the middle of the camera frame that the live detector looks at, so the user
+ * keeps the food inside it.
+ */
+function AimGuide({ size }) {
+  const area = squareRegion(size.w, size.h)
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute rounded-md border-2 border-dashed border-white/80"
+      style={{ left: pct(area.x), top: pct(area.y), width: pct(area.w), height: pct(area.h) }}
+    >
+      <span className="absolute top-2 left-1/2 -translate-x-1/2 rounded bg-scan/80 px-2 py-0.5 text-[11px] whitespace-nowrap text-white">
+        Keep the food inside the square
+      </span>
+    </div>
+  )
+}
+
 /** Live camera with boxes drawn as foods are spotted, and a shutter that freezes the frame. */
 function LiveCamera({ onCapture, onPhoto, onUpload }) {
-  const { videoRef, status } = useCamera(true)
+  const { videoRef, status, size } = useCamera(true)
   const { detections, detector } = useLiveDetections(videoRef, status === 'live')
   const [capturing, setCapturing] = useState(false)
 
@@ -107,6 +127,7 @@ function LiveCamera({ onCapture, onPhoto, onUpload }) {
             aria-label="Live camera"
             className="block h-auto min-h-48 w-full"
           />
+          {status === 'live' && size && <AimGuide size={size} />}
           <Boxes detections={detections} />
           {status === 'live' && badge && (
             <span

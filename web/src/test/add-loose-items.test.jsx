@@ -355,6 +355,21 @@ describe('Add loose items', () => {
       expect(stopTrack).toHaveBeenCalled() // the camera is let go once the photo is taken
     })
 
+    it('looks for food in the square in the middle of the frame, shown as a guide', async () => {
+      vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(4)
+      vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(720)
+      vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(1280)
+      stubApi()
+      await openScreen()
+
+      expect(await screen.findByText('Keep the food inside the square')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(detector.detect).toHaveBeenCalledWith(expect.any(HTMLVideoElement), {
+          square: true,
+        }),
+      )
+    })
+
     it('falls back to photos when camera access is blocked', async () => {
       const denied = Object.assign(new Error('denied'), { name: 'NotAllowedError' })
       navigator.mediaDevices.getUserMedia.mockRejectedValue(denied)

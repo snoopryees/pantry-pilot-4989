@@ -8,15 +8,19 @@ labelled haul photos.
 Needs a Roboflow API key in ml/.env as ROBOFLOW_API_KEY=... (gitignored) or set in the terminal.
 Use the key of the team's workspace (Roboflow -> that workspace -> Settings -> API Keys): our own
 project, OWN_PROJECT, is private and is found through the key's workspace, so a key from a
-personal workspace can't see it. Each dataset's latest version lands in
-ml/data/sources/<project>/ in YOLO format (gitignored). Then run merge_datasets.py.
+personal workspace can't see it. Each dataset lands in ml/data/sources/<project>/ in YOLO format
+(gitignored): the version DATASETS pins, else the latest. Then run merge_datasets.py.
 
 Our own photos only download once they're in a version: in Roboflow, add the checked photos to
 the dataset, then Versions -> Generate (no augmentations; resize "fit", never "stretch").
-Photos in the version's Test split are held out of training (see merge_datasets.py).
+Photos in the version's Test split are held out of training (see merge_datasets.py). The
+synthetic photos (grocery_detector/synthetic.py, uploaded with upload_synthetic.py) are another
+project in the same workspace, downloaded when it's there.
 
 To add a Universe dataset, add its workspace and project from the URL
 (universe.roboflow.com/<workspace>/<project>) to DATASETS, and check its licence on that page.
+Look at its version settings there too: pin the newest version without greyscale or other
+preprocessing that changes how the photos look.
 """
 
 import argparse
@@ -31,21 +35,30 @@ import yaml
 ML_DIR = Path(__file__).resolve().parents[1]
 SOURCES_DIR = ML_DIR / "data" / "sources"
 
-# (workspace, project) from each Universe URL. All CC BY 4.0: credit them (ml/README.md).
+# (workspace, project, version) from each Universe URL; version None takes the latest. All CC BY
+# 4.0: credit them (ml/README.md).
 # Not used: aysegul-ceren-koc/grocery-a8xeb is shelf photos of packaged goods (jam, coffee, canned
-# corn and beans), which come in through receipts and would confuse fresh corn and beans.
+# corn and beans), which come in through receipts and would confuse fresh corn and beans; and
+# kanjana-saijan-mk4jj/produce-compilation is frames of one promo video (robot grippers over a
+# conveyor belt), with little variety and neighbouring frames in train and val.
 DATASETS = [
-    ("buatppb", "vegetables-detection-ryup0"),
-    ("wei-tq4ff", "grocery-detection-vud86"),
-    ("kanjana-saijan-mk4jj", "produce-compilation"),
-    ("gnu-e7cmw", "vegetables-eyyop"),
-    ("college-h0vyq", "vegetables-8p9jz"),
+    # v8 is the last version in colour: v9 and v10 turn every photo greyscale, and it's the only
+    # source of lettuce, corn, spinach, mushroom, turnip, okra, peas and grapes.
+    ("buatppb", "vegetables-detection-ryup0", 8),
+    ("wei-tq4ff", "grocery-detection-vud86", None),
+    ("gnu-e7cmw", "vegetables-eyyop", None),
+    ("college-h0vyq", "vegetables-8p9jz", None),
+    # Meat packs photographed from above, our only meat_tray photos. v8 has no augmentation.
+    ("bondi-labs", "supermarket_meat_phase1", 8),
 ]
 
 # The team's own project: haul photos we labelled, and the ones the app shares (ROBOFLOW_PROJECT
 # in api/.env uploads to the same project). None as the workspace = the API key's own workspace.
 OWN_PROJECT = "pantry-pilot-groceries"
-ALL = [*DATASETS, (None, OWN_PROJECT)]
+# Projects in our workspace that are used when they're there: a failure is only a warning.
+SYNTHETIC_PROJECT = "pantry-pilot-synthetic"
+OPTIONAL = {SYNTHETIC_PROJECT}
+ALL = [*DATASETS, (None, OWN_PROJECT, None), (None, SYNTHETIC_PROJECT, None)]
 
 # Roboflow's YOLOv8 export: train/, valid/, test/ (each images/ + labels/) and a data.yaml.
 # YOLO26 reads the same layout.
@@ -107,7 +120,8 @@ def main() -> None:
     except Exception as err:  # noqa: BLE001  never let a traceback print the key
         sys.exit(f"Couldn't sign in to Roboflow: {safe(err)}")
 
-    def latest(workspace: str | None, project_id: str):
+    def latest(workspace: str | None, project_id: str, pinned: int | None = None):
+        """The pinned version of a project, else its latest."""
         try:
             project = rf.workspace(workspace).project(project_id)
         except Exception as err:  # noqa: BLE001
@@ -117,27 +131,35 @@ def main() -> None:
                     "(Roboflow -> that workspace -> Settings -> API Keys)"
                 ) from err
             raise
+        if pinned:
+            return project.version(pinned)
         versions = project.versions()
         if not versions:
             raise RuntimeError("no versions yet. In Roboflow: Versions -> Generate")
         return max(versions, key=lambda v: int(v.version))
 
+    def report_failure(project_id: str, err: BaseException) -> None:
+        if project_id in OPTIONAL:
+            print(f"Skipped {project_id} (optional): {safe(err)}", file=sys.stderr)
+        else:
+            print(f"FAILED {project_id}: {safe(err)}", file=sys.stderr)
+
     if args.versions:
         found = {}
-        for workspace, project_id in ALL:
+        for workspace, project_id, pinned in ALL:
             try:
-                found[project_id] = int(latest(workspace, project_id).version)
+                found[project_id] = int(latest(workspace, project_id, pinned).version)
             except Exception as err:  # noqa: BLE001
-                print(f"FAILED {project_id}: {safe(err)}", file=sys.stderr)
+                report_failure(project_id, err)
                 found[project_id] = None
         print(json.dumps(found))  # last line of output: the notebook reads it
         return
 
     failed = []
-    for workspace, project_id in ALL:
+    for workspace, project_id, pinned in ALL:
         dest = SOURCES_DIR / project_id
         try:
-            version = latest(workspace, project_id)
+            version = latest(workspace, project_id, pinned)
             if downloaded_version(dest) == int(version.version) and not args.force:
                 print(f"OK {project_id}: version {version.version} already downloaded")
                 continue
@@ -147,8 +169,9 @@ def main() -> None:
             shutil.rmtree(dest, ignore_errors=True)
             version.download(EXPORT_FORMAT, location=str(dest), overwrite=True)
         except Exception as err:  # noqa: BLE001  one bad dataset shouldn't stop the rest
-            print(f"FAILED {project_id}: {safe(err)}")
-            failed.append(project_id)
+            report_failure(project_id, err)
+            if project_id not in OPTIONAL:
+                failed.append(project_id)
 
     if failed:
         sys.exit(f"Couldn't download: {', '.join(failed)}")

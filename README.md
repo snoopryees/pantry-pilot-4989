@@ -92,7 +92,7 @@ flowchart LR
 3. Card numbers and store IDs are stripped out before any LLM sees the text.
 4. Each UPC is looked up in **Open Food Facts**. If it isn't found, the LLM decodes the abbreviated name.
 5. **USDA FoodKeeper** shelf-life data turns the purchase date into an estimated best-before date. For fast-spoiling items, the app asks for the package date, which overrides the estimate.
-6. Loose produce and store-weighed meat have no UPC, so the **YOLO26** detector finds them with the camera instead. It runs on the phone (live boxes while you aim, then a still photo), and only the labels it found go to the API, which adds FoodKeeper best-before dates.
+6. Loose produce and store-weighed meat have no UPC, so the **YOLO26** detector finds them with the camera instead. It runs on the phone (live boxes while you aim, inside a square guide; then a still photo, checked whole and as two overlapping squares so small foods are big enough to find), and only the labels it found go to the API, which adds FoodKeeper best-before dates.
 
 **Planning (pantry → meals):**
 1. **Recipes first, in code.** TheMealDB is searched for the food that expires soonest, each recipe is scored, and each meal slot in the user's schedule gets the best recipe that fits it.
@@ -719,6 +719,6 @@ Rough order, following the proposal:
 
 1. **Receipt reader.** The pipeline is wired end to end. Next: label 30 to 50 more real Walmart Canada receipts (especially long ones), retrain, and keep the new weights only if they're clearly better ([plan](ml/receipt_reader/README.md#next-training)).
 2. **Planner.** Recipe-first planning, alternatives and cooking work. Still to do: replanning after a check-in, shorter estimates from "tossed" logs, RecipeNLG, and a supporter key for TheMealDB before any public release.
-3. **Grocery detector.** Train YOLO26n on the merged dataset (`download_datasets.py` → `merge_datasets.py` → `train.py`), add our own haul photos (especially `meat_tray`, which no dataset has), and export it with `export_web.py`. A new class goes in `data.yaml`, `LABELS` in `api/app/services/haul.py` and `web/src/data/haulFoods.js`.
+3. **Grocery detector.** Train YOLO26n on the merged dataset (`download_datasets.py` → `merge_datasets.py` → `train.py`), add our own haul photos (the only photos like the app's: their Test split is `haul_test`, the score that counts) and the synthetic top-down photos (`synthetic.py`), and export it with `export_web.py`. `ml/README.md` has the steps. A new class goes in `data.yaml`, `LABELS` in `api/app/services/haul.py` and `web/src/data/haulFoods.js`.
 4. **Evaluation.** Item precision and recall on held-out receipts are measured (see the status table). Still to do: the share of expiring items each plan uses, and simulated waste with vs. without the agent.
 5. **Stretch goal:** a produce freshness classifier.
