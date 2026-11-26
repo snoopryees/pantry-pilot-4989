@@ -1007,3 +1007,55 @@ describe('finished cooking', () => {
     })
   })
 })
+
+describe('meal photos', () => {
+  async function planAll(user) {
+    renderMeals()
+    await openDeck()
+    await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+    await user.click(await screen.findByRole('button', { name: 'Add Tomato pasta' }))
+    await user.click(await screen.findByRole('button', { name: 'Add Banana pancakes' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    return screen.getByRole('list', { name: "This week's meals" })
+  }
+
+  it("shows each planned meal's photo on its card", async () => {
+    stubPlan(PLAN)
+    const user = userEvent.setup()
+    const list = await planAll(user)
+
+    const curry = within(list).getByRole('button', { name: 'Recipe for Green curry' })
+    expect(
+      curry.querySelector('img[src="https://www.themealdb.com/images/curry.jpg"]'),
+    ).not.toBeNull()
+  })
+
+  it('shows the Pantry Pilot mark when a meal has no photo', async () => {
+    stubPlan(PLAN)
+    const user = userEvent.setup()
+    const list = await planAll(user)
+
+    const pasta = within(list).getByRole('button', { name: 'Recipe for Tomato pasta' })
+    expect(within(pasta).getByTestId('meal-photo-default')).toBeInTheDocument()
+    expect(pasta.querySelector('img[src="/brand/mark.svg"]')).not.toBeNull()
+  })
+
+  it("falls back to the mark when a photo doesn't load", async () => {
+    stubPlan(PLAN)
+    const user = userEvent.setup()
+    const list = await planAll(user)
+
+    const curry = within(list).getByRole('button', { name: 'Recipe for Green curry' })
+    fireEvent.error(curry.querySelector('img[src="https://www.themealdb.com/images/curry.jpg"]'))
+
+    expect(await within(curry).findByTestId('meal-photo-default')).toBeInTheDocument()
+  })
+
+  it('shows the mark on a swipe card with no photo', async () => {
+    stubPlan({ ...PLAN, meals: [PLAN.meals[1]] })
+    renderMeals()
+
+    const deck = await openDeck()
+    expect(within(deck).getByTestId('meal-photo-default')).toBeInTheDocument()
+  })
+})

@@ -5,6 +5,7 @@ import Button from '../components/Button'
 import Chip from '../components/Chip'
 import CookSheet from '../components/CookSheet'
 import MealDetails from '../components/MealDetails'
+import MealPhoto from '../components/MealPhoto'
 import { PageHeader, Screen } from '../components/Screen'
 import SwipeDeck from '../components/SwipeDeck'
 import { mealPlan as demoPlan, shopping as demoShopping } from '../data/mock'
@@ -197,7 +198,8 @@ export default function MealPlan({ demo = false }) {
 function MealSummary({ meal, onOpen }) {
   const body = (
     <>
-      <h3 className="mt-1.5 text-lg font-semibold">{meal.title}</h3>
+      <MealPhoto src={meal.image} className="mt-2 h-36 w-full rounded-xl" logoWidth={64} />
+      <h3 className="mt-2.5 text-lg font-semibold">{meal.title}</h3>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {meal.uses.map((u) => (
           <Chip key={u.label} variant={u.variant}>

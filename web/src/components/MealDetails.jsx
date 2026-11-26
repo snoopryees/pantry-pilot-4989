@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import Button from './Button'
 import Chip from './Chip'
+import MealPhoto from './MealPhoto'
 
 /**
  * Full-screen recipe page for one meal: photo on top, quick facts, the ingredients (each marked
@@ -36,7 +37,7 @@ export default function MealDetails({ meal, onClose, onCook }) {
       <div className="flex h-full w-full max-w-md flex-col bg-canvas">
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="relative h-[38dvh] min-h-56 w-full shrink-0 bg-primary-soft">
-            {meal.image && <img src={meal.image} alt="" className="h-full w-full object-cover" />}
+            <MealPhoto src={meal.image} className="h-full w-full" logoWidth={120} />
             <button
               type="button"
               aria-label="Back"
