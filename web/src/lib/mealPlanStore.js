@@ -140,6 +140,13 @@ export function clearSuggestions(userKey) {
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** Whether `part` appears in `whole` as whole words, allowing a plural: "egg" in "2 eggs", not in "eggplant". */
+/** Whether two grocery names are the same food: one's words are in the other's ("lemon", "lemons"). */
+export function sameFood(a, b) {
+  const x = a.toLowerCase()
+  const y = b.toLowerCase()
+  return containsWords(x, y) || containsWords(y, x)
+}
+
 function containsWords(whole, part) {
   return new RegExp(`\\b${escape(part)}(e?s)?\\b`).test(whole)
 }
