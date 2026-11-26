@@ -155,6 +155,19 @@ export const api = {
       }),
     }).then((haul) => ({ items: haul.items.map(toReceiptLine) })),
 
+  /**
+   * The fallback when the on-device detector finds nothing: the API shows the photo to Gemini.
+   * Resolves to detections shaped like the detector's ({ id, label, confidence, box }). Throws
+   * when Gemini isn't set up or can't be reached (503), with no mock fallback.
+   */
+  identifyHaul: (photo) => {
+    const body = new FormData()
+    body.append('image', photo, 'haul.jpg')
+    return request('/hauls/identify', { method: 'POST', body }).then((res) =>
+      res.detections.map((d) => ({ ...d, alternatives: [] })),
+    )
+  },
+
   getPantry: () =>
     withMock(() => request('/pantry').then((items) => items.map(toPantryItem)), mock.pantryItems),
 

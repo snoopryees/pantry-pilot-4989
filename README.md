@@ -28,6 +28,7 @@ COMP 4989 · Group 2 · [Figma wireframes](https://www.figma.com/design/peeNod0D
 
 **Nov 19–20**
 - **Fix detector boxes on haul photos** (rename, mark wrong, draw a missed food, drag to fit), and share the fixed photos for training.
+- **Gemini looks at a haul photo the detector found nothing in** (or when the detector isn't set up on the phone), and its boxes go into the same editor to check.
 - **One Scan screen** with a Receipt / Loose items switch, plus **Crop receipt** (drag four corners) before the photo is read.
 - **Receipts are read in the background.** A banner says when the receipt is ready, and a push notification is sent if you've left the app.
 - **Better receipt lines.** Produce PLUs are named from a list, pet food and footer lines are dropped, the weight of weighed items is saved as the amount, and best-before counts from the receipt's own date.
@@ -92,7 +93,7 @@ flowchart LR
 3. Card numbers and store IDs are stripped out before any LLM sees the text.
 4. Each UPC is looked up in **Open Food Facts**. If it isn't found, the LLM decodes the abbreviated name.
 5. **USDA FoodKeeper** shelf-life data turns the purchase date into an estimated best-before date. For fast-spoiling items, the app asks for the package date, which overrides the estimate.
-6. Loose produce and store-weighed meat have no UPC, so the **YOLO26** detector finds them with the camera instead. It runs on the phone (live boxes while you aim, then a still photo), and only the labels it found go to the API, which adds FoodKeeper best-before dates.
+6. Loose produce and store-weighed meat have no UPC, so the **YOLO26** detector finds them with the camera instead. It runs on the phone (live boxes while you aim, then a still photo), and only the labels it found go to the API, which adds FoodKeeper best-before dates. When it finds nothing, the photo goes to the API, which asks Gemini for the loose food in it, with boxes the user checks the same way.
 
 **Planning (pantry → meals):**
 1. **Recipes first, in code.** TheMealDB is searched for the food that expires soonest, each recipe is scored, and each meal slot in the user's schedule gets the best recipe that fits it.
@@ -481,7 +482,8 @@ Everything except `/health` needs a signed-in user and only sees that user's foo
 | `GET /receipts/scans/{id}`, `GET /receipts/scans/latest` | The scan's status and, once read, its receipt (same shape as `POST /receipts`). `latest` is the newest one not yet saved or dismissed (204 if none), so the banner comes back after a reload | Same |
 | `POST /receipts/scans/{id}/resolve` | Saved or dismissed: stop showing it (204) | Same |
 | `POST /receipts` | The same read, synchronous (the app's fallback). Takes an image (form field `image`), returns the receipt the reader read (or a sample receipt, `sample: true`, when the reader isn't installed). Each line has what the pantry needs (`name`, `storage`, `bestBefore`, `source`, `upc`) plus `review`: `"name"` when the code wasn't found, `"date"` when the item spoils fast. `itemsPrinted` is the receipt's printed item count | Same |
-| `POST /hauls` | Takes `{detections: [{id, label, confidence}]}` from the in-browser detector (never the photo) and returns `{items}`: one pantry item per food (`name`, `storage`, `bestBefore`, `count`, `detectionIds`, `source: "detector"`). Labels that aren't food are left out | Same |
+| `POST /hauls/identify` | The fallback when the in-browser detector finds nothing: takes a photo (`image`, multipart), shrinks it without EXIF, asks Gemini (`HAUL_VISION_MODELS`, tried in order) for the loose foods in it and returns `{detections: [{id, label, confidence, box}]}` for labels the app knows. The photo isn't kept. 503 without `GEMINI_API_KEY` or when Gemini can't answer | [api/app/routers/hauls.py](api/app/routers/hauls.py) |
+| `POST /hauls` | Takes `{detections: [{id, label, confidence}]}` from the in-browser detector or Gemini (never the photo) and returns `{items}`: one pantry item per food (`name`, `storage`, `bestBefore`, `count`, `detectionIds`, `source: "detector"`). Labels that aren't food are left out | Same |
 | `GET /pantry` | Lists items still in the pantry, soonest best-before first | Same |
 | `POST /pantry` | Adds an item (`name` and `storage` are required). If you send `purchasedOn` without `bestBefore`, the date is estimated from FoodKeeper | Same, and `/receipts` will add items too |
 | `POST /pantry/bulk` | Adds a list of items (1 to 200) in one transaction, so a receipt is saved whole or not at all. Dates are estimated the same way as `POST /pantry` | Same |

@@ -19,14 +19,15 @@ const pct = (fraction) => `${fraction * 100}%`
 
 function caption(item) {
   if (!item.label) return 'Choose food'
-  if (item.fixed) return foodName(item.label)
+  // A fixed name, or Gemini's (it gives no score), shows as the food's name.
+  if (item.fixed || item.suggested) return foodName(item.label)
   return `${item.label} ${item.confidence.toFixed(2)}`
 }
 
 /**
  * @param {{
  *   photo: string, boxes: { id: string, label: string | null, confidence?: number,
- *     fixed?: boolean, box: { x: number, y: number, w: number, h: number } }[],
+ *     fixed?: boolean, suggested?: boolean, box: { x: number, y: number, w: number, h: number } }[],
  *   selectedId: string | null, onSelect: (id: string | null) => void,
  *   onOpen: (id: string) => void, onCreate: (box: object) => void,
  *   onChange: (id: string, box: object) => void,

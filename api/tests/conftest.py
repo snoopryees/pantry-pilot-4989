@@ -61,6 +61,7 @@ def no_real_llm(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("app.agents.graph.get_llm", refuse)
     monkeypatch.setattr("app.services.name_decode.get_llm", refuse)
+    monkeypatch.setattr("app.services.haul_vision._vision_model", refuse)
 
 
 @pytest.fixture(autouse=True)
