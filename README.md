@@ -9,7 +9,7 @@ COMP 4989 · Group 2 · [Figma wireframes](https://www.figma.com/design/peeNod0D
 ## What's new
 
 **Nov 26**
-- **Food is planned before it runs out.** A meal only counts pantry food still within its best-before date on the meal's day (2 days left means today, tomorrow or the day after), so food that expires midweek goes in the earliest meals. A later meal lists it to buy instead, and the critic sends back an AI meal that breaks this.
+- **Food is planned before it runs out.** A meal only counts pantry food still within its best-before date on the meal's day (2 days left means today, tomorrow or the day after), so food that expires midweek goes in the earliest meals. A later meal lists it to buy instead. The prompt names what's gone by each day, and the AI's meals are reordered in code so the food that expires first is cooked first, so a plan rarely needs a second try.
 - **Every meal card has a photo and says where it came from:** "TheMealDB recipe" or "AI suggestion". AI meals show the Pantry Pilot mark instead of a photo, plus a "Search the web for a recipe like this" link.
 - **Grocery list by meal.** Each planned meal lists what it still needs, soonest first; something two meals need is listed once, under the first.
 - **Groq without JSON mode.** Groq rejected a whole reply over one bad character; its replies are now read and repaired like the others.
