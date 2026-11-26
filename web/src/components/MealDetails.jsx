@@ -1,6 +1,9 @@
 import { useEffect } from 'react'
 import Button from './Button'
 import Chip from './Chip'
+import MealPhoto from './MealPhoto'
+import { recipeSearchUrl } from '../lib/recipeSearch'
+import MealSource from './MealSource'
 
 /**
  * Full-screen recipe page for one meal: photo on top, quick facts, the ingredients (each marked
@@ -36,7 +39,7 @@ export default function MealDetails({ meal, onClose, onCook }) {
       <div className="flex h-full w-full max-w-md flex-col bg-canvas">
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="relative h-[38dvh] min-h-56 w-full shrink-0 bg-primary-soft">
-            {meal.image && <img src={meal.image} alt="" className="h-full w-full object-cover" />}
+            <MealPhoto src={meal.image} className="h-full w-full" logoWidth={120} />
             <button
               type="button"
               aria-label="Back"
@@ -49,6 +52,7 @@ export default function MealDetails({ meal, onClose, onCook }) {
 
           <div className="px-5 pt-5 pb-6">
             <p className="text-xs text-ink-muted">{meal.when}</p>
+            <MealSource meal={meal} className="mt-1.5" />
             <h2 id="meal-details-title" className="mt-1 text-2xl leading-tight font-semibold">
               {meal.title}
             </h2>
@@ -106,7 +110,7 @@ export default function MealDetails({ meal, onClose, onCook }) {
             ) : (
               <p className="text-sm text-ink-muted">No steps for this one yet.</p>
             )}
-            {meal.recipeUrl && (
+            {meal.recipeUrl ? (
               <a
                 href={meal.recipeUrl}
                 target="_blank"
@@ -114,6 +118,15 @@ export default function MealDetails({ meal, onClose, onCook }) {
                 className="mt-3 inline-block text-sm font-medium text-primary"
               >
                 Full recipe on TheMealDB ↗
+              </a>
+            ) : (
+              <a
+                href={recipeSearchUrl(meal.title)}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-3 inline-block text-sm font-medium text-primary"
+              >
+                Search the web for a recipe like this ↗
               </a>
             )}
           </div>

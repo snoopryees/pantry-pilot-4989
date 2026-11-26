@@ -5,7 +5,7 @@ Allergen and diet matching looks for known ingredient words (ALLERGENS, DIETS). 
 neither is matched as a literal word, so it only catches ingredients named that way.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 
 from app.models import MealPlan, Preferences
 from app.services.foodtext import FoodName, covers, food_name, words
@@ -262,14 +262,32 @@ def check_plan(
     restrictions: list[str],
     groceries_from_day: int | None = 0,
     out_of_staples: Collection[str] = (),
+    pantry_days: Sequence[int | None] | None = None,
 ) -> list[str]:
     """Return every problem with the plan. An empty list means it passed.
+
+    With `pantry_days` (days left for each pantry name, same order), a meal can only use pantry
+    food still within its best-before date on the meal's day: chicken with 2 days left can go in
+    a meal on day 2, not day 3. Bought fresh from the grocery list, it can.
 
     Meals before `groceries_from_day` (the shopping trip) may use only the pantry. None means no
     meal may use the grocery list. Staples (salt, pepper, sugar, water) count as in the pantry,
     except those in `out_of_staples`, which must come from the grocery list like anything else.
     """
     pantry_stock = [food_name(name) for name in pantry_names]
+    by_day: dict[int, list[FoodName]] = {}
+
+    def stock_on(day: int) -> list[FoodName]:
+        if pantry_days is None:
+            return pantry_stock
+        if day not in by_day:
+            by_day[day] = [
+                stock
+                for stock, days in zip(pantry_stock, pantry_days, strict=False)
+                if days is None or days >= day
+            ]
+        return by_day[day]
+
     grocery_stock = [food_name(name) for name in plan.extras]
     # Small top-ups a recipe meal may buy before the trip (GroceryItem.before_trip).
     topup_stock = [food_name(g.name) for g in plan.grocery_list if g.before_trip]
@@ -298,10 +316,15 @@ def check_plan(
                 # Out of it: it has to be on the grocery list, by its plain name.
                 stocked = all(_is_stocked(name, grocery_stock) for name in missing)
             else:
-                if _is_stocked(ingredient, pantry_stock):
+                if _is_stocked(ingredient, stock_on(meal.day)):
                     continue
                 stocked = _is_stocked(ingredient, grocery_stock)
-            if not stocked:
+            if not stocked and staples is None and _is_stocked(ingredient, pantry_stock):
+                problems.append(
+                    f'"{meal.title}" ({meal.when}) needs {ingredient}, which is past its '
+                    "best-before date by then: cook it on an earlier day"
+                )
+            elif not stocked:
                 problems.append(f'"{meal.title}" needs {ingredient}, which is not in the pantry')
             elif groceries_from_day is None:
                 problems.append(

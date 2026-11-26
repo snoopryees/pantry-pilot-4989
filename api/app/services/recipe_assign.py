@@ -85,6 +85,21 @@ def _missing_if_usable(
     return missing if len(missing) <= allowed else None
 
 
+def good_on(
+    day: int, pantry_names: Sequence[str], pantry_days: Sequence[int | None] | None
+) -> list[str]:
+    """The pantry items still within their best-before date on `day` (0 is today): an item with
+    2 days left can go in a meal on day 0, 1 or 2, not day 3. Without `pantry_days` (same order as
+    the names) every item counts."""
+    if pantry_days is None:
+        return list(pantry_names)
+    return [
+        name
+        for name, days in zip(pantry_names, pantry_days, strict=False)
+        if days is None or days >= day
+    ]
+
+
 def assign_recipes(
     slots: Sequence[tuple[int, str]],
     recipes: Sequence[Recipe],
@@ -94,6 +109,7 @@ def assign_recipes(
     max_missing: int = MAX_MISSING,
     max_groceries: int = MAX_GROCERIES,
     max_topup: int = MAX_TOPUP,
+    pantry_days: Sequence[int | None] | None = None,
 ) -> dict[tuple[int, str], Recipe]:
     """The recipe for each slot it can fill. `recipes` must be best first and `slots` in time
     order, so the earliest meals get the best recipes (the ones using the food that expires first).
@@ -101,21 +117,24 @@ def assign_recipes(
     `groceries_from_day` is the first day a meal may use groceries (None: never). Each recipe is
     used once, and only one that uses some pantry food (a favourite-cuisine Fettuccine Alfredo
     that used none was planned for a demo). A slot nothing fits is left out: the LLM plans it
-    from the pantry.
+    from the pantry. With `pantry_days` (days left for each pantry name, same order), food past
+    its best-before by a slot's day doesn't count for that slot (see good_on), so chicken that
+    expires on Wednesday isn't planned for Thursday.
     """
     assigned: dict[tuple[int, str], Recipe] = {}
     used: set[str] = set()
     to_buy: set[str] = set()
     for day, meal in slots:
+        fresh = good_on(day, pantry_names, pantry_days)
         for recipe in recipes:
             if recipe.id in used or not fits_meal(recipe, meal):
                 continue
-            if not uses_pantry_food(recipe, pantry_names):
+            if not uses_pantry_food(recipe, fresh):
                 continue
             missing = _missing_if_usable(
                 recipe,
                 day,
-                pantry_names,
+                fresh,
                 groceries_from_day,
                 out_of_staples,
                 max_missing,
@@ -142,6 +161,7 @@ def spare_recipes(
     per_slot: int = 2,
     max_missing: int = MAX_MISSING,
     max_topup: int = MAX_TOPUP,
+    pantry_days: Sequence[int | None] | None = None,
 ) -> dict[tuple[int, str], list[Recipe]]:
     """Up to `per_slot` other recipes for each slot that has one, offered when the user skips it.
 
@@ -155,18 +175,19 @@ def spare_recipes(
     for day, meal in slots:
         if (day, meal) not in assigned:
             continue
+        fresh = good_on(day, pantry_names, pantry_days)
         picks: list[Recipe] = []
         for recipe in recipes:
             if len(picks) >= per_slot:
                 break
             if recipe.id in taken or not fits_meal(recipe, meal):
                 continue
-            if not uses_pantry_food(recipe, pantry_names):
+            if not uses_pantry_food(recipe, fresh):
                 continue  # a swap for a skipped meal should still use some of your food
             usable = _missing_if_usable(
                 recipe,
                 day,
-                pantry_names,
+                fresh,
                 groceries_from_day,
                 out_of_staples,
                 max_missing,

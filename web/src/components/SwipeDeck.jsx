@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import Chip from './Chip'
+import MealPhoto from './MealPhoto'
+import MealSource from './MealSource'
 
 const SWIPE_AT = 100 // px of drag that counts as a decision
 const TAP_WITHIN = 6 // px: a press that moves less than this is a tap, which opens the details
@@ -154,18 +156,10 @@ export default function SwipeDeck({ meals, onDone, onOpen, paused = false }) {
 function MealCard({ meal, hint }) {
   return (
     <article className="flex h-full flex-col overflow-hidden rounded-card border border-line bg-surface shadow-lg">
-      {meal.image ? (
-        <img
-          src={meal.image}
-          alt=""
-          draggable={false}
-          className="h-44 w-full shrink-0 object-cover"
-        />
-      ) : (
-        <div aria-hidden className="h-44 w-full shrink-0 bg-primary-soft" />
-      )}
+      <MealPhoto src={meal.image} className="h-44 w-full shrink-0" logoWidth={80} />
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-4">
         <p className="text-xs text-ink-muted">{meal.when}</p>
+        <MealSource meal={meal} />
         {meal.alternativeFor && (
           <p className="text-xs font-medium text-primary">Instead of {meal.alternativeFor}</p>
         )}

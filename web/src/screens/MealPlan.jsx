@@ -5,11 +5,14 @@ import Button from '../components/Button'
 import Chip from '../components/Chip'
 import CookSheet from '../components/CookSheet'
 import MealDetails from '../components/MealDetails'
+import MealPhoto from '../components/MealPhoto'
+import MealSource from '../components/MealSource'
 import { PageHeader, Screen } from '../components/Screen'
 import SwipeDeck from '../components/SwipeDeck'
 import { mealPlan as demoPlan, shopping as demoShopping } from '../data/mock'
 import { useAuth } from '../lib/authContext'
 import { formatLongDate, formatShortDate } from '../lib/expiry'
+import { groceryGroups } from '../lib/groceryGroups'
 import { clearPantryCache } from '../lib/usePantry'
 import {
   clearPlan,
@@ -197,7 +200,9 @@ export default function MealPlan({ demo = false }) {
 function MealSummary({ meal, onOpen }) {
   const body = (
     <>
-      <h3 className="mt-1.5 text-lg font-semibold">{meal.title}</h3>
+      <MealPhoto src={meal.image} className="mt-2 h-36 w-full rounded-xl" logoWidth={64} />
+      <MealSource meal={meal} className="mt-2.5" />
+      <h3 className="mt-1 text-lg font-semibold">{meal.title}</h3>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {meal.uses.map((u) => (
           <Chip key={u.label} variant={u.variant}>
@@ -391,36 +396,78 @@ function TripLine({ shopping, demo }) {
   )
 }
 
+/**
+ * The grocery list for the next trip, by meal (soonest first): each meal, then what it still
+ * needs. Something two meals need is listed once, under the first, saying which other meals it's
+ * for (see lib/groceryGroups.js). Groceries no meal names come last.
+ */
 function GroceryList({ plan }) {
-  // Plans from an older API (or saved before the grocery list existed) only have `extras`.
-  const groceries = plan.groceryList?.length
-    ? plan.groceryList
-    : (plan.extras ?? []).map((name) => ({ name, helpsUse: [] }))
+  const { groups, other } = groceryGroups(plan)
   const trip = plan.shoppingOn ? formatLongDate(plan.shoppingOn) : 'your next trip'
+  const empty = groups.length === 0 && other.length === 0
   return (
     <section aria-label="Grocery list" className="mt-4 rounded-card bg-primary-soft p-4">
       <h2 className="text-[15px] font-semibold">Grocery list for {trip}</h2>
-      {groceries.length === 0 ? (
+      {empty ? (
         <p className="mt-2 text-sm">Nothing to buy. Every meal uses what you have.</p>
       ) : (
         <>
           <p className="mt-1 mb-3 text-xs text-ink-muted">
-            Ranked by how soon the food it helps you use expires.
+            By meal, soonest first. Something two meals need is listed once.
           </p>
-          <ol className="flex flex-col gap-2.5">
-            {groceries.map((grocery) => (
-              <li key={grocery.name} className="flex flex-wrap items-center gap-1.5">
-                <span className="font-semibold">{grocery.name}</span>
-                {grocery.beforeTrip && <Chip variant="soon">Buy before the trip</Chip>}
-                {grocery.helpsUse.length > 0 && <span className="text-xs text-ink-muted">for</span>}
-                {grocery.helpsUse.map((use) => (
-                  <Chip key={use.label} variant={use.variant}>
-                    {use.label}
-                  </Chip>
-                ))}
-              </li>
+          <div className="flex flex-col gap-4">
+            {groups.map(({ meal, items, shared }) => (
+              <div key={meal.id}>
+                <h3 className="text-sm font-semibold">
+                  {meal.title} <span className="font-normal text-ink-muted">· {meal.when}</span>
+                </h3>
+                {items.length > 0 && (
+                  <ul
+                    aria-label={`Groceries for ${meal.title}`}
+                    className="mt-1.5 flex flex-col gap-1.5"
+                  >
+                    {items.map((item) => (
+                      <li key={item.name} className="flex flex-wrap items-center gap-1.5 pl-3">
+                        <span>{item.name}</span>
+                        {item.beforeTrip && <Chip variant="soon">Buy before the trip</Chip>}
+                        {item.alsoFor.length > 0 && (
+                          <span className="text-xs text-ink-muted">
+                            also for {item.alsoFor.map((m) => m.title).join(', ')}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {shared.length > 0 && (
+                  <p className="mt-1 pl-3 text-xs text-ink-muted">
+                    {items.length > 0 ? 'Also uses' : 'Uses'} {shared.join(', ')}, listed above
+                  </p>
+                )}
+              </div>
             ))}
-          </ol>
+            {other.length > 0 && (
+              <div>
+                {groups.length > 0 && <h3 className="text-sm font-semibold">Other groceries</h3>}
+                <ul aria-label="Other groceries" className="mt-1.5 flex flex-col gap-2.5">
+                  {other.map((grocery) => (
+                    <li key={grocery.name} className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold">{grocery.name}</span>
+                      {grocery.beforeTrip && <Chip variant="soon">Buy before the trip</Chip>}
+                      {grocery.helpsUse.length > 0 && (
+                        <span className="text-xs text-ink-muted">for</span>
+                      )}
+                      {grocery.helpsUse.map((use) => (
+                        <Chip key={use.label} variant={use.variant}>
+                          {use.label}
+                        </Chip>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         </>
       )}
       <p className="mt-3 text-sm text-ink-muted">{plan.critic}</p>

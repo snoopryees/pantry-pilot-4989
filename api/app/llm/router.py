@@ -2,7 +2,8 @@
 
 Cloud providers are skipped when their key is missing or LLM_LOCAL_ONLY=true, so development and
 tests use no API quota. Every caller asks for a JSON object (the meal planner, receipt name
-decoding), so each provider is put in its JSON mode; json_reply.py repairs what still slips by.
+decoding). Gemini models and Ollama are put in their JSON mode; Groq isn't (see _groq), and
+json_reply.py repairs what slips by.
 Imports are lazy so the API starts without every provider installed.
 """
 
@@ -32,7 +33,9 @@ def _groq() -> BaseChatModel | None:
         max_retries=1,
         timeout=CLOUD_TIMEOUT,
         max_tokens=MAX_OUTPUT_TOKENS,
-        model_kwargs={"response_format": {"type": "json_object"}},  # JSON mode
+        # No JSON mode here: Groq checks the JSON itself and answers 400 json_validate_failed
+        # when one character is off, so the whole reply is lost. Plain text is read and
+        # repaired by json_reply instead, which saves almost every one of those replies.
     )
 
 

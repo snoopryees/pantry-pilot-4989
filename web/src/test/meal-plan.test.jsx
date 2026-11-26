@@ -385,7 +385,8 @@ describe('meal plan screen', () => {
         'basilTo buy',
       )
       expect(within(sheet).getByText('Cook it.')).toBeInTheDocument()
-      expect(within(sheet).queryByRole('link')).not.toBeInTheDocument() // no recipe page
+      // No TheMealDB page: an AI suggestion gets a web search instead.
+      expect(within(sheet).getByRole('link')).toHaveTextContent('Search the web for a recipe')
     })
 
     it('lists the ingredients for a plan saved before these details existed', async () => {
@@ -718,13 +719,14 @@ describe('alternatives when a meal is skipped', () => {
     expect(within(list).getByText('Spinach soup')).toBeInTheDocument()
     expect(within(list).queryByText('Green curry')).not.toBeInTheDocument()
     const groceries = screen.getByRole('region', { name: 'Grocery list' })
-    // Coconut milk was only for the skipped curry; the soup needs leeks, for the spinach.
+    // Coconut milk was only for the skipped curry; the soup needs leeks, listed under it.
     const rows = within(groceries)
       .getAllByRole('listitem')
       .map((row) => row.textContent)
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatch(/^leeks/)
-    expect(rows[0]).toContain('Spinach')
+    expect(rows).toEqual(['leeks'])
+    expect(
+      within(groceries).getByRole('list', { name: 'Groceries for Spinach soup' }),
+    ).toBeInTheDocument()
   })
 })
 
@@ -1005,5 +1007,182 @@ describe('finished cooking', () => {
       ).toBeInTheDocument()
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/pantry/cook'))).toBe(false)
     })
+  })
+})
+
+describe('meal photos', () => {
+  async function planAll(user) {
+    renderMeals()
+    await openDeck()
+    await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+    await user.click(await screen.findByRole('button', { name: 'Add Tomato pasta' }))
+    await user.click(await screen.findByRole('button', { name: 'Add Banana pancakes' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    return screen.getByRole('list', { name: "This week's meals" })
+  }
+
+  it("shows each planned meal's photo on its card", async () => {
+    stubPlan(PLAN)
+    const user = userEvent.setup()
+    const list = await planAll(user)
+
+    const curry = within(list).getByRole('button', { name: 'Recipe for Green curry' })
+    expect(
+      curry.querySelector('img[src="https://www.themealdb.com/images/curry.jpg"]'),
+    ).not.toBeNull()
+  })
+
+  it('shows the Pantry Pilot mark when a meal has no photo', async () => {
+    stubPlan(PLAN)
+    const user = userEvent.setup()
+    const list = await planAll(user)
+
+    const pasta = within(list).getByRole('button', { name: 'Recipe for Tomato pasta' })
+    expect(within(pasta).getByTestId('meal-photo-default')).toBeInTheDocument()
+    expect(pasta.querySelector('img[src="/brand/mark.svg"]')).not.toBeNull()
+  })
+
+  it("falls back to the mark when a photo doesn't load", async () => {
+    stubPlan(PLAN)
+    const user = userEvent.setup()
+    const list = await planAll(user)
+
+    const curry = within(list).getByRole('button', { name: 'Recipe for Green curry' })
+    fireEvent.error(curry.querySelector('img[src="https://www.themealdb.com/images/curry.jpg"]'))
+
+    expect(await within(curry).findByTestId('meal-photo-default')).toBeInTheDocument()
+  })
+
+  it('shows the mark on a swipe card with no photo', async () => {
+    stubPlan({ ...PLAN, meals: [PLAN.meals[1]] })
+    renderMeals()
+
+    const deck = await openDeck()
+    expect(within(deck).getByTestId('meal-photo-default')).toBeInTheDocument()
+  })
+})
+
+describe('where a meal came from', () => {
+  // meal1 (Green curry) is a TheMealDB recipe; meal2 (Tomato pasta) is one the AI wrote.
+  const WITH_SOURCES = {
+    ...PLAN,
+    meals: [{ ...PLAN.meals[0], recipeId: '12' }, PLAN.meals[1]],
+  }
+
+  it('labels each swipe card', async () => {
+    stubPlan(WITH_SOURCES)
+    const user = userEvent.setup()
+    renderMeals()
+
+    const deck = await openDeck()
+    expect(within(deck).getByText('TheMealDB recipe')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Skip Green curry' }))
+    expect(await within(deck).findByText('AI suggestion')).toBeInTheDocument()
+  })
+
+  it('labels each plan card', async () => {
+    stubPlan(WITH_SOURCES)
+    const user = userEvent.setup()
+    renderMeals()
+    await openDeck()
+    await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+    await user.click(await screen.findByRole('button', { name: 'Add Tomato pasta' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    const curry = screen.getByRole('button', { name: 'Recipe for Green curry' })
+    const pasta = screen.getByRole('button', { name: 'Recipe for Tomato pasta' })
+    expect(within(curry).getByText('TheMealDB recipe')).toBeInTheDocument()
+    expect(within(pasta).getByText('AI suggestion')).toBeInTheDocument()
+  })
+
+  it('links an AI suggestion to a web search for a recipe, not a link the AI wrote', async () => {
+    stubPlan({ ...PLAN, meals: [PLAN.meals[1]] })
+    const user = userEvent.setup()
+    renderMeals()
+    await openDeck()
+    await user.click(screen.getByRole('button', { name: 'Recipe for Tomato pasta' }))
+
+    const link = screen.getByRole('link', { name: 'Search the web for a recipe like this ↗' })
+    expect(link).toHaveAttribute('href', 'https://www.google.com/search?q=Tomato%20pasta%20recipe')
+    expect(screen.queryByRole('link', { name: /TheMealDB/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('grocery list by meal', () => {
+  const SOUP = meal('meal1', 'Chicken soup', ['chicken', 'leeks', 'stock'], {
+    day: 0,
+    meal: 'dinner',
+    when: 'Tonight · Dinner',
+    need: ['leeks', 'stock'],
+  })
+  const RISOTTO = meal('meal2', 'Leek risotto', ['rice', 'leeks', 'parmesan'], {
+    day: 2,
+    meal: 'dinner',
+    when: 'Sat · Dinner',
+    need: ['Leeks', 'parmesan'],
+  })
+  const PIE = meal('meal3', 'Leek pie', ['leeks', 'stock'], {
+    day: 3,
+    meal: 'dinner',
+    when: 'Sun · Dinner',
+    need: ['leeks', 'stock'],
+  })
+
+  it('lists each meal, soonest first, then what it needs', async () => {
+    const { groceryGroups } = await import('../lib/groceryGroups')
+    const plan = { meals: [RISOTTO, SOUP], groceryList: [], extras: [] }
+
+    const { groups } = groceryGroups(plan)
+
+    expect(groups.map((g) => g.meal.title)).toEqual(['Chicken soup', 'Leek risotto'])
+    expect(groups[0].items.map((i) => i.name)).toEqual(['leeks', 'stock'])
+  })
+
+  it('lists an ingredient two meals need once, under the first, naming the others', async () => {
+    const { groceryGroups } = await import('../lib/groceryGroups')
+    const plan = { meals: [SOUP, RISOTTO, PIE], groceryList: [], extras: [] }
+
+    const { groups } = groceryGroups(plan)
+
+    const leeks = groups[0].items.find((i) => i.name === 'leeks')
+    expect(leeks.alsoFor.map((m) => m.title)).toEqual(['Leek risotto', 'Leek pie'])
+    expect(groups[1].items.map((i) => i.name)).toEqual(['parmesan'])
+    expect(groups[1].shared).toEqual(['leeks'])
+    expect(groups[2].items).toEqual([])
+    expect(groups[2].shared).toEqual(['leeks', 'stock'])
+  })
+
+  it('keeps groceries no meal names at the end, and the before-the-trip tag', async () => {
+    const { groceryGroups } = await import('../lib/groceryGroups')
+    const plan = {
+      meals: [SOUP],
+      groceryList: [
+        { name: 'napkins', helpsUse: [] },
+        { name: 'stock', helpsUse: [], beforeTrip: true },
+      ],
+    }
+
+    const { groups, other } = groceryGroups(plan)
+
+    expect(groups[0].items.find((i) => i.name === 'stock').beforeTrip).toBe(true)
+    expect(other.map((g) => g.name)).toEqual(['napkins'])
+  })
+
+  it('shows it on the Meals screen', async () => {
+    stubPlan({ ...PLAN, meals: [SOUP, RISOTTO, PIE], groceryList: [], extras: [] })
+    const user = userEvent.setup()
+    renderMeals()
+    await openDeck()
+    for (const title of ['Chicken soup', 'Leek risotto', 'Leek pie']) {
+      await user.click(await screen.findByRole('button', { name: `Add ${title}` }))
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    const list = screen.getByRole('region', { name: 'Grocery list' })
+    const soup = within(list).getByRole('list', { name: 'Groceries for Chicken soup' })
+    expect(within(soup).getByText('also for Leek risotto, Leek pie')).toBeInTheDocument()
+    expect(within(list).getByText('Uses leeks, stock, listed above')).toBeInTheDocument()
+    // Leeks are on the list once.
+    expect(within(list).getAllByText('leeks')).toHaveLength(1)
   })
 })
