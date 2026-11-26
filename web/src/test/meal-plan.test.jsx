@@ -385,7 +385,8 @@ describe('meal plan screen', () => {
         'basilTo buy',
       )
       expect(within(sheet).getByText('Cook it.')).toBeInTheDocument()
-      expect(within(sheet).queryByRole('link')).not.toBeInTheDocument() // no recipe page
+      // No TheMealDB page: an AI suggestion gets a web search instead.
+      expect(within(sheet).getByRole('link')).toHaveTextContent('Search the web for a recipe')
     })
 
     it('lists the ingredients for a plan saved before these details existed', async () => {
@@ -1057,5 +1058,51 @@ describe('meal photos', () => {
 
     const deck = await openDeck()
     expect(within(deck).getByTestId('meal-photo-default')).toBeInTheDocument()
+  })
+})
+
+describe('where a meal came from', () => {
+  // meal1 (Green curry) is a TheMealDB recipe; meal2 (Tomato pasta) is one the AI wrote.
+  const WITH_SOURCES = {
+    ...PLAN,
+    meals: [{ ...PLAN.meals[0], recipeId: '12' }, PLAN.meals[1]],
+  }
+
+  it('labels each swipe card', async () => {
+    stubPlan(WITH_SOURCES)
+    const user = userEvent.setup()
+    renderMeals()
+
+    const deck = await openDeck()
+    expect(within(deck).getByText('TheMealDB recipe')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Skip Green curry' }))
+    expect(await within(deck).findByText('AI suggestion')).toBeInTheDocument()
+  })
+
+  it('labels each plan card', async () => {
+    stubPlan(WITH_SOURCES)
+    const user = userEvent.setup()
+    renderMeals()
+    await openDeck()
+    await user.click(screen.getByRole('button', { name: 'Add Green curry' }))
+    await user.click(await screen.findByRole('button', { name: 'Add Tomato pasta' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    const curry = screen.getByRole('button', { name: 'Recipe for Green curry' })
+    const pasta = screen.getByRole('button', { name: 'Recipe for Tomato pasta' })
+    expect(within(curry).getByText('TheMealDB recipe')).toBeInTheDocument()
+    expect(within(pasta).getByText('AI suggestion')).toBeInTheDocument()
+  })
+
+  it('links an AI suggestion to a web search for a recipe, not a link the AI wrote', async () => {
+    stubPlan({ ...PLAN, meals: [PLAN.meals[1]] })
+    const user = userEvent.setup()
+    renderMeals()
+    await openDeck()
+    await user.click(screen.getByRole('button', { name: 'Recipe for Tomato pasta' }))
+
+    const link = screen.getByRole('link', { name: 'Search the web for a recipe like this ↗' })
+    expect(link).toHaveAttribute('href', 'https://www.google.com/search?q=Tomato%20pasta%20recipe')
+    expect(screen.queryByRole('link', { name: /TheMealDB/ })).not.toBeInTheDocument()
   })
 })
