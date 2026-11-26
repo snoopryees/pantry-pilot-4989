@@ -430,9 +430,10 @@ def test_similar_names_are_not_basics(monkeypatch):
 
 
 def test_a_basic_the_user_ran_out_of_goes_on_the_grocery_list(monkeypatch):
+    # Day 1: the spinach (1 day left) is still good then.
     prompts = record_prompts(
         monkeypatch,
-        {"meals": [meal(2, "Salted spinach", ["spinach", "salt"], ["Spinach, bagged"])]},
+        {"meals": [meal(1, "Salted spinach", ["spinach", "salt"], ["Spinach, bagged"])]},
     )
 
     plan = graph.run_planner(PANTRY, out_of_staples=["salt"])

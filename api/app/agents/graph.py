@@ -305,6 +305,8 @@ Rules:
 - Every ingredient must be either a pantry item or listed in "groceries". A pantry item's name
   is the text before the brackets: write "Chicken thighs", not "Chicken thighs (fridge, ...)".
 - "uses" lists the pantry item names (exact) that the meal uses up.
+- A pantry item can only go in a meal on or before its last good day: "2 days left" means
+  day 0, 1 or 2, never day 3 or later. Put the soonest-expiring food in the earliest meals.
 - "measures" says how much of each ingredient one meal for the household uses, keyed by the
   ingredient exactly as written in "ingredients": grams for solid food ("200 g"), ml for liquids
   ("250 ml"), or a count for things bought whole ("2"), since that's how the pantry counts them.
@@ -540,8 +542,12 @@ def _build_meal(
     A recipe is shown as TheMealDB wrote it: its own ingredients, steps and photo. (The LLM used to
     write the ingredient list itself and dropped everything not in the pantry, so a meal looked
     cookable when it wasn't.) A meal the LLM invented keeps its own ingredients and steps.
+    Only pantry food still within its best-before date on the meal's day counts as had: food past
+    it by then is something to buy.
     """
     day, meal = slot
+    pantry = [item for item in pantry if (d := days_left(item, today)) is None or d >= day]
+    pantry_names = [item["name"] for item in pantry]
     amounts: list[IngredientAmount] = []
     if source and source.ingredients:
         ingredients = list(dict.fromkeys(ing.capitalize() for ing in source.ingredients))
@@ -772,6 +778,8 @@ def critic(state: PlanState) -> PlanState:
     """Check ingredients, allergens and the shopping day in code. Problems send the plan back."""
     plan = state["plan"]
     names = [item["name"] for item in state.get("pantry", [])]
+    today = date.today()
+    pantry_days = [days_left(item, today) for item in state.get("pantry", [])]
     first = groceries_from_day(state.get("shopping_day"), state.get("plan_with_groceries", True))
     restrictions = state.get("restrictions", [])
     out = state.get("out_of_staples", [])
@@ -784,10 +792,15 @@ def critic(state: PlanState) -> PlanState:
             alt
             for alt in meal.alternatives
             if not check_plan(
-                plan.model_copy(update={"meals": [alt]}), names, restrictions, first, out
+                plan.model_copy(update={"meals": [alt]}),
+                names,
+                restrictions,
+                first,
+                out,
+                pantry_days,
             )
         ]
-    problems = check_plan(plan, names, restrictions, first, out)
+    problems = check_plan(plan, names, restrictions, first, out, pantry_days)
     if not plan.meals:
         problems.insert(0, state.get("reply_error") or "the plan has no meals")
     elif state.get("reply_error"):
@@ -961,6 +974,7 @@ def run_planner(
         names,
         groceries_from_day(shopping_day, plan_with_groceries),
         out_of_staples or [],
+        pantry_days=days,
     )
     fixed = [
         DraftMeal(day=day, meal=meal, title=recipe.title, recipe_id=recipe.id)
@@ -973,6 +987,7 @@ def run_planner(
         names,
         groceries_from_day(shopping_day, plan_with_groceries),
         out_of_staples or [],
+        pantry_days=days,
     )
     log.info(
         "plan: %d recipes found in %.1fs, %d of %d meals from recipes",
