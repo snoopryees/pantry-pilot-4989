@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { api, isoDate } from '../api/client'
 import BottomSheet from '../components/BottomSheet'
@@ -7,6 +7,8 @@ import ItemRow from '../components/ItemRow'
 import { BackLink, PageHeader, Screen, SectionTitle } from '../components/Screen'
 import { receiptResult } from '../data/mock'
 import { formatAmount } from '../lib/amount'
+import { detectFile } from '../lib/detector'
+import { countChanges, countFoods, countLabel } from '../lib/produceCount'
 import { daysUntil, expiryLabel, expiryVariant, formatShortDate } from '../lib/expiry'
 import { resolveScan } from '../lib/receiptScan'
 import { setPantryItems } from '../lib/usePantry'
@@ -131,6 +133,84 @@ function EditLineSheet({ line, onSave, onToggleRemoved, onClose }) {
   )
 }
 
+const listNames = (names) =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
+/**
+ * Produce on the receipt is a weight (1.2 kg of bananas), but it's used by the piece. One photo of
+ * it, counted by the grocery detector (or Gemini when the detector finds nothing), turns each
+ * food it shows into a count. Foods the photo doesn't show keep their weight.
+ */
+function CountProduce({ lines, onCount }) {
+  const input = useRef(null)
+  const [counting, setCounting] = useState(false)
+  const [result, setResult] = useState(null) // what the last photo found, for the user
+
+  async function count(e) {
+    const file = e.target.files?.[0]
+    e.target.value = '' // so the same photo can be picked again
+    if (!file) return
+    setCounting(true)
+    setResult(null)
+    let { detections } = await detectFile(file)
+    if (detections.length === 0) detections = await api.identifyHaul(file).catch(() => [])
+    const changes = countChanges(lines, countFoods(detections))
+    const counted = lines.filter((line) => changes[line.id])
+    onCount(changes)
+    setCounting(false)
+    setResult(
+      counted.length === 0
+        ? "We couldn't spot any of them in that photo, so their weights are kept."
+        : `Counted ${listNames(
+            counted.map((line) => {
+              const n = changes[line.id].quantity
+              // "1 tomato", not "1 tomatoes": one piece takes the food's own singular name.
+              const what = n === 1 ? countLabel(line).replace(/_/g, ' ') : line.name.toLowerCase()
+              return `${n} ${what}`
+            }),
+          )}.` +
+            (counted.length < lines.length
+              ? ` Not in the photo, so kept by weight: ${listNames(
+                  lines.filter((line) => !changes[line.id]).map((line) => line.name.toLowerCase()),
+                )}.`
+              : ''),
+    )
+  }
+
+  return (
+    <div className="mb-4 rounded-card bg-surface p-4 text-sm">
+      <p className="font-semibold">Count your produce</p>
+      <p className="mt-1 text-ink-muted">
+        The receipt gives {listNames(lines.map((line) => line.name.toLowerCase()))} by weight. Take
+        one photo of {plural(lines.length, 'it', 'them')} and we&apos;ll save how many you bought
+        instead.
+      </p>
+      {result && (
+        <p role="status" className="mt-2">
+          {result}
+        </p>
+      )}
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        aria-label="Produce photo"
+        onChange={count}
+      />
+      <Button
+        variant="secondary"
+        className="mt-3"
+        onClick={() => input.current?.click()}
+        disabled={counting}
+      >
+        {counting ? 'Counting…' : result ? 'Take another photo' : 'Count with a photo'}
+      </Button>
+    </div>
+  )
+}
+
 // 03 Review receipt
 // The receipt comes from the scan banner or the scan screen (router state), or from a "receipt
 // ready" push (?scan=<id>). Opened any other way it shows the sample receipt, which can't be saved.
@@ -187,6 +267,7 @@ function ReviewLines({ receipt, scanId }) {
   const unnamed = lines.filter((line) => needsName(line) && !line.removed).length
   const look = lookSummary(lines)
   const editing = lines.find((line) => line.id === editingId)
+  const countable = receipt.sample ? [] : lines.filter((line) => countLabel(line))
 
   // The receipt's own item count, when the reader found it, shows if lines were missed.
   const missed =
@@ -195,6 +276,13 @@ function ReviewLines({ receipt, scanId }) {
     ? `${receipt.itemsRead} of ${receipt.itemsPrinted} items read`
     : `${receipt.itemsRead} items read`
   const subtitle = [receipt.store, read].filter(Boolean).join(' · ')
+
+  /** A photo's counts: { lineId: { quantity, unit, counted } } for the lines it counted. */
+  function applyCounts(changes) {
+    setLines((current) =>
+      current.map((line) => (changes[line.id] ? { ...line, ...changes[line.id] } : line)),
+    )
+  }
 
   function updateLine(id, changes) {
     setLines((current) => current.map((line) => (line.id === id ? { ...line, ...changes } : line)))
@@ -241,7 +329,8 @@ function ReviewLines({ receipt, scanId }) {
           upc: line.upc,
           purchasedOn,
           note: purchasedOn ? `bought ${formatShortDate(purchasedOn)}` : '',
-          // A weighed line's amount (896 g), when the receipt gave one. The API wants both or neither.
+          // A weighed line's amount (896 g), or how many a produce photo counted (6). The API
+          // wants both or neither.
           ...(line.quantity != null && line.unit
             ? { quantity: line.quantity, unit: line.unit }
             : {}),
@@ -317,6 +406,8 @@ function ReviewLines({ receipt, scanId }) {
           </p>
         </div>
       )}
+
+      {countable.length > 0 && <CountProduce lines={countable} onCount={applyCounts} />}
 
       {look.count > 0 && (
         <div className="rounded-card bg-soon-bg p-4">
