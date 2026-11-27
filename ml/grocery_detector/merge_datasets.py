@@ -15,7 +15,7 @@ its own way, so this:
    learn that look like ones we do: gourds, beans, coriander). Keeping them without that box would
    teach the model that the food is background. --inspect lists unknown classes: add each one to
    data.yaml (to learn it), SYNONYMS (another name for one we have), SKIP (a food we don't learn)
-   or DROP (not food).
+   or DROP (not food). SOURCE_CLASSES fixes a class that one source names differently.
 3. Turns polygon labels (segmentation exports) into boxes.
 4. Drops duplicate photos: exact copies, and the same photo re-encoded or resized by another
    source (a hash of a small greyscale thumbnail, compared across sources only).
@@ -194,6 +194,13 @@ SKIP = {
     "bean",
 }
 
+# A class one source uses differently from the others, checked before SYNONYMS and SKIP:
+# {source folder: {its class (normalized): our class, or None to skip the photo as a lookalike}}.
+SOURCE_CLASSES = {
+    "vegetables-eyyop": {"pepper": "chili_pepper"},  # its "pepper" is a long green chilli
+    "vegetables-8p9jz": {"orange": None},  # green sweet limes (mosambi), not oranges or limes
+}
+
 
 def normalize(name: str) -> str:
     return "_".join(str(name).strip().lower().replace("-", " ").split())
@@ -238,6 +245,15 @@ def is_dropped(name: str) -> bool:
 def is_skipped(name: str) -> bool:
     n = normalize(name)
     return n in SKIP or n.removesuffix("s") in SKIP
+
+
+def resolve(name: str, source: str, targets) -> tuple[str | None, bool]:
+    """(the data.yaml class a source class means or None, whether it makes us skip the photo)."""
+    override = SOURCE_CLASSES.get(source, {})
+    n = normalize(name)
+    if n in override:
+        return override[n], override[n] is None
+    return canonical(name, targets), is_skipped(name)
 
 
 def load_names(yaml_path: Path) -> list[str]:
@@ -434,10 +450,10 @@ def merge(
 
         kept, has_unknown, has_lookalike = [], False, False
         for name, box in labels:
-            target = canonical(name, set(index))
+            target, lookalike = resolve(name, source.name, index)
             if target is not None:
                 kept.append((index[target], box))
-            elif is_skipped(name):
+            elif lookalike:
                 has_lookalike = True
             elif not is_dropped(name):
                 has_unknown = True
@@ -517,12 +533,12 @@ def print_report(
             + (f", {r.bad_lines} unreadable label lines" if r.bad_lines else "")
         )
         for name, count in r.classes.most_common():
-            target = canonical(name, index)
+            target, lookalike = resolve(name, r.name, index)
             where = (
                 f"-> {target}"
                 if target
-                else "photo skipped (see SKIP)"
-                if is_skipped(name)
+                else "photo skipped (see SKIP, SOURCE_CLASSES)"
+                if lookalike
                 else "dropped (see DROP)"
                 if is_dropped(name)
                 else "UNKNOWN"
@@ -549,7 +565,8 @@ def print_report(
     if not own:
         print(
             f"\nNo held-out haul photos: {', '.join(sorted(HOLDOUT_SOURCES))} isn't among the "
-            "sources. Download it with download_datasets.py (the key of the workspace that owns it)."
+            "sources. Download it with download_datasets.py (with the key of the workspace that "
+            "owns it)."
         )
     elif not images_per_split[HOLDOUT]:
         print(
