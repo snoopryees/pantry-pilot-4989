@@ -41,5 +41,8 @@ ml/runs/
 *.pt
 *.safetensors
 *.onnx
-# The grocery detector the web app runs (made by ml/grocery_detector/export_web.py)
-web/public/models/
+# The grocery detector the web app runs IS committed, so the deployed site serves it: only these
+# two files, made by `npm run update:detector -- <best.pt>` (ml/grocery_detector/export_web.py).
+web/public/models/*
+!web/public/models/grocery.onnx
+!web/public/models/grocery.labels.json

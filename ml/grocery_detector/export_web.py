@@ -4,8 +4,9 @@
     python grocery_detector/export_web.py --weights weights/grocery_detector/run/weights/best.pt
 
 Writes web/public/models/grocery.onnx and grocery.labels.json (the class names, by index). Both
-are gitignored like other weights, so share the .pt through the team Drive and export locally.
-Restart `npm run dev` after exporting. The pretrained model knows apple, banana, orange, broccoli
+are committed so the deployed site serves them: to ship a retrained model, use
+`npm run update:detector -- <best.pt>` from the repo root, which runs this, checks the classes and
+stages the two files. Restart `npm run dev` after exporting. The pretrained model knows apple, banana, orange, broccoli
 and carrot; our trained one adds the classes in data.yaml. The web app and API only keep labels
 listed in web/src/data/haulFoods.js and LABELS in api/app/services/haul.py.
 

@@ -7,7 +7,8 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 # Vite bakes these into the app at build time. Railway passes the service's variables as build
-# arguments. VITE_DETECTOR_MODEL is optional: a hosted grocery.onnx (web/public/models is gitignored).
+# arguments. The grocery detector (web/public/models/grocery.onnx) is committed and built in;
+# VITE_DETECTOR_MODEL is only for pointing the app at a model hosted somewhere else.
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_PUBLISHABLE_KEY
 ARG VITE_DETECTOR_MODEL

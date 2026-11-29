@@ -20,6 +20,9 @@
 		@shell path / /index.html /sw.js /push-sw.js /manifest.webmanifest
 		header @shell Cache-Control "no-cache"
 		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		# The grocery detector keeps its name when it's retrained, so phones check it each visit
+		# (an unchanged model is a quick 304, not a 10 MB download).
+		header /models/* Cache-Control "no-cache"
 		# Client-side routes (/app/pantry, …) all load index.html.
 		try_files {path} /index.html
 		file_server

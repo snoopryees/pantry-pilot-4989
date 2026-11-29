@@ -14,10 +14,11 @@
 **/*.db-journal
 web/dist
 web/dev-dist
-web/public/models
 ml/data
 ml/weights
 ml/runs
 **/*.pt
 **/*.safetensors
 **/*.onnx
+# ...except the grocery detector the web app serves (committed on purpose).
+!web/public/models/grocery.onnx

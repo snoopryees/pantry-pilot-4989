@@ -53,12 +53,15 @@ The detector is **YOLO26n** (Ultralytics 8.4+). The app only reads YOLO26 models
    It starts from the pretrained `yolo26n.pt` and saves the best model to `weights/grocery_detector/run/weights/best.pt`, with `results.png` and a confusion matrix next to it.
 
 ### Put it in the app
-The Add loose items screen runs the detector on the phone (live boxes while you aim, then a still photo). Export it into `web/public/models/` (gitignored) with:
+The Add loose items screen runs the detector on the phone (live boxes while you aim, then a still photo). The exported model is **committed** (`web/public/models/grocery.onnx` and `grocery.labels.json`), so the deployed site serves it. To ship a newly trained one, from the repo root:
 ```bash
-python grocery_detector/export_web.py                 # pretrained COCO yolo26n, to try it
-python grocery_detector/export_web.py --weights weights/grocery_detector/run/weights/best.pt
+npm run update:detector -- "path/to/best.pt"
+git commit -m "feat(ml): update the grocery detector (mAP50 0.80 -> 0.84)"
+git push
 ```
-Then restart `npm run dev`. Without an exported model the screen still takes photos but finds nothing. An older YOLO11 `grocery.onnx` still works (the browser removes duplicate boxes for it), but export YOLO26 for the trained model. A new class needs a line in `LABELS` in `api/app/services/haul.py` and in `web/src/data/haulFoods.js` (a test checks they match), or it's ignored.
+It keeps a copy of the .pt in `ml/weights/grocery_detector/best.pt` (gitignored: share the .pt on the Drive), exports it with `export_web.py`, checks every class is one the app knows, and stages the two files. Railway rebuilds the web service on push, and installed apps pick the new model up on their next open. To try it locally first, restart `npm run dev` before committing.
+
+`export_web.py` on its own still works (`python grocery_detector/export_web.py` exports the pretrained COCO yolo26n, to try it), but it doesn't check or stage anything. Without an exported model the screen still takes photos but finds nothing. An older YOLO11 `grocery.onnx` still works (the browser removes duplicate boxes for it), but export YOLO26 for the trained model. A new class needs a line in `LABELS` in `api/app/services/haul.py` and in `web/src/data/haulFoods.js` (a test checks they match), or it's ignored.
 
 The first run downloads `yolo26n.pt` from GitHub. If that fails with a certificate error (some campus or antivirus networks intercept HTTPS), download it on another network and put it in `ml/`.
 

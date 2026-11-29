@@ -2,9 +2,9 @@
 // it, WebAssembly otherwise). Photos never leave the phone: only the labels go to the API.
 //
 // The model is a YOLO26 export: web/public/models/grocery.onnx plus grocery.labels.json (the class
-// names), made by ml/grocery_detector/export_web.py. They're gitignored like other weights, so each
-// developer exports them once. VITE_DETECTOR_MODEL can point somewhere else (e.g. a Hugging Face
-// URL). Any other model (YOLO11, YOLOv8) is treated as not set up.
+// names). Both are committed, so the deployed site serves them; `npm run update:detector -- <best.pt>`
+// replaces them with a retrained model. VITE_DETECTOR_MODEL can point somewhere else (e.g. a
+// Hugging Face URL). Any other model (YOLO11, YOLOv8) is treated as not set up.
 import { FOOD_LABELS } from '../data/haulFoods'
 import {
   decode,
