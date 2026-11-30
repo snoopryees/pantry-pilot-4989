@@ -66,6 +66,7 @@ MIN_CUTOUTS = 3  # a food with fewer cutouts is left out: copies of one item tea
 MAX_UPSCALE = 2.4  # never enlarge a cutout more than this (it would look soft)
 PLAIN_BACKGROUND = 9.0  # max fine texture (0-255) around a box for GrabCut to separate the item
 TOUCHING = 0.15  # most of a box another box may cover: more, and the item is partly hidden
+GRABCUT_MIN_PIXELS = 20  # fewest item and background pixels GrabCut can separate
 
 # Rough longest side in cm, so a strawberry stays smaller than a cabbage. Missing -> 10.
 SIZE_CM = {
@@ -177,6 +178,11 @@ def grabcut(crop: np.ndarray, rect: tuple[int, int, int, int], others: list) -> 
             round(oy1 * scale) : round(oy2 * scale), round(ox1 * scale) : round(ox2 * scale)
         ]
         region[region == cv2.GC_PR_FGD] = cv2.GC_PR_BGD
+    # GrabCut fits 5 colours to each side, so it needs pixels of both: a box that fills the whole
+    # crop at this size, or one its neighbours cover, has none. An empty mask drops the item.
+    item = np.count_nonzero(mask == cv2.GC_PR_FGD)
+    if item < GRABCUT_MIN_PIXELS or mask.size - item < GRABCUT_MIN_PIXELS:
+        return np.zeros((h, w), np.uint8)
     bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
     cv2.grabCut(small, mask, None, bgd, fgd, 5, cv2.GC_INIT_WITH_MASK)
     mask = np.isin(mask, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8)
