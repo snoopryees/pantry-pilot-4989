@@ -6,10 +6,12 @@ labelled haul photos.
     python grocery_detector/download_datasets.py --versions  # print the latest versions as JSON
 
 Needs a Roboflow API key in ml/.env as ROBOFLOW_API_KEY=... (gitignored) or set in the terminal.
-Use the key of the team's workspace (Roboflow -> that workspace -> Settings -> API Keys): our own
-project, OWN_PROJECT, is private and is found through the key's workspace, so a key from a
-personal workspace can't see it. Each dataset lands in ml/data/sources/<project>/ in YOLO format
-(gitignored): the version DATASETS pins, else the latest. Then run merge_datasets.py.
+Any key gets the Universe datasets. Our own project, OWN_PROJECT, is private and is found through
+the key's workspace, so only the team workspace's key (Roboflow -> that workspace -> Settings ->
+API Keys) gets our photos. It's optional: with another key, or before the project has a version,
+it's skipped with a warning (and merge_datasets.py stops unless --allow-no-haul). Each dataset
+lands in ml/data/sources/<project>/ in YOLO format (gitignored): the version DATASETS pins, else
+the latest. Then run merge_datasets.py.
 
 Our own photos only download once they're in a version: in Roboflow, add the checked photos to
 the dataset, then Versions -> Generate (no augmentations; resize "fit", never "stretch").
@@ -55,9 +57,10 @@ DATASETS = [
 # The team's own project: haul photos we labelled, and the ones the app shares (ROBOFLOW_PROJECT
 # in api/.env uploads to the same project). None as the workspace = the API key's own workspace.
 OWN_PROJECT = "pantry-pilot-groceries"
-# Projects in our workspace that are used when they're there: a failure is only a warning.
 SYNTHETIC_PROJECT = "pantry-pilot-synthetic"
-OPTIONAL = {SYNTHETIC_PROJECT}
+# Our projects are used when the key can see a version of them: a failure is only a warning, so
+# training still works from the Universe datasets alone.
+OPTIONAL = {OWN_PROJECT, SYNTHETIC_PROJECT}
 ALL = [*DATASETS, (None, OWN_PROJECT, None), (None, SYNTHETIC_PROJECT, None)]
 
 # Roboflow's YOLOv8 export: train/, valid/, test/ (each images/ + labels/) and a data.yaml.
