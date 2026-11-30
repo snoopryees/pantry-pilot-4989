@@ -66,9 +66,19 @@ export default defineConfig(({ mode }) => ({
               url.pathname.startsWith('/models/') || url.pathname.endsWith('.wasm'),
             handler: 'StaleWhileRevalidate',
             options: {
-              cacheName: 'grocery-detector',
+              // v2: before the model was deployed, /models/grocery.onnx answered with the app's
+              // HTML page, and the first cache kept that as the model ("detector isn't set up"
+              // until the app was opened again). A new name leaves those copies behind.
+              cacheName: 'grocery-detector-v2',
               expiration: { maxEntries: 10 },
               cacheableResponse: { statuses: [200] },
+              plugins: [
+                {
+                  // Never keep a web page as a model or WebAssembly file.
+                  cacheWillUpdate: async ({ response }) =>
+                    response.headers.get('content-type')?.includes('text/html') ? null : response,
+                },
+              ],
             },
           },
         ],

@@ -13,6 +13,16 @@
 		reverse_proxy {$API_URL}
 	}
 
+	# A missing model is a 404, not the app's page: a page saved as the model breaks the detector
+	# until the app's cache is refreshed (it happened before the model was deployed). The detector
+	# keeps its name when it's retrained, so phones check it each visit (no-cache): an unchanged
+	# model is a quick 304, not a 10 MB download.
+	handle /models/* {
+		root * /srv
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	handle {
 		root * /srv
 		# The app shell and service worker must be checked on every visit, or phones keep an old
@@ -20,9 +30,6 @@
 		@shell path / /index.html /sw.js /push-sw.js /manifest.webmanifest
 		header @shell Cache-Control "no-cache"
 		header /assets/* Cache-Control "public, max-age=31536000, immutable"
-		# The grocery detector keeps its name when it's retrained, so phones check it each visit
-		# (an unchanged model is a quick 304, not a 10 MB download).
-		header /models/* Cache-Control "no-cache"
 		# Client-side routes (/app/pantry, …) all load index.html.
 		try_files {path} /index.html
 		file_server
