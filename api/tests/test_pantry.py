@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.db import ItemLogRow, PantryItemRow
 from app.main import app
+from app.reseed_demo import EXTRA_ITEMS, reseed
 from app.routers.pantry import MAX_BULK_ITEMS
 from app.seed import DEMO_ITEMS, reset, seed
 from app.services.foodkeeper import estimate_best_before
@@ -394,3 +395,20 @@ def test_reset_empties_a_pantry_so_the_demo_can_start_again(session_factory):
         assert seed(session, TEST_USER) == len(DEMO_ITEMS)
     assert "Potato chips" not in names()
     assert len(names()) == len(DEMO_ITEMS)
+
+
+def test_reseed_demo_gives_the_presentation_pantry_and_preferences(session_factory):
+    add(name="Potato chips")
+    with session_factory() as session:
+        assert reseed(session, TEST_USER) == (1, len(DEMO_ITEMS) + len(EXTRA_ITEMS))
+        # Running it again replaces the pantry instead of adding a second copy.
+        assert reseed(session, TEST_USER) == (23, 23)
+
+    pantry = client.get("/pantry").json()
+    assert len(pantry) == 23
+    assert "Potato chips" not in names()
+    assert pantry[0]["name"] == "Chicken drumsticks"
+    assert pantry[0]["bestBefore"] == (date.today() + timedelta(days=1)).isoformat()
+    me = client.get("/me").json()
+    assert me["onboarded"] is True
+    assert me["preferences"]["allergies"] == ["peanut"]

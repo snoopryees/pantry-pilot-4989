@@ -185,6 +185,7 @@ pantry-pilot-4989/
 │   │   ├── db.py              pantry database: engine, session dependency, tables
 │   │   ├── auth.py            checks the Supabase login token on each request
 │   │   ├── seed.py            `python -m app.seed --user <email>` fills a pantry with demo items
+│   │   ├── reseed_demo.py     `python -m app.reseed_demo` resets the presentation demo accounts
 │   │   ├── notify.py          daily best-before push (`python -m app.notify`)
 │   │   ├── export_training.py writes shared haul photos out as a YOLO dataset
 │   │   ├── routers/           HTTP endpoints: receipts.py, hauls.py, pantry.py, plan.py, me.py, training.py
@@ -461,6 +462,7 @@ To change a colour everywhere, edit it in `index.css`. Don't hard-code hex value
 | `ruff check .` | Checks for code problems (`ruff check --fix .` fixes most of them) |
 | `ruff format .` | Formats the code |
 | `python -m app.seed --user <email>` | Fills that user's empty pantry with the demo items from `mock.js` |
+| `python -m app.reseed_demo [email]` | Resets the presentation demo accounts (or just that one) to the 23-item demo pantry dated from today, with the demo preferences. Run it the morning of a demo |
 | `alembic upgrade head` | Applies any database changes you don't have yet |
 | `alembic revision --autogenerate -m "add x"` | After changing a table in `db.py`: writes a migration in `migrations/versions/`. Read it, then `alembic upgrade head` |
 
