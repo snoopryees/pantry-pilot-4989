@@ -8,6 +8,8 @@
 //        npm run setup:reader -- "C:\Users\me\Downloads\receipt_reader_long-20261119T0100Z-1-001.zip"
 //   4. a check that the API can load it
 // Safe to run again: each step is skipped when it's already done. Uses only Node built-ins.
+// `npm start` runs this with --installed-only: it uses a model that's already in ml/weights/ and
+// never looks in Downloads, and any torch that imports is kept, so later runs take seconds.
 import { spawnSync } from 'node:child_process'
 import {
   cpSync,
@@ -40,6 +42,9 @@ const MODELS = [
 ]
 const NEEDED = ['config.json', 'model.safetensors', 'task_prompt.txt', 'tokenizer.json']
 
+const installedOnly = process.argv.includes('--installed-only')
+const givenPath = process.argv.slice(2).find((arg) => !arg.startsWith('--'))
+
 const step = (msg) => console.log(`\n\x1b[36m▶ ${msg}\x1b[0m`)
 const ok = (msg) => console.log(`\x1b[32m✔ ${msg}\x1b[0m`)
 const warn = (msg) => console.log(`\x1b[33m! ${msg}\x1b[0m`)
@@ -63,14 +68,39 @@ const hasGpu = () => spawnSync('nvidia-smi', ['-L'], { stdio: 'ignore' }).status
 const isModel = (dir) => NEEDED.every((file) => existsSync(join(dir, file)))
 const installed = () => MODELS.filter((name) => isModel(join(weightsDir, name)))
 
+/** "True receipt_reader_count GPU" when the API can load the reader, else null or "False ...". */
+const checkReader = () =>
+  python(
+    'from app.services import receipt_reader as r; import torch, transformers, sentencepiece; ' +
+      'print(r.available(), r.model_dir().name, "GPU" if torch.cuda.is_available() else "CPU")',
+  )
+
+function reportReady(check) {
+  const [, model, device] = check.split(' ')
+  ok(`Receipt reader ready: ${model} on the ${device}`)
+  if (device === 'CPU') warn('No GPU: a short receipt takes a while, a long one a few minutes.')
+}
+
+if (installedOnly && !installed().length) {
+  warn('No receipt reader model in ml/weights/. To read real receipts: `npm run setup:reader`')
+  process.exit(0)
+}
 if (!existsSync(venvPython)) fail('api/.venv not found. Run `npm run setup` first.')
+if (installedOnly) {
+  const check = checkReader()
+  if (check?.startsWith('True')) {
+    reportReady(check)
+    process.exit(0)
+  }
+}
 
 // --- 1. torch ----------------------------------------------------------------------------------
 step('Checking torch (the library the model runs on)')
 const gpu = hasGpu()
 const torch = python('import torch; print(torch.__version__, torch.cuda.is_available())')
-if (torch && (!gpu || torch.endsWith('True'))) {
-  ok(`torch ${torch.split(' ')[0]} is installed${gpu ? ' and can use the GPU' : ''}`)
+if (torch && (installedOnly || !gpu || torch.endsWith('True'))) {
+  const usesGpu = torch.endsWith('True')
+  ok(`torch ${torch.split(' ')[0]} is installed${usesGpu ? ' and can use the GPU' : ''}`)
 } else if (gpu) {
   // Missing, or the CPU build on a PC with an NVIDIA GPU: get the CUDA build (about 2.5 GB).
   step('Installing torch for your NVIDIA GPU (a big download, a few minutes)')
@@ -100,10 +130,9 @@ function modelFolders(dir) {
 
 /** The Drive download to use: the path given, or the newest receipt_reader... in Downloads. */
 function findDownload() {
-  const given = process.argv[2]
-  if (given) {
-    if (!existsSync(given)) fail(`Not found: ${given}`)
-    return given
+  if (givenPath) {
+    if (!existsSync(givenPath)) fail(`Not found: ${givenPath}`)
+    return givenPath
   }
   const downloads = join(homedir(), 'Downloads')
   if (!existsSync(downloads)) return null
@@ -123,8 +152,8 @@ const modelName = (path) => {
   return /long/i.test(name) ? MODELS[2] : MODELS[3]
 }
 
-if (isModel(join(weightsDir, MODELS[0])) && !process.argv[2]) {
-  ok(`Model weights are in ml/weights/${MODELS[0]}`)
+if (installedOnly || (isModel(join(weightsDir, MODELS[0])) && !givenPath)) {
+  ok(`Model weights are in ml/weights/${installed()[0]}`)
 } else if (!findDownload() && installed().length) {
   warn(
     `Using ml/weights/${installed()[0]}. For the newest model, download ${MODELS[0]} from the ` +
@@ -169,15 +198,12 @@ if (isModel(join(weightsDir, MODELS[0])) && !process.argv[2]) {
 
 // --- 4. Check ------------------------------------------------------------------------------------
 step('Checking the API can load the receipt reader')
-const check = python(
-  'from app.services import receipt_reader as r; import torch; ' +
-    'print(r.available(), r.model_dir().name, "GPU" if torch.cuda.is_available() else "CPU")',
-)
+const check = checkReader()
 if (!check?.startsWith('True')) fail('The API still cannot see the reader. Read the messages above.')
-const [, model, device] = check.split(' ')
-ok(`Receipt reader ready: ${model} on the ${device}`)
-if (device === 'CPU') warn('No GPU: a short receipt takes a while, a long one a few minutes.')
-console.log(
-  '\nRestart the app (`npm start`), scan a receipt, crop it, and the banner says when it’s read.\n' +
-    'If Review says "This is a sample receipt", the API was started before this setup: restart it.',
-)
+reportReady(check)
+if (!installedOnly) {
+  console.log(
+    '\nRestart the app (`npm start`), scan a receipt, crop it, and the banner says when it’s read.\n' +
+      'If Review says "This is a sample receipt", the API was started before this setup: restart it.',
+  )
+}

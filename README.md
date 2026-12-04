@@ -234,7 +234,7 @@ After cloning, from the **repo root**:
 ```bash
 npm start
 ```
-This installs the npm packages, creates `api/.venv` and installs the API packages, copies `api/.env` and `web/.env.local` from their `.example` files if missing, runs `alembic upgrade head`, then starts the API and web app. It is safe to run every time and skips anything already done. Use `npm run start:phone` for the phone (HTTPS) version, or `npm run setup` to catch up without launching anything. Both start with `git pull --ff-only` (if it can't pull, it warns and carries on). The only manual step is adding the database password to `api/.env` (ask a teammate). The steps below are the same thing done by hand.
+This installs the npm packages, creates `api/.venv` and installs the API packages, copies `api/.env` and `web/.env.local` from their `.example` files if missing, installs the receipt reader's packages (PyTorch, a big download the first time) if a trained model is already in `ml/weights/`, runs `alembic upgrade head`, then starts the API and web app. It is safe to run every time and skips anything already done. Use `npm run start:phone` for the phone (HTTPS) version, or `npm run setup` to catch up without launching anything. All of them start with `git pull --ff-only` (if it can't pull, it warns and carries on; a copy that isn't a git clone skips it). The only manual step is adding the database password to `api/.env` (ask a teammate). The steps below are the same thing done by hand.
 
 ### 3. Install the JavaScript packages
 From the **repo root**:
@@ -275,6 +275,8 @@ Copy `web/.env.example` to `web/.env.local` and fill in the Supabase project URL
 ### 6. Receipt scanning that reads real receipts (optional)
 Without this, scanning still works but shows a **sample receipt** that can't be saved. To read real receipts the API needs the receipt reader (PyTorch + the trained model, about 3.5 GB in all):
 
+If `ml/weights/` already holds a model (such as `receipt_reader_count`), `npm start` and `npm run setup` install the rest for you, so there's nothing to do here. If that fails, the app still starts, with the sample receipt. To add the model:
+
 1. Run `npm run setup` (the same setup as `npm start`, without starting the servers).
 2. From the team Drive folder **PantryPilot Receipts**, download the model folder **`receipt_reader_count`** (reads long receipts, the weight of weighed meat and produce, and the receipt's printed item count). Drive gives you a zip; leave it in your Downloads folder.
 3. From the repo root:
@@ -302,9 +304,9 @@ This starts the API (http://localhost:8000) and the web app (http://localhost:51
 
 | Root script | Starts |
 |---|---|
-| `npm start` | Setup (packages, venv, env files, migrations) + API + web app. Safe to run every time |
+| `npm start` | Setup (packages, venv, env files, receipt reader if its model is in `ml/weights/`, migrations) + API + web app. Safe to run every time |
 | `npm run start:phone` | Same as `npm start`, with the phone HTTPS mode |
-| `npm run setup` | `git pull` + packages + env files + migrations, no servers started |
+| `npm run setup` | The same setup as `npm start`, starting with `git pull`, no servers started |
 | `npm run setup:reader` | Receipt reader: PyTorch, its packages and the model weights from the Drive (see [setup step 6](#6-receipt-scanning-that-reads-real-receipts-optional)) |
 | `npm run dev:all` | API + web app |
 | `npm run dev:api` | API only |

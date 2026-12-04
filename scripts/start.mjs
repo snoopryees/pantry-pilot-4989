@@ -4,8 +4,9 @@
 //   1. npm packages (root + web/)
 //   2. api/.venv and the API's Python packages (re-installed when pyproject.toml changes)
 //   3. api/.env and web/.env.local, copied from the .example files when missing
-//   4. alembic upgrade head (database migrations)
-//   5. API + web app together (npm run dev:all, or dev:phone with --phone)
+//   4. the receipt reader (PyTorch and its packages), when its model is in ml/weights/
+//   5. alembic upgrade head (database migrations)
+//   6. API + web app together (npm run dev:all, or dev:phone with --phone)
 // Uses only Node built-ins, so it works before any package is installed.
 import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -54,12 +55,17 @@ if (nodeMajor < 22) fail(`Node 22 or newer is required (you have ${process.versi
 // --- 0b. Get the latest code ------------------------------------------------
 // Fast-forward only, so it never creates a merge commit or overwrites local work.
 // If it can't (uncommitted changes, diverged branch, offline), warn and carry on with what's here.
-step('Pulling the latest code (git pull)')
-if (spawnSync('git', ['pull', '--ff-only'], { cwd: root, stdio: 'inherit' }).status !== 0) {
-  console.log(
-    '\n\x1b[33m! git pull did not finish (see above). Continuing with your current code.\n' +
-      '  Commit or stash local changes, then pull by hand if you want the latest.\x1b[0m',
-  )
+// An unzipped copy has no .git: skip it, or git could pull a repo in a parent folder instead.
+if (existsSync(join(root, '.git'))) {
+  step('Pulling the latest code (git pull)')
+  if (spawnSync('git', ['pull', '--ff-only'], { cwd: root, stdio: 'inherit' }).status !== 0) {
+    console.log(
+      '\n\x1b[33m! git pull did not finish (see above). Continuing with your current code.\n' +
+        '  Commit or stash local changes, then pull by hand if you want the latest.\x1b[0m',
+    )
+  }
+} else {
+  console.log('✔ Not a git clone, so skipping git pull')
 }
 
 // --- 1. npm packages --------------------------------------------------------
@@ -123,7 +129,22 @@ for (const [example, target, label] of envFiles) {
   }
 }
 
-// --- 4. Database migrations -------------------------------------------------
+// --- 4. Receipt reader ------------------------------------------------------
+// Only when a model is already in ml/weights/. A failure here never stops the app.
+step('Checking the receipt reader')
+const reader = spawnSync(
+  process.execPath,
+  [join(root, 'scripts', 'setup-reader.mjs'), '--installed-only'],
+  { cwd: root, stdio: 'inherit' },
+)
+if (reader.status !== 0) {
+  console.log(
+    '\n\x1b[33m! The receipt reader is not set up (see above), so scanning shows a sample receipt.\n' +
+      '  Everything else works. To try again: npm run setup:reader\x1b[0m',
+  )
+}
+
+// --- 5. Database migrations -------------------------------------------------
 const dbUrl = envValue(join(apiDir, '.env'), 'DATABASE_URL')
 if (dbUrl.includes('[YOUR-PASSWORD]')) {
   fail('api/.env has DATABASE_URL with [YOUR-PASSWORD] still in it. Put the real password in (no brackets).')
@@ -142,7 +163,7 @@ if (setupOnly) {
   process.exit(0)
 }
 
-// --- 5. Launch (skipped by `npm run setup`) --------------------------------------------------------------
+// --- 6. Launch (skipped by `npm run setup`) --------------------------------------------------------------
 step(phone ? 'Starting API + web app (phone / HTTPS mode)' : 'Starting API + web app')
 const child = spawn('npm', ['run', phone ? 'dev:phone' : 'dev:all'], {
   cwd: root,
